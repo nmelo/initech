@@ -812,6 +812,11 @@ func (t *TUI) saveLayoutIfConfigured() {
 	if !t.isFleetAuthority() {
 		return
 	}
+	// Every arrangement change saves through here: the panes take the
+	// overlay's order, and its numbers, before the order is snapshotted
+	// (ini-jnb2).
+	t.ensureGroups(false)
+	t.applyOverlayOrder()
 	// Snapshot current pane order into layoutState before persisting.
 	t.layoutState.Order = make([]string, len(t.panes))
 	for i, p := range t.panes {
@@ -1523,7 +1528,7 @@ func Run(cfg Config) error {
 		}
 	}
 
-	stampFleetThenApplyOrder(t.panes, t.layoutState.Order)
+	t.numberAtStart()
 
 	// Initialize live engine if the restored layout is in live mode.
 	// Without this, liveEngine is nil and applyLayout falls through to
@@ -2067,6 +2072,15 @@ func calcLiveFocusSplit(n, screenW, screenH int) []Region {
 		leftW = 1
 	}
 	return []Region{{X: 0, Y: 0, W: leftW, H: screenH}}
+}
+
+// numberAtStart numbers the panes at start: laid out in the saved order (so
+// each column keeps the order moves gave it), then numbered and laid out in
+// the overlay's order (ini-jnb2).
+func (t *TUI) numberAtStart() {
+	stampFleetThenApplyOrder(t.panes, t.layoutState.Order)
+	t.ensureGroups(false)
+	t.applyOverlayOrder()
 }
 
 // liveFocusRightX is where the live focus split's right region starts.

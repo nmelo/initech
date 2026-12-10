@@ -149,7 +149,7 @@ type RenderPlan struct {
 type PaneRender struct {
 	Pane    PaneView
 	Region  Region
-	Index   int  // 1-based pane number (position in full pane list).
+	Index   int  // 1-based agent number: its place in the agents overlay (ini-jnb2).
 	Focused bool // Receives keyboard input.
 	Dimmed  bool // Render with reduced contrast.
 }
@@ -174,7 +174,7 @@ func computeLayout(state LayoutState, panes []PaneView, screenW, screenH int) Re
 	// Uses paneKey for uniqueness (host:name for remote, name for local).
 	paneIndex := make(map[string]int, len(panes))
 	for i, p := range panes {
-		paneIndex[agentKey(p)] = i + 1
+		paneIndex[agentKey(p)] = paneNumber(panes, i) + 1 // the overlay's number (ini-jnb2)
 	}
 
 	// 1. Filter visible panes (preserve order).
