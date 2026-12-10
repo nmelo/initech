@@ -207,7 +207,10 @@ func TestAgentSendCapturedStates(t *testing.T) {
 			"local-agy-1512-w100-menu-after-esc", "local-agy-1512-w33-menu-after-esc"},
 		"dialog": {"qa3-codex-shortcuts", "local-codex-update-menu", "local-codex-0170-folder-dialog", "local-codex-0170-approval", "local-agy-1511-model-menu", "local-agy-1511-trust",
 			// ini-1etm: agy's slash menu, wide, at 33 columns, and north's.
-			"local-agy-1512-w100-menu-clear", "local-agy-1512-w33-menu-clear", "north-agy1-w33-slash-menu"},
+			"local-agy-1512-w100-menu-clear", "local-agy-1512-w33-menu-clear", "north-agy1-w33-slash-menu",
+			// ini-l67z: agy 1.5.28's folder trust prompt at three widths and
+			// with the cursor moved to No.
+			"local-agy-1528-trust-w100", "local-agy-1528-trust-w60", "local-agy-1528-trust-w33", "local-agy-1528-trust-cursor-no-w60"},
 		// ini-1etm: north's agy1 after interrupt --hard ("press ctrl+c again
 		// to exit"), a state pm ruled not read; the bound ends what it holds.
 		"unreadable": {"north-agy2-0946", "north-agy3-0946", "north-agy4-0946", "north-agy1-w33-ctrlc"},

@@ -34,6 +34,10 @@ func (p *Pane) agentReader() agentReader {
 	return noAgentReader
 }
 
+// agentFolderTrust is the dialog name a seat's reader gives its folder trust
+// prompt: an agent's key is never delivered there (keystrokeAgentTrust).
+const agentFolderTrust = "folder trust"
+
 type agentFrame struct {
 	box          bool
 	draft        string
@@ -167,17 +171,32 @@ func codexClippedFooter(rows []string, i int) bool {
 	return false
 }
 
+// codexTrustOption is the first option row of Codex's folder trust prompt,
+// the › cursor on it or not. MEASURED, Codex 0.170.
+var codexTrustOption = regexp.MustCompile(`^\s*›?\s*1\.\s+Trust and continue\s*$`)
+
+// codexTrustShown reports Codex's folder trust prompt by its option row when
+// its footer ("enter continue · esc back") is cut off: the row with no Codex
+// footer below it. Above a composer and its footer the row is transcript.
+func codexTrustShown(rows []string) bool {
+	i := slices.IndexFunc(rows, codexTrustOption.MatchString)
+	return i >= 0 && codexFooterRow(rows[i:]) < 0
+}
+
 func readCodexFrame(rows []string) agentFrame {
 	last := strings.TrimSpace(rows[len(rows)-1])
 	switch last {
 	case "enter continue · esc skip":
 		return agentFrame{dialog: true, dialogName: "update picker"}
 	case "enter continue · esc back":
-		return agentFrame{dialog: true, dialogName: "folder trust"}
+		return agentFrame{dialog: true, dialogName: agentFolderTrust}
 	case "Press enter to confirm or esc to cancel":
 		return agentFrame{dialog: true, dialogName: "command approval"}
 	case "? / esc close":
 		return agentFrame{dialog: true, dialogName: "shortcuts"}
+	}
+	if codexTrustShown(rows) {
+		return agentFrame{dialog: true, dialogName: agentFolderTrust}
 	}
 	// Find the model/context footer and the nearest prompt above it. The
 	// transcript also uses ›, so a glyph alone cannot open the input path.
@@ -315,7 +334,37 @@ func agyTopRule(rows []string, end int) int {
 	return top
 }
 
+// agyTrustOptions is agy's folder trust prompt's two option rows, one under
+// the other, lowercased with whitespace removed: "Yes, I trust this folder"
+// ABOVE "No, exit" (Claude Code draws them the other way round), the > cursor
+// on either. MEASURED, agy 1.5.11 and 1.5.28.
+var agyTrustOptions = regexp.MustCompile(`yes,itrustthisfolder>?no,exit`)
+
+// agyTrustQuestion is the prompt's question, compacted like the options.
+const agyTrustQuestion = "doyoutrustthecontentsofthisproject?"
+
+// agyTrustShown reports agy's folder trust prompt by its own frame: its
+// question or its option rows, read only below agy's last input box (every
+// row when there is none). The prompt replaces the input box, so a quotation
+// of it in the transcript above a box is not the prompt. The footer ("↑/↓
+// Navigate · enter Confirm", which 1.5.11 does not draw) is not needed: a
+// screen cut short at the bottom or the top still shows the prompt.
+func agyTrustShown(rows []string) bool {
+	below := rows
+	for i := len(rows) - 1; i >= 0; i-- {
+		if agyRule(rows[i]) {
+			below = rows[i+1:]
+			break
+		}
+	}
+	text := compactPromptText(strings.ToLower(strings.Join(below, "\n")))
+	return strings.Contains(text, agyTrustQuestion) || agyTrustOptions.MatchString(text)
+}
+
 func readAgyFrame(rows []string) agentFrame {
+	if agyTrustShown(rows) {
+		return agentFrame{dialog: true, dialogName: agentFolderTrust}
+	}
 	last := strings.TrimSpace(rows[len(rows)-1])
 	// The model picker leaves the previous composer on screen above the
 	// choices. Only read the box paired with the bottom footer.
@@ -325,7 +374,7 @@ func readAgyFrame(rows []string) agentFrame {
 	}
 	if strings.Contains(last, "enter Confirm") || (end >= 0 && strings.Contains(rows[end], "enter Confirm")) ||
 		(end >= 0 && strings.Contains(rows[end], "enter Select") && strings.Contains(rows[end], "esc Go Back")) {
-		name := "folder trust"
+		name := agentFolderTrust
 		if end >= 0 && strings.Contains(rows[end], "enter Select") {
 			name = "model picker"
 		}

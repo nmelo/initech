@@ -44,6 +44,18 @@ func keystrokeDNDReason(name string, age time.Duration) string {
 // prompt above all) is the operator's, never another agent's.
 const keystrokeDialogReason = "a dialog is open; only the operator may answer it"
 
+// keystrokeAgentTrustReason is why an agent's key to a Codex or agy seat at
+// its folder trust prompt is not delivered: trusting a folder is the
+// operator's decision, as at Claude Code's.
+const keystrokeAgentTrustReason = "a folder trust prompt is up; only the operator may answer it"
+
+// keystrokeUnreadReason is why an agent's key to a Codex or agy seat whose
+// screen could not be read is not delivered: unread, the screen could be its
+// folder trust prompt.
+func keystrokeUnreadReason(name string) string {
+	return name + "'s screen could not be read, and it may be a folder trust prompt; only the operator may send a key unread"
+}
+
 // keystrokeScreenBudget bounds how long a key tries to read the pane's screen
 // for the trust prompt: long enough to outlast a render, short enough that a
 // wedged emulator costs an operator's key only this.
@@ -66,17 +78,9 @@ func keystrokeTrustReason(p *Pane, key string, o sendOrigin) string {
 	if !p.IsAlive() {
 		return ""
 	}
-	var rows []string
-	deadline := time.Now().Add(keystrokeScreenBudget)
-	for {
-		var ok bool
-		if rows, ok = tryScreenRows(p); ok {
-			break
-		}
-		if !time.Now().Before(deadline) {
-			p.noteScreenSkipped(time.Now(), "keystroke")
-			return ""
-		}
+	rows, ok := keystrokeScreen(p)
+	if !ok {
+		return ""
 	}
 	cursor := trustPromptCursor(strings.Join(liveDialogRows(rows), "\n"))
 	if cursor == trustNotShown {
@@ -100,6 +104,42 @@ func keystrokeTrustReason(p *Pane, key string, o sendOrigin) string {
 	return ""
 }
 
+// keystrokeScreen reads p's screen inside keystrokeScreenBudget; ok is false
+// (and the skip recorded) when it could not be read in time.
+func keystrokeScreen(p *Pane) ([]string, bool) {
+	deadline := time.Now().Add(keystrokeScreenBudget)
+	for {
+		if rows, ok := tryScreenRows(p); ok {
+			return rows, true
+		}
+		if !time.Now().Before(deadline) {
+			p.noteScreenSkipped(time.Now(), "keystroke")
+			return nil, false
+		}
+	}
+}
+
+// keystrokeAgentTrust is why an agent's key to a Codex or agy seat is not
+// delivered, or "" when the trust rule does not hold it: the seat's own frame
+// reader shows its folder trust prompt, or the screen could not be read
+// (unread, it could be that prompt). Only an agent's key is asked; seats
+// with no reader (Claude Code has its own rule, keystrokeTrustReason) and a
+// pane no longer alive answer "".
+func keystrokeAgentTrust(p *Pane) string {
+	r := p.agentReader()
+	if r == noAgentReader || !p.IsAlive() {
+		return ""
+	}
+	rows, ok := keystrokeScreen(p)
+	if !ok {
+		return keystrokeUnreadReason(p.name)
+	}
+	if f := r.read(rows); f.dialog && f.dialogName == agentFolderTrust {
+		return keystrokeAgentTrustReason
+	}
+	return ""
+}
+
 // keystrokePane writes one key to p and says what became of it: delivered
 // when the bytes reached the PTY, not delivered (nothing written) for an
 // unknown key, a suspended pane (never woken by a key), a pane in
@@ -107,7 +147,9 @@ func keystrokeTrustReason(p *Pane, key string, o sendOrigin) string {
 // rule, dndOrigin), or one whose process is not running. A dialog never holds
 // the operator's key: a key is how a dialog is answered, so it goes into
 // whatever is on screen. The one exception is the folder trust prompt, where a
-// blind key would end the agent (keystrokeTrustReason). Any other sender's key
+// blind key would end the agent (keystrokeTrustReason). An agent's key to a
+// Codex or agy seat at its own folder trust prompt, or whose screen cannot be
+// read, is not delivered (keystrokeAgentTrust). Any other sender's key
 // to a pane with a dialog open (the send guard's own test, paneHasModal) is not
 // delivered: one agent never answers another's permission prompt. Every agent
 // type takes a key the same way; there is no composer to confirm.
@@ -136,6 +178,12 @@ func keystrokePane(p *Pane, key string, o sendOrigin) SendVerdict {
 	defer p.sendMu.Unlock()
 	if p.ptmx == nil {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: p.name + " is not running"}
+	}
+	if o.From != operatorSender {
+		if reason := keystrokeAgentTrust(p); reason != "" {
+			LogInfo("keystroke", "KEY NOT DELIVERED: a seat's folder trust prompt, sender is not the operator", "pane", p.name, "key", key, "from", o.From)
+			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: reason}
+		}
 	}
 	if o.From != operatorSender && paneHasModal(p) {
 		LogInfo("keystroke", "KEY NOT DELIVERED: dialog open, sender is not the operator", "pane", p.name, "key", key, "from", o.From)
