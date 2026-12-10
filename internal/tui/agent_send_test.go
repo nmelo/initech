@@ -213,7 +213,21 @@ func TestAgentSendCapturedStates(t *testing.T) {
 			"local-agy-1512-w100-menu-clear", "local-agy-1512-w33-menu-clear", "north-agy1-w33-slash-menu",
 			// ini-l67z: agy 1.5.28's folder trust prompt at three widths and
 			// with the cursor moved to No.
-			"local-agy-1528-trust-w100", "local-agy-1528-trust-w60", "local-agy-1528-trust-w33", "local-agy-1528-trust-cursor-no-w60"},
+			"local-agy-1528-trust-w100", "local-agy-1528-trust-w60", "local-agy-1528-trust-w33", "local-agy-1528-trust-cursor-no-w60",
+			// ini-l67z (qa1): both trust prompts at 18 sizes each, the short
+			// ones cut at the bottom (alternate screen, drawn top-down).
+			"local-agy-1528-trust-qa-100x10", "local-agy-1528-trust-qa-100x3", "local-agy-1528-trust-qa-100x4",
+			"local-agy-1528-trust-qa-100x6", "local-agy-1528-trust-qa-100x8", "local-agy-1528-trust-qa-120x40",
+			"local-agy-1528-trust-qa-12x20", "local-agy-1528-trust-qa-16x16", "local-agy-1528-trust-qa-20x14",
+			"local-agy-1528-trust-qa-23x14", "local-agy-1528-trust-qa-24x14", "local-agy-1528-trust-qa-24x6",
+			"local-agy-1528-trust-qa-30x15", "local-agy-1528-trust-qa-40x20", "local-agy-1528-trust-qa-40x5",
+			"local-agy-1528-trust-qa-40x8", "local-agy-1528-trust-qa-60x20", "local-agy-1528-trust-qa-80x30",
+			"local-codex-0170-trust-qa-100x10", "local-codex-0170-trust-qa-100x3", "local-codex-0170-trust-qa-100x4",
+			"local-codex-0170-trust-qa-100x6", "local-codex-0170-trust-qa-100x8", "local-codex-0170-trust-qa-120x40",
+			"local-codex-0170-trust-qa-12x20", "local-codex-0170-trust-qa-16x16", "local-codex-0170-trust-qa-20x14",
+			"local-codex-0170-trust-qa-23x14", "local-codex-0170-trust-qa-24x14", "local-codex-0170-trust-qa-24x6",
+			"local-codex-0170-trust-qa-30x15", "local-codex-0170-trust-qa-40x20", "local-codex-0170-trust-qa-40x5",
+			"local-codex-0170-trust-qa-40x8", "local-codex-0170-trust-qa-60x20", "local-codex-0170-trust-qa-80x30"},
 		// ini-1etm: north's agy1 after interrupt --hard ("press ctrl+c again
 		// to exit"), a state pm ruled not read; the bound ends what it holds.
 		"unreadable": {"north-agy2-0946", "north-agy3-0946", "north-agy4-0946", "north-agy1-w33-ctrlc"},

@@ -177,12 +177,36 @@ func codexClippedFooter(rows []string, i int) bool {
 // the › cursor on it or not. MEASURED, Codex 0.170.
 var codexTrustOption = regexp.MustCompile(`^\s*›?\s*1\.\s+Trust and continue\s*$`)
 
-// codexTrustShown reports Codex's folder trust prompt by its option row when
-// its footer ("enter continue · esc back") is cut off: the row with no Codex
-// footer below it. Above a composer and its footer the row is transcript.
+// codexTrustHeader is the prompt's first row; under 14 columns Codex cuts it
+// ("Folder acc" at 12), so a top row that is its start, from "Folder a" on,
+// counts.
+const codexTrustHeader = "Folder access"
+
+// codexTrustQuestion is the prompt's question, compacted (it wraps).
+const codexTrustQuestion = "trustthisfolder?"
+
+// codexTrustShown reports Codex's folder trust prompt when its footer ("enter
+// continue · esc back") is cut off: its option row with no Codex footer below
+// it (above a composer and its footer the row is transcript), or, on a screen
+// with no Codex footer at all, its header as the top row or its question.
+// MEASURED (qa1, 18 sizes): the prompt is on the alternate screen and drawn
+// from the top, so a short or narrow pane loses its bottom (footer, options,
+// then the question's end) and keeps its header and question.
 func codexTrustShown(rows []string) bool {
-	i := slices.IndexFunc(rows, codexTrustOption.MatchString)
-	return i >= 0 && codexFooterRow(rows[i:]) < 0
+	if i := slices.IndexFunc(rows, codexTrustOption.MatchString); i >= 0 && codexFooterRow(rows[i:]) < 0 {
+		return true
+	}
+	if codexFooterRow(rows) >= 0 {
+		return false
+	}
+	top := slices.IndexFunc(rows, func(r string) bool { return strings.TrimSpace(r) != "" })
+	if top < 0 {
+		return false
+	}
+	if h := strings.TrimSpace(rows[top]); len(h) >= len("Folder a") && strings.HasPrefix(codexTrustHeader, h) {
+		return true
+	}
+	return strings.Contains(compactPromptText(strings.ToLower(strings.Join(rows, "\n"))), codexTrustQuestion)
 }
 
 func readCodexFrame(rows []string) agentFrame {
@@ -345,12 +369,19 @@ var agyTrustOptions = regexp.MustCompile(`yes,itrustthisfolder>?no,exit`)
 // agyTrustQuestion is the prompt's question, compacted like the options.
 const agyTrustQuestion = "doyoutrustthecontentsofthisproject?"
 
+// agyTrustHeader is the prompt's first row, "Accessing workspace:", compacted
+// like the options (it wraps under 20 columns).
+const agyTrustHeader = "accessingworkspace:"
+
 // agyTrustShown reports agy's folder trust prompt by its own frame: its
-// question or its option rows, read only below agy's last input box (every
-// row when there is none). The prompt replaces the input box, so a quotation
-// of it in the transcript above a box is not the prompt. The footer ("↑/↓
-// Navigate · enter Confirm", which 1.5.11 does not draw) is not needed: a
-// screen cut short at the bottom or the top still shows the prompt.
+// header at the top, its question, or its option rows, read only below agy's
+// last input box (every row when there is none). The prompt replaces the
+// input box, so a quotation of it in the transcript above a box is not the
+// prompt. MEASURED (qa1, 18 sizes): the prompt is on the alternate screen and
+// drawn from the top, so a short pane (initech gives a seat its visible rows,
+// 6 and up) loses its bottom: the options, then the question's end, while the
+// header stays. The footer ("↑/↓ Navigate · enter Confirm", which 1.5.11 does
+// not draw) is not needed either.
 func agyTrustShown(rows []string) bool {
 	below := rows
 	for i := len(rows) - 1; i >= 0; i-- {
@@ -360,7 +391,7 @@ func agyTrustShown(rows []string) bool {
 		}
 	}
 	text := compactPromptText(strings.ToLower(strings.Join(below, "\n")))
-	return strings.Contains(text, agyTrustQuestion) || agyTrustOptions.MatchString(text)
+	return strings.HasPrefix(text, agyTrustHeader) || strings.Contains(text, agyTrustQuestion) || agyTrustOptions.MatchString(text)
 }
 
 func readAgyFrame(rows []string) agentFrame {

@@ -13,7 +13,8 @@ import (
 // Antigravity (agy) or Codex seat. The prompt is read by the seat's own frame
 // reader, from real captures (agy 1.5.28 at three widths and with the cursor
 // moved to No, agy 1.5.11 with no footer, Codex 0.170), whole, cut short and
-// narrowed. The operator's key behaves as before.
+// narrowed, and at 18 sizes each from qa1's grid (a short pane keeps only the
+// prompt's top). The operator's key behaves as before.
 
 var l67zAgents = []sendOrigin{{From: "super"}, {From: "super", Urgent: true}, {From: "eng1"}}
 
@@ -56,7 +57,7 @@ type l67zShape struct {
 // l67zAgyShapes is every agy trust prompt the guard must see.
 func l67zAgyShapes(t *testing.T) []l67zShape {
 	w60 := l67zFixture(t, "local-agy-1528-trust-w60")
-	return []l67zShape{
+	shapes := []l67zShape{
 		{"1528-w100", l67zFixture(t, "local-agy-1528-trust-w100")},
 		{"1528-w60", w60},
 		{"1528-w33 (narrowed)", l67zFixture(t, "local-agy-1528-trust-w33")},
@@ -67,15 +68,33 @@ func l67zAgyShapes(t *testing.T) []l67zShape {
 		{"cut: options gone", l67zUpTo(t, w60, "Do you trust the contents")},
 		{"cut: only the options", l67zUpTo(t, l67zFrom(t, w60, "Yes, I trust this folder"), "No, exit")},
 	}
+	return append(shapes, l67zQAShapes(t, "local-agy-1528-trust-qa-")...)
+}
+
+// l67zQASizes is qa1's sizes (columns x rows), each prompt captured in tmux:
+// the short ones lose the prompt's bottom (it is on the alternate screen and
+// drawn top-down), the narrow ones wrap it.
+var l67zQASizes = []string{"100x10", "100x3", "100x4", "100x6", "100x8", "120x40", "12x20", "16x16", "20x14", "23x14", "24x14", "24x6", "30x15", "40x20", "40x5", "40x8", "60x20", "80x30"}
+
+// l67zQAShapes is qa1's captures of one prompt at every size.
+func l67zQAShapes(t *testing.T, prefix string) []l67zShape {
+	var out []l67zShape
+	for _, size := range l67zQASizes {
+		out = append(out, l67zShape{"qa1 " + size, l67zFixture(t, prefix+size)})
+	}
+	return out
 }
 
 // l67zCodexShapes is every Codex trust prompt the guard must see.
 func l67zCodexShapes(t *testing.T) []l67zShape {
 	whole := l67zFixture(t, "local-codex-0170-folder-dialog")
-	return []l67zShape{
+	return append([]l67zShape{
 		{"0170", whole},
 		{"cut: footer gone", l67zUpTo(t, whole, "2. Back to Agent Command Center")},
-	}
+		{"cut: the header and path only", l67zUpTo(t, l67zFixture(t, "local-codex-0170-trust-qa-120x40"), "probe-cx")},
+		{"cut: only the options", l67zUpTo(t, l67zFrom(t, whole, "1. Trust and continue"), "2. Back to Agent Command Center")},
+		{"cut: the question only", l67zFrom(t, l67zFixture(t, "local-codex-0170-trust-qa-40x8"), "Trust this folder?")},
+	}, l67zQAShapes(t, "local-codex-0170-trust-qa-")...)
 }
 
 // l67zAt is a live pane of the given seat showing rows, and what reaches its
@@ -169,14 +188,21 @@ func TestTrustKeyAgyCodex_AnAgentsKeyGoesInOutsideThePrompt(t *testing.T) {
 		"  2. Back to Agent Command Center",
 		"",
 	}, codexIdle[prompt:])
+	// The prompt's top rows, quoted at the top of a seat at its prompt (a
+	// short pane scrolled to them): the header and question are transcript
+	// there, since the seat's own input box or footer is on screen.
+	agyHeaded := slices.Concat([]string{"Accessing workspace:", "", "Do you trust the contents of this project?"}, agyIdle[box:])
+	codexHeaded := slices.Concat([]string{"  Folder access", "  Trust this folder? Codex can read,"}, codexIdle[prompt:])
 	for _, c := range []struct {
 		seat, name string
 		rows       []string
 	}{
 		{"agy", "idle", agyIdle},
 		{"agy", "transcript quotes the prompt", agyQuoted},
+		{"agy", "transcript shows the prompt's top", agyHeaded},
 		{"codex", "idle", codexIdle},
 		{"codex", "transcript quotes the prompt", codexQuoted},
+		{"codex", "transcript shows the prompt's top", codexHeaded},
 	} {
 		t.Run(c.seat+"/"+c.name, func(t *testing.T) {
 			p, typed := l67zAt(t, c.seat, c.rows)

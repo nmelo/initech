@@ -1,0 +1,13 @@
+Accessing workspace:
+
+/private/tmp/l6/prob
+e-agy
+
+Do you trust the
+contents of this
+project?
+
+Antigravity CLI
+requires permission
+to read, edit, and
+execute files here.
