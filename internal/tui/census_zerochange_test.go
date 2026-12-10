@@ -219,7 +219,7 @@ role_overrides:
 	}()
 
 	time.Sleep(4 * time.Second)
-	running := censusDir(filepath.Join(root, ".initech"))
+	running := censusTaught(filepath.Join(root, ".initech"), censusDir(filepath.Join(root, ".initech")))
 
 	_ = cmd.Process.Signal(os.Interrupt)
 	time.Sleep(1500 * time.Millisecond)
@@ -227,7 +227,7 @@ role_overrides:
 	ptmx.Close()
 	<-done
 
-	after := censusDir(filepath.Join(root, ".initech"))
+	after := censusTaught(filepath.Join(root, ".initech"), censusDir(filepath.Join(root, ".initech")))
 
 	var b strings.Builder
 	b.WriteString("\n[census: while running]\n")
@@ -243,6 +243,41 @@ role_overrides:
 		b.WriteString(l + "\n")
 	}
 	return b.String()
+}
+
+// censusTaughtArtifacts are the .initech/ artifacts added after the v2.5.2
+// baseline by a decision, each with its reason. The census leaves a taught
+// artifact out only when it has the shape the decision names; any other new
+// artifact still fails the zero-change claim.
+//
+// pane-key (ini-x8qm, super's census ruling 2026-12-10): window 1's rig key,
+// which proves an agent's pane for a Claude Code session moved to the
+// background. A secret: it must be mode 0600, and the scaffold's .gitignore
+// keeps it out of the repo (internal/scaffold's
+// TestGitignore_KeepsThePaneKeyOutOfTheRepo).
+var censusTaughtArtifacts = map[string]os.FileMode{"pane-key\tfile": 0o600}
+
+// censusTaught is lines with each taught artifact left out, when its mode is
+// the one taught; with any other mode it stays, with that mode, and fails.
+func censusTaught(dir string, lines []string) []string {
+	var out []string
+	for _, l := range lines {
+		mode, taught := censusTaughtArtifacts[l]
+		if !taught {
+			out = append(out, l)
+			continue
+		}
+		name, _, _ := strings.Cut(l, "\t")
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || info.Mode().Perm() != mode {
+			got := "unreadable"
+			if err == nil {
+				got = fmt.Sprintf("%#o", info.Mode().Perm())
+			}
+			out = append(out, fmt.Sprintf("%s mode %s, want %#o", l, got, mode))
+		}
+	}
+	return out
 }
 
 // censusDir lists which artifacts exist in dir as NAME<TAB>TYPE, sorted.
