@@ -145,8 +145,6 @@ An agent tile with fewer than six content rows shows the last rows of a 40-row t
 
 Press Alt+a to open the grid, then an arrow key to enter the list. The footer reads `Spc hide  ↵ grab  p pin  P protect  s/S suspend  / find  g group  < > band  m monitor  A all  R reset  Esc close`. With multiple windows, `m` moves the selected agent’s whole group to the next window.
 
-In the main window, an agent's number is its place in the grid: down each column, the columns left to right, each window's columns in the order the grid shows them, and agents on other machines after this machine's. The main window lays its panes out in that order, Option+arrows step through it, and `initech status`, `initech patrol` and the app list agents in it. Moving an agent, grabbing it into another group or moving a column renumbers at once, and the numbers hold across a restart; a hidden agent keeps its number.
-
 ### Rig panel
 
 The rig panel is your dashboard: a band across the top of the window, with the pane grid below it. Alt+s, or `panel` in the command bar, pins and unpins it; unpinned, the grid takes the whole height. It starts pinned every time initech starts, in every window. Alt+= makes its boxes one row taller and Alt+- one row shorter, from 3 rows up to half the screen; window 1 keeps the height in `layout.yaml` as `panel_rows` (8 when absent; a stored height under 3, or over half the screen it is shown on, reads as 8 with one warning). On a screen under 30 rows each box keeps one row.
@@ -173,7 +171,7 @@ A `numbers:` block in `initech.yaml` sets thresholds: one key per number and dir
 ### Pane Ribbons
 
 Each pane has a bottom ribbon showing:
-- **Pane number and name**: "1 super", "2 eng1"; the number is the agent's number in the Agents grid
+- **Pane number and name**: "1 super", "2 eng1"
 - **Status tag**: `[dead]` (process died), `[susp]` (suspended), `[+N]` (scrolled back N lines)
 - **Bead ID**: Shows after the name when the agent has claimed a bead, after one character for the bead's state: `○` open, `▶` in_progress, `◎` ready_for_qa or in_qa, `◆` qa_passed or ready_to_ship, `☾` waiting, `■` blocked, `?` waiting_on_nelson, `❄` deferred, `✓` closed, such as `2 eng1 ▶ ini-abc`. The state is the one bd gave at the last 10-second read below, so a bead that moves shows its new icon at the next read. A status not in that list, a bead whose status has not been read yet (one just named with `initech bead`), and a pane another window runs show `|` instead. If a terminal font cannot draw one of the icons, its fallback is `z` for `☾`, `⊙` for `◎` and `+` for `◆`.
 - **No bead**: `no bead` and the first words of the message, for work dispatched with `initech assign <agent> -m "..."` and no bead

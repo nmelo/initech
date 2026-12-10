@@ -710,10 +710,9 @@ func (t *TUI) agentsFlatInsertionForEmptyBand(members map[string][]int, targetLa
 // match by case-insensitive substring; pane numbers by prefix, so typing
 // "1" reaches pane 1 and 10-19 before a second digit disambiguates.
 // agentsGridNumber returns the number the grid shows (and search accepts) for
-// t.panes[idx], zero-based, through paneNumber, which the pane ribbons also
-// read: in the main window the stamp is the agent's place in this grid
-// (applyOverlayOrder, ini-jnb2), and a second window's is the place window 1
-// served it at (ini-6m4). Panes with NO stamp — cross-machine peers, which attach after
+// t.panes[idx], zero-based. Stamped fleet numbers pass through untouched so
+// every window's modal numbers local agents from the same served sequence
+// (ini-6m4). Panes with NO stamp — cross-machine peers, which attach after
 // stampFleetThenApplyOrder and are not *Pane — get deterministic numbers
 // AFTER the stamped range instead of falling back to their local slice index,
 // which collided with a stamped agent's number (ini-ap3i: support:super and
@@ -723,7 +722,36 @@ func (t *TUI) agentsFlatInsertionForEmptyBand(members map[string][]int, targetLa
 // would be worse than either bug — same sentence as the search site's comment,
 // now enforced by a shared code path instead of a shared intention.
 func (t *TUI) agentsGridNumber(idx int) int {
-	return paneNumber(t.panes, idx)
+	p := t.panes[idx]
+	if fn, ok := p.(fleetNumbered); ok && !paneIsRemoteMachine(p) {
+		// A remote MACHINE's pane arrives stamped in ITS fleet's number space
+		// (it is #1 over there); rendering that number here collided with a
+		// local agent's. Foreign stamps are ignored and remote panes number
+		// after the local fleet like any unstamped pane.
+		if i := fn.FleetIdx(); i >= 0 {
+			return i
+		}
+	}
+	// Unstamped: number past the highest stamped index, in pane order among
+	// the unstamped, so the result is stable within a session and never
+	// collides with a stamped number.
+	maxStamped := -1
+	for _, q := range t.panes {
+		if fn, ok := q.(fleetNumbered); ok && !paneIsRemoteMachine(q) {
+			if i := fn.FleetIdx(); i > maxStamped {
+				maxStamped = i
+			}
+		}
+	}
+	rank := 0
+	for j := 0; j < idx; j++ {
+		q := t.panes[j]
+		fn, ok := q.(fleetNumbered)
+		if !ok || fn.FleetIdx() < 0 || paneIsRemoteMachine(q) {
+			rank++
+		}
+	}
+	return maxStamped + 1 + rank
 }
 
 func (t *TUI) agentsMatched(paneIdx int) bool {
