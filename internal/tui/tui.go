@@ -331,6 +331,11 @@ type TUI struct {
 	// secondary it is what window 1 served, and it is the ONLY thing that
 	// window consults to decide which panes it renders.
 	paneOwnership map[string]string
+	// sentAgentOrder is the agent order window 1 last sent its windows;
+	// servedAgentOrder is, in a second window, the order each peer last sent
+	// (ini-vlq4). Main goroutine.
+	sentAgentOrder   []string
+	servedAgentOrder map[string][]string
 	// ownershipServed records whether a secondary has ever been served an
 	// ownership map. Before that it renders nothing rather than guessing.
 	ownershipServed bool
@@ -1463,6 +1468,10 @@ func Run(cfg Config) error {
 		pm.SetOnPaneOwnership(func(owner map[string]string) {
 			t.runOnMain(func() { t.applyServedPaneOwnership(owner) })
 		})
+		// Window 1's agent order (ini-vlq4): numbers only, on the main loop.
+		pm.SetOnAgentOrder(func(peerName string, names []string) {
+			t.runOnMain(func() { t.applyServedAgentOrder(peerName, names) })
+		})
 		// Terminal eviction (ini-jhm6): another process took this window's
 		// identity. Surface the reason as Run's return value -- printed after
 		// screen.Fini restores the terminal -- and quit. Deliberately NO
@@ -1952,6 +1961,7 @@ func (t *TUI) handlePeerUpdate(peerName string, newPanes []PaneView, connected b
 	if len(t.layoutState.Order) > 0 {
 		reorderPanes(t.panes, t.layoutState.Order)
 	}
+	t.restampServedOrder(peerName)
 	// Keep the agents-modal selection state valid against the new pane set so a
 	// stale filtered/selected index can't crash the render loop (ini-w7ym).
 	t.agentsReconcile()
@@ -1999,6 +2009,7 @@ func (t *TUI) handlePeerPaneAdded(peerName string, pane PaneView) {
 	if len(t.layoutState.Order) > 0 {
 		reorderPanes(t.panes, t.layoutState.Order)
 	}
+	t.restampServedOrder(peerName)
 	t.handleAgentEvent(AgentEvent{
 		Type:   EventPeerConnected,
 		Detail: fmt.Sprintf("%s: %s pushed", peerName, pane.Name()),

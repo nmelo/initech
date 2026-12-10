@@ -82,6 +82,11 @@ type peerManager struct {
 	// how a secondary learns which panes it renders; it derives nothing
 	// itself.
 	onPaneOwnership func(owner map[string]string)
+	// onAgentOrder delivers window 1's agent order (ini-vlq4); lastOrder is
+	// each peer's latest, kept so a callback set after the order arrived
+	// still gets it. Both under cbMu.
+	onAgentOrder func(peerName string, names []string)
+	lastOrder    map[string][]string
 	// onEvicted is called AT MOST ONCE, when this client concludes another
 	// process has taken over its window identity -- either by the server's
 	// explicit verdict or by inference from consecutive immediate evictions
@@ -676,6 +681,10 @@ func (pm *peerManager) takeAnnouncements(peerName string, pc *peerConn) {
 			pc.applyStrip(ev.Name, ev.Items)
 			continue
 		}
+		if ev.Action == agentOrderAction {
+			pm.deliverAgentOrder(peerName, ev.Names)
+			continue
+		}
 		pm.handleStreamAdded(peerName, pc, ev)
 	}
 }
@@ -838,6 +847,41 @@ func (pm *peerManager) SetOnSessionNotice(fn func(text string)) {
 // SetOnAgentEvent registers the delivery-report callback (ini-ei8l).
 func (pm *peerManager) SetOnAgentEvent(fn func(peerName string, ev ControlResp)) {
 	pm.onAgentEvent = fn
+}
+
+// SetOnAgentOrder registers the callback fired when window 1 sends its agent
+// order (ini-vlq4). An order that arrived before the callback was set (the
+// manager connects as soon as it is made) is delivered now, so the order sent
+// at connect is never lost to the wiring order.
+func (pm *peerManager) SetOnAgentOrder(fn func(peerName string, names []string)) {
+	pm.cbMu.Lock()
+	pm.onAgentOrder = fn
+	pending := make(map[string][]string, len(pm.lastOrder))
+	for peer, names := range pm.lastOrder {
+		pending[peer] = names
+	}
+	pm.cbMu.Unlock()
+	if fn == nil {
+		return
+	}
+	for peer, names := range pending {
+		fn(peer, names)
+	}
+}
+
+// deliverAgentOrder keeps a peer's latest order and hands it to the callback
+// when one is set.
+func (pm *peerManager) deliverAgentOrder(peerName string, names []string) {
+	pm.cbMu.Lock()
+	if pm.lastOrder == nil {
+		pm.lastOrder = make(map[string][]string)
+	}
+	pm.lastOrder[peerName] = names
+	fn := pm.onAgentOrder
+	pm.cbMu.Unlock()
+	if fn != nil {
+		fn(peerName, names)
+	}
 }
 
 // SetOnPaneOwnership registers the callback fired when window 1 serves its

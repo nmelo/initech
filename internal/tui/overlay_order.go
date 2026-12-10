@@ -56,11 +56,12 @@ func (t *TUI) applyOverlayOrder() {
 		if selected != "" && agentKey(p) == selected {
 			t.agents.selected = i
 		}
-		if lp, ok := p.(*Pane); ok && !paneIsRemoteMachine(p) {
+		if lp, ok := p.(*Pane); ok { // a *Pane is always this machine's
 			lp.SetFleetIdx(n)
 			n++
 		}
 	}
+	t.publishAgentOrder()
 }
 
 // paneNumber is the 0-based number of panes[idx]: its stamp, or for a pane

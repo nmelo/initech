@@ -191,7 +191,7 @@ func connectPeerStop(peerName string, remote config.Remote, project *config.Proj
 
 	// Create a single ControlMux for all RemotePanes from this peer.
 	// The mux owns the reader goroutine and routes responses by ID.
-	mux := NewControlMux(ctrl)
+	mux := newControlMuxFrom(ctrl, scanner)
 
 	// Build a reverse map: stream ID -> agent name.
 	agentByStreamID := streamMap.Streams
