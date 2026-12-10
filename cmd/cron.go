@@ -78,7 +78,7 @@ func init() {
 
 func cronCall(cmd *cobra.Command, req tui.IPCRequest) (*tui.IPCResponse, error) {
 	cmd.SilenceUsage = true
-	resp, err := ipcCall(req)
+	resp, err := ipcCall(withPaneKey(req))
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +144,7 @@ func rollBackAdd(reply, flag, consequence string) string {
 	if id == "" {
 		return "not added as " + name + ": the running initech is older than " + flag + ", and its reply named no job to remove (" + strconv.Quote(reply) + "): check initech cron list and remove the job; restart initech on " + Version + " or later and add it again"
 	}
-	resp, err := ipcCall(tui.IPCRequest{Action: "cron_remove", Target: id})
+	resp, err := ipcCall(withPaneKey(tui.IPCRequest{Action: "cron_remove", Target: id}))
 	switch {
 	case err != nil:
 		return "added " + id + " without " + name + " and could not remove it (" + err.Error() + "): remove it with initech cron remove " + id + "; restart initech on " + Version + " or later and add it again"

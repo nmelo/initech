@@ -57,13 +57,17 @@ var (
 
 // IPCRequest is the JSON structure sent by CLI commands to the TUI socket.
 type IPCRequest struct {
-	Action   string   `json:"action"`              // "send", "peek", "list", "peers_query"
-	Target   string   `json:"target"`              // Role name (for send/peek).
-	Host     string   `json:"host"`                // Remote peer name (for cross-machine send). Empty = local.
-	Text     string   `json:"text"`                // Text to inject (for send).
-	Lines    int      `json:"lines"`               // Number of lines to return (for peek, 0 = all).
-	Enter    bool     `json:"enter"`               // Append Enter after text (for send).
-	Prune    bool     `json:"prune,omitempty"`     // reload: also remove deconfigured self-started agents.
+	Action string `json:"action"`          // "send", "peek", "list", "peers_query"
+	Target string `json:"target"`          // Role name (for send/peek).
+	Host   string `json:"host"`            // Remote peer name (for cross-machine send). Empty = local.
+	Text   string `json:"text"`            // Text to inject (for send).
+	Lines  int    `json:"lines"`           // Number of lines to return (for peek, 0 = all).
+	Enter  bool   `json:"enter"`           // Append Enter after text (for send).
+	Prune  bool   `json:"prune,omitempty"` // reload: also remove deconfigured self-started agents.
+	// PaneKey is the caller's INITECH_PANE_KEY, sent by strip, cron and watch
+	// (ini-x8qm): a secret, never logged or echoed. Optional; an older window
+	// ignores it.
+	PaneKey  string   `json:"pane_key,omitempty"`
 	Detail   bool     `json:"detail,omitempty"`    // list: also read each pane's footer and dialog (status --json).
 	ForSec   int      `json:"for_sec,omitempty"`   // dnd on: end after this many seconds, not at turn end.
 	UntilOff bool     `json:"until_off,omitempty"` // dnd on: hold through turn ends until dnd off (ini-pt3j).

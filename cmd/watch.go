@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -190,6 +191,12 @@ func parseWatchUntil(s string, now time.Time) (time.Time, error) {
 // refusal is its one line with exit 1.
 func watchCall(cmd *cobra.Command, req tui.IPCRequest) (*tui.IPCResponse, error) {
 	cmd.SilenceUsage = true
+	req = withPaneKey(req)
+	if req.From == "" {
+		// The pane's agent, so a window can refuse an agent it cannot prove
+		// rather than take it for someone outside any pane (ini-x8qm).
+		req.From = os.Getenv("INITECH_AGENT")
+	}
 	resp, err := ipcCall(req)
 	if err != nil {
 		return nil, err

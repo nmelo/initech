@@ -1209,6 +1209,12 @@ func Run(cfg Config) error {
 	regions := gridRegions(ls.GridCols, ls.GridRows, len(cfg.Agents),
 		initW, paneInitH, ls.ColWeights, ls.RowWeights)
 
+	// The rig's pane key loads before the first pane's environment is built,
+	// so every pane gets its INITECH_PANE_KEY (ini-x8qm). A viewer owns no
+	// panes and keeps none.
+	if !viewer {
+		openRigPaneKey(cfg.ProjectRoot, paneKeyFileWindowOne)
+	}
 	// Inject the socket path and agent name into every agent's environment.
 	for i := range cfg.Agents {
 		cfg.Agents[i].Env = append(cfg.Agents[i].Env, agentIdentityEnv(cfg.Agents[i].Name, sockPath)...)

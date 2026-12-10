@@ -19,7 +19,7 @@ import (
 // identifySendingPane names the serve's pane whose process tree the
 // connection comes from, as the shared identity check (identifyConnection) does: never from
 // what the request says.
-func (d *Daemon) identifySendingPane(conn net.Conn) (string, error) {
+func (d *Daemon) identifySendingPane(conn net.Conn, key string) (string, error) {
 	if d.identifySender != nil {
 		return d.identifySender(conn)
 	}
@@ -31,16 +31,20 @@ func (d *Daemon) identifySendingPane(conn net.Conn) (string, error) {
 		return "", err
 	}
 	var processes []connPaneProcess
+	var names []string
 	for _, p := range d.snapshotPanes() {
 		p.mu.Lock()
+		names = append(names, p.name)
 		if p.alive && p.pid > 0 {
 			processes = append(processes, connPaneProcess{pid: p.pid, identity: connIdentity{agent: p.name}})
 		}
 		p.mu.Unlock()
 	}
-	id, err := identifyAncestor(pid, processes, connParentPID)
+	// The window's rule (identifyConnection), with this serve's own key.
+	walked, end := walkAncestry(pid, processes, connParentPID, procIsInitech)
+	id, err := identityFrom(walked, end, key, names, currentPaneKey())
 	if err != nil {
-		return "", fmt.Errorf("not inside one of its panes")
+		return "", fmt.Errorf("not inside one of its panes: %w", err)
 	}
 	return id.agent, nil
 }
@@ -50,7 +54,7 @@ func (d *Daemon) identifySendingPane(conn net.Conn) (string, error) {
 // the only one connected. It answers in a local send's words, the agent named
 // as the sender named it.
 func (d *Daemon) sendToConnectedMachine(conn net.Conn, req IPCRequest) {
-	from, err := d.identifySendingPane(conn)
+	from, err := d.identifySendingPane(conn, req.PaneKey)
 	if err != nil {
 		writeIPCResponse(conn, IPCResponse{Error: fmt.Sprintf(
 			"agent %q is not on this machine, and only an agent this serve started can send to another machine through it (%v). For a remote agent use host:agent (e.g. 'initech send workbench:%s ...').",

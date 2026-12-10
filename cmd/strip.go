@@ -62,7 +62,7 @@ func runStrip(cmd *cobra.Command, args []string) error {
 	if !stripClear && len(checked) == 0 && !stripStdin {
 		return fmt.Errorf("every item is blank; give an item, or use --clear to remove the strip")
 	}
-	resp, err := ipcCall(tui.IPCRequest{Action: "strip", Target: agent, Items: checked})
+	resp, err := ipcCall(withPaneKey(tui.IPCRequest{Action: "strip", Target: agent, Items: checked}))
 	if err != nil {
 		return err
 	}

@@ -71,7 +71,7 @@ func (t *TUI) handleIPCStrip(conn net.Conn, req IPCRequest) {
 		reply(IPCResponse{Error: "this window keeps no strips (no project)"})
 		return
 	}
-	if err := t.stripCallerIs(conn, req.Target); err != nil {
+	if err := t.stripCallerIs(conn, req.Target, req.PaneKey); err != nil {
 		var codex bool
 		t.runOnMain(func() {
 			if pv := t.findPaneByName(req.Target); pv != nil {
@@ -138,7 +138,7 @@ func (d *Daemon) handleIPCStrip(conn net.Conn, req IPCRequest) {
 		reply(IPCResponse{Error: "this daemon keeps no strips (no project)"})
 		return
 	}
-	if caller, err := d.identifySendingPane(conn); err != nil || caller != req.Target {
+	if caller, err := d.identifySendingPane(conn, req.PaneKey); err != nil || caller != req.Target {
 		if p := d.findPane(req.Target); p != nil && isCodexPane(p) && (err != nil || caller == "") {
 			reply(IPCResponse{Error: stripCodexRefusal})
 			return
@@ -174,11 +174,11 @@ func (d *Daemon) handleIPCStrip(conn net.Conn, req IPCRequest) {
 // pane it names: the list belongs to its pane's agent (point 5), so it is
 // attributed by the caller's process tree (identifyConnection), never by what
 // the request says.
-func (t *TUI) stripCallerIs(conn net.Conn, agent string) error {
+func (t *TUI) stripCallerIs(conn net.Conn, agent, key string) error {
 	identify := t.identifyStripCaller
 	if identify == nil {
 		identify = func(c net.Conn) (string, error) {
-			id, err := t.identifyConnection(c)
+			id, err := t.identifyConnection(c, key)
 			return id.agent, err
 		}
 	}

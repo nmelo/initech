@@ -52,3 +52,12 @@ func connParentPID(pid int) (int, error) {
 	}
 	return strconv.Atoi(fields[1])
 }
+
+// connProcessName is pid's command name as the process table keeps it.
+func connProcessName(pid int) (string, error) {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(b)), nil
+}

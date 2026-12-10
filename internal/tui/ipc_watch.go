@@ -41,14 +41,14 @@ type WatchListing struct {
 }
 
 // watchIdentify is the agent behind conn, worked out from the connection as
-// initech cron is, never from what the request says. "" means the
-// command ran outside any agent's pane. Tests stand in for it.
-var watchIdentify = func(t *TUI, conn net.Conn) string {
-	id, err := t.identifyConnection(conn)
+// initech cron is (key: the request's pane key), never from what the request
+// says. An error means no pane proved the caller. Tests stand in for it.
+var watchIdentify = func(t *TUI, conn net.Conn, key string) (string, error) {
+	id, err := t.identifyConnection(conn, key)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return id.agent
+	return id.agent, nil
 }
 
 // watchValidatorFor is the condition check the handler runs at set time:
@@ -62,7 +62,17 @@ var watchHandlerNow = time.Now
 // lives in window 1 and is only touched on the main goroutine; a second
 // window and the serve daemon keep none, and say so.
 func (t *TUI) handleIPCWatch(conn net.Conn, req IPCRequest) {
-	owner := watchIdentify(t, conn)
+	owner, err := watchIdentify(t, conn, req.PaneKey)
+	if err != nil {
+		// A caller that says it is an agent (its name or a pane key) and is not
+		// proved is refused with why (ini-x8qm), never taken for someone
+		// outside any pane. With neither, it is outside any pane: owner "".
+		if req.PaneKey != "" || req.From != "" {
+			writeIPCResponse(conn, IPCResponse{Error: err.Error()})
+			return
+		}
+		owner = ""
+	}
 	now := watchHandlerNow()
 	var set WatchSetRequest
 	if req.Action == "watch_set" {

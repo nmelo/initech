@@ -78,6 +78,7 @@ internal/roles/selector_unit_test.go          windows  # undefined: buildDisplay
 # hanging is the symptom, not the whole finding.
 internal/tui/window_server_test.go            windows  # tui package hangs 600s on windows CI: goroutines stuck in startWindowServer TCP Accept (run 31651424793)
 internal/tui/protocol_version_test.go         windows  # drives window_server_test.go's startTestWindowServer, which hangs the tui package on windows CI (run 31651424793); the portable half lives untagged in protocol_version_portable_test.go
+internal/tui/x8_orphan_test.go               windows  # a double-forked caller adopted by PID 1 over unix sockets (ini-x8qm); Windows refuses identity before the walk (connWindowsRefusal); the portable checks live untagged in pane_key_test.go
 internal/tui/inbox_gone_conn_test.go         windows  # drives window_server_test.go's startTestWindowServer and dialWindow (windows-excluded); the portable checks live untagged in inbox_gone_test.go
 internal/tui/window_token_test.go             windows  # drives window_server_test.go's startWindowServer helpers, which hang the tui package on windows CI (run 31651424793); the fail-closed hello check is portable in window_token_portable_test.go
 internal/tui/strip_stream_conn_test.go        windows  # drives window_server_test.go's startTestWindowServer, which hangs the tui package on windows CI (run 31651424793); the portable half of the strip stream tests lives untagged in strip_stream_test.go

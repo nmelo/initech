@@ -460,6 +460,9 @@ func RunDaemon(cfg DaemonConfig) error {
 	}
 	d.sockPath = sockPath
 
+	// The serve's own pane key, before the panes' environments are built
+	// (ini-x8qm).
+	openRigPaneKey(cfg.Project.Root, paneKeyFileServe)
 	// Inject INITECH_SOCKET and INITECH_AGENT into every agent's environment.
 	for i := range cfg.Agents {
 		var sock []string

@@ -30,11 +30,11 @@ type CronListing struct {
 
 // cronCaller is the agent behind conn: worked out from the connection, the way
 // initech watch and strip are, never from what the request says about itself.
-func (t *TUI) cronCaller(conn net.Conn) (string, error) {
+func (t *TUI) cronCaller(conn net.Conn, key string) (string, error) {
 	if t.sched.identify != nil {
 		return t.sched.identify(conn)
 	}
-	id, err := t.identifyConnection(conn)
+	id, err := t.identifyConnection(conn, key)
 	if err != nil {
 		return "", err
 	}
@@ -59,7 +59,7 @@ func (t *TUI) handleIPCCron(conn net.Conn, req IPCRequest) {
 			writeIPCResponse(conn, IPCResponse{Error: "unreadable job: " + err.Error()})
 			return
 		}
-		owner, err := t.cronCaller(conn)
+		owner, err := t.cronCaller(conn, req.PaneKey)
 		if err != nil {
 			writeIPCResponse(conn, IPCResponse{Error: "a job is owned by the agent that adds it: " + err.Error()})
 			return
@@ -92,7 +92,7 @@ func (t *TUI) handleIPCCron(conn net.Conn, req IPCRequest) {
 		}
 		writeIPCResponse(conn, IPCResponse{OK: true, Data: reply})
 	case "cron_remove":
-		by, err := t.cronCaller(conn)
+		by, err := t.cronCaller(conn, req.PaneKey)
 		if err != nil {
 			writeIPCResponse(conn, IPCResponse{Error: "removing a job needs to know which agent asks: " + err.Error()})
 			return

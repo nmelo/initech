@@ -34,3 +34,19 @@ func connParentPID(pid int) (int, error) {
 	}
 	return int(info.Eproc.Ppid), nil
 }
+
+// connProcessName is pid's command name as the process table keeps it.
+func connProcessName(pid int) (string, error) {
+	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return "", err
+	}
+	b := info.Proc.P_comm[:]
+	for i, c := range b {
+		if c == 0 {
+			b = b[:i]
+			break
+		}
+	}
+	return string(b), nil
+}

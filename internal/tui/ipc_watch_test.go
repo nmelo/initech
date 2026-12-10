@@ -28,7 +28,7 @@ func watchTUI(t *testing.T, panes ...*Pane) *TUI {
 
 func watchIPC(t *testing.T, tui *TUI, req IPCRequest) IPCResponse {
 	t.Helper()
-	watchIdentify = func(*TUI, net.Conn) string { return req.From }
+	watchIdentify = func(*TUI, net.Conn, string) (string, error) { return req.From, nil }
 	conn := &fakeConn{}
 	tui.handleIPCWatch(conn, req)
 	var resp IPCResponse
@@ -154,7 +154,7 @@ func TestWatchIPC_Count_IsTheAgentsWaitingWatches(t *testing.T) {
 // a request claiming eng4 from eng6's pane sets eng6's watch.
 func TestWatchIPC_TheOwnerIsTheConnections_NotTheRequests(t *testing.T) {
 	tui := watchTUI(t)
-	watchIdentify = func(*TUI, net.Conn) string { return "eng6" }
+	watchIdentify = func(*TUI, net.Conn, string) (string, error) { return "eng6", nil }
 	body, _ := json.Marshal(beadReq("ini-a", "w"))
 	conn := &fakeConn{}
 	tui.handleIPCWatch(conn, IPCRequest{Action: "watch_set", From: "eng4", Text: string(body)})

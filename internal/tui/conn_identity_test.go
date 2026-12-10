@@ -91,7 +91,7 @@ func TestConnIdentity_RealPaneConnectionIgnoresForgedEnvironment(t *testing.T) {
 	if !scanner.Scan() || scanner.Text() != "hello" {
 		t.Fatalf("helper did not call: %v", scanner.Err())
 	}
-	identity, err := app.identifyConnection(conn)
+	identity, err := app.identifyConnection(conn, "")
 	if err != nil || identity.agent != "eng3" {
 		t.Fatalf("peer attribution = %+v, %v; want eng3 (the pane), not the caller's INITECH_AGENT", identity, err)
 	}
