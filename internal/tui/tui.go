@@ -623,6 +623,11 @@ func (t *TUI) applyLayout() {
 	// re-plan, and re-planning republishes. It is cheap: a map build and a
 	// comparison, no I/O, and the broadcast fires only on difference.
 	t.publishPaneOwnership()
+	// NUMBER BEFORE PLANNING (ini-jnb2), on the same seam and for the same
+	// reason: the plan carries each ribbon's number, so a plan made before
+	// the overlay order was applied drew old numbers until the next re-plan
+	// (a grab re-planned, then saved; the save renumbered after the plan).
+	t.numberByOverlay()
 
 	var w, h int
 	if t.screen != nil {
@@ -812,6 +817,10 @@ func (t *TUI) saveLayoutIfConfigured() {
 	if !t.isFleetAuthority() {
 		return
 	}
+	// The panes take the overlay's order, and its numbers, before the order
+	// is snapshotted (ini-jnb2): a save that no re-plan precedes still writes
+	// the order the overlay shows.
+	t.numberByOverlay()
 	// Snapshot current pane order into layoutState before persisting.
 	t.layoutState.Order = make([]string, len(t.panes))
 	for i, p := range t.panes {
@@ -1523,7 +1532,7 @@ func Run(cfg Config) error {
 		}
 	}
 
-	stampFleetThenApplyOrder(t.panes, t.layoutState.Order)
+	t.numberAtStart()
 
 	// Initialize live engine if the restored layout is in live mode.
 	// Without this, liveEngine is nil and applyLayout falls through to
@@ -2067,6 +2076,26 @@ func calcLiveFocusSplit(n, screenW, screenH int) []Region {
 		leftW = 1
 	}
 	return []Region{{X: 0, Y: 0, W: leftW, H: screenH}}
+}
+
+// numberAtStart numbers the panes at start: laid out in the saved order (so
+// each column keeps the order moves gave it), then numbered and laid out in
+// the overlay's order (ini-jnb2).
+func (t *TUI) numberAtStart() {
+	stampFleetThenApplyOrder(t.panes, t.layoutState.Order)
+	t.numberByOverlay()
+}
+
+// numberByOverlay lays window 1's panes out in the overlay's order and
+// numbers them by it (ini-jnb2). Window 1 of a project only, the same gate as
+// the layout save: a second window's arrangement is its own, and a TUI with
+// no project keeps the order it was given. Main goroutine.
+func (t *TUI) numberByOverlay() {
+	if t.projectRoot == "" || !t.isFleetAuthority() {
+		return
+	}
+	t.ensureGroups(false)
+	t.applyOverlayOrder()
 }
 
 // liveFocusRightX is where the live focus split's right region starts.
