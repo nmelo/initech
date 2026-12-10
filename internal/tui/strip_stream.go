@@ -54,6 +54,12 @@ func (d *Daemon) sendStrips(ctrl net.Conn, mu *sync.Mutex) {
 }
 
 func writeLocked(ctrl net.Conn, mu *sync.Mutex, msg any) {
+	if ctrl == nil {
+		// A client with no control stream has nothing to write to: a window
+		// registered without one (as tests stand for a connected window) is
+		// skipped, never a nil write that panics the broadcast (ini-vlq4).
+		return
+	}
 	if mu != nil {
 		mu.Lock()
 		defer mu.Unlock()

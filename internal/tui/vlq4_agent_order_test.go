@@ -406,3 +406,14 @@ func TestAgentOrder_AConnectWithNoStripsAndNoOrderIsAsToday(t *testing.T) {
 		t.Fatalf("orders %d, strip %q, number %d; want none, none and the hello place 0", orders, rp.StripItems(), rp.FleetIdx())
 	}
 }
+
+// A client with no control stream (as tests stand for a connected window) is
+// skipped by the order broadcast, never a panic; the order is still kept for
+// the next window to connect.
+func TestAgentOrder_AClientWithNoStreamIsSkipped(t *testing.T) {
+	ws := &windowServer{daemon: &Daemon{clients: map[string]net.Conn{"window-2": nil}}}
+	ws.setAgentOrder(w1Order)
+	if !reflect.DeepEqual(ws.daemon.agentOrder, w1Order) {
+		t.Fatalf("order kept %v", ws.daemon.agentOrder)
+	}
+}
