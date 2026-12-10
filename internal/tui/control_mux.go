@@ -5,7 +5,6 @@
 package tui
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -24,7 +23,6 @@ type RequestHandler func(resp ControlResp) ControlResp
 // command, and waits for the response with that ID. A single readLoop goroutine
 // reads all messages and dispatches by ID.
 type ControlMux struct {
-	scanner *bufio.Scanner // the handshake's, to read on from (newControlMuxFrom); nil: a fresh one
 	conn    net.Conn
 	writeMu sync.Mutex // Serializes writes to the control stream.
 	nextID  atomic.Uint64
@@ -49,17 +47,7 @@ type ControlMux struct {
 // NewControlMux creates a multiplexer for the given control stream connection
 // and starts the background reader goroutine.
 func NewControlMux(conn net.Conn) *ControlMux {
-	return newControlMuxFrom(conn, nil)
-}
-
-// newControlMuxFrom is NewControlMux reading on with the scanner that read
-// the handshake (ini-vlq4). A scanner reads ahead: frames window 1 wrote
-// right behind stream_map (replay_done, the strips, the agent order) can
-// already sit in the handshake scanner's buffer, and a second scanner on the
-// same stream never sees them. nil makes a fresh scanner, as before.
-func newControlMuxFrom(conn net.Conn, sc *bufio.Scanner) *ControlMux {
 	m := &ControlMux{
-		scanner:  sc,
 		conn:     conn,
 		pending:  make(map[string]chan ControlResp),
 		events:   make(chan ControlResp, 32),
@@ -234,10 +222,7 @@ func (m *ControlMux) queueAnnouncement(resp ControlResp) {
 // waiting callers (by ID) or to the events channel (no ID).
 func (m *ControlMux) readLoop() {
 	defer close(m.done)
-	scanner := m.scanner
-	if scanner == nil {
-		scanner = NewIPCScanner(m.conn)
-	}
+	scanner := NewIPCScanner(m.conn)
 	for scanner.Scan() {
 		var resp ControlResp
 		if err := json.Unmarshal(scanner.Bytes(), &resp); err != nil {
@@ -290,7 +275,7 @@ func (m *ControlMux) readLoop() {
 					m.writeMu.Unlock()
 				})
 			}
-		} else if resp.Action == streamAddedAction || resp.Action == stripAction || resp.Action == agentOrderAction {
+		} else if resp.Action == streamAddedAction || resp.Action == stripAction {
 			// A strip rides the same lossless, ordered queue: a dropped one
 			// would leave a window drawing an old list (D8).
 			m.queueAnnouncement(resp)

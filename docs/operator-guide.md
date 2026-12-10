@@ -145,7 +145,7 @@ An agent tile with fewer than six content rows shows the last rows of a 40-row t
 
 Press Alt+a to open the grid, then an arrow key to enter the list. The footer reads `Spc hide  ↵ grab  p pin  P protect  s/S suspend  / find  g group  < > band  m monitor  A all  R reset  Esc close`. With multiple windows, `m` moves the selected agent’s whole group to the next window.
 
-An agent's number is its place in the main window's grid: down each column, the columns left to right, each window's columns in the order the grid shows them, and agents on other machines after this machine's. The main window lays its panes out in that order, Option+arrows step through it, and `initech status`, `initech patrol` and the app list agents in it. Moving an agent, grabbing it into another group or moving a column renumbers at once, and the numbers hold across a restart; a hidden agent keeps its number. A second window shows the same numbers for the main window's agents, on its ribbons and in its grid, and follows each change without reconnecting; its own arrangement of panes stays its own. When either window runs a version without this, the second window numbers the main window's agents in the order they were created.
+In the main window, an agent's number is its place in the grid: down each column, the columns left to right, each window's columns in the order the grid shows them, and agents on other machines after this machine's. The main window lays its panes out in that order, Option+arrows step through it, and `initech status`, `initech patrol` and the app list agents in it. Moving an agent, grabbing it into another group or moving a column renumbers at once, and the numbers hold across a restart; a hidden agent keeps its number.
 
 ### Rig panel
 
