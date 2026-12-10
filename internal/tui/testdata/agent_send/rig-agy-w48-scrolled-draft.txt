@@ -1,0 +1,21 @@
+  ▄▀▀      ▀▀▄                                  
+                                                
+  Antigravity CLI 1.5.28                        
+  user@example.test (plan)                      
+  Gemini 4 Neon (XHigh)                         
+  ~/work/rig/eng4                               
+                                                
+────────────────────────────────────────────────
+> ↑ 1 more lines                                
+  xxxxxxxxxx xxxxxxxxxx xxxxx xxx xxxxxxxxxxxx  
+  xxxxxxxxx xxx xxx xxxx xx xxxx xxxxxxxxxxx    
+  xxx xxxx xxx xxxx xxxxxxxxxxxx xxxx xxx xxxx  
+  xxx xxxxxxx xxxxxx xxxxxxx xxxxxxxxxxxx       
+  xxxxxxxx xxxxxxxx xxxxxxxxx xxx xxxxx xxx     
+  xxxxxxxx xxxx xxxxxx xxx xxxxx xxx            
+  xxxxxxxxxxxx xxxx xxx xxxxxxxxx xxxxxxxxx     
+  xxxxxxx xxxxxx xxxxxxxx xxxx xxx xxx xxx xxx  
+  xxxxxxxx xxxx xxxxxxx xx xxx xxxxx xxx xxxx   
+  xxx xxxxx xxxxx xxx xxxx xx xxxxx xxxxx       
+────────────────────────────────────────────────
+                    auto · Gemini 4 Neon · xhigh

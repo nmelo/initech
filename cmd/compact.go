@@ -129,7 +129,7 @@ func compactAgent(w io.Writer, target, host, text, self string) error {
 		return nil
 	}
 	if before.contextPercent == nil {
-		return &unconfirmedSendError{compactUnknownLine}
+		return &unconfirmedSendError{line: compactUnknownLine}
 	}
 	from := *before.contextPercent
 	deadline := time.Now().Add(compactWatchWindow)
@@ -144,7 +144,7 @@ func compactAgent(w io.Writer, target, host, text, self string) error {
 			return nil
 		}
 	}
-	return &unconfirmedSendError{compactNoDropLine}
+	return &unconfirmedSendError{line: compactNoDropLine}
 }
 
 // readCompactPane reads the agent from the list initech status --json uses:

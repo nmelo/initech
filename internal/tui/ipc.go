@@ -797,10 +797,10 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 		LogInfo("inject", "submit sent, unconfirmed", "pane", pane.Name(), "mode", mode, "why", "no composer check for this agent type")
 		if config.IsCodexLikeAgentType(pane.AgentType()) && pane.submitKey != "ctrl+enter" {
 			pane.writeInput([]byte("\r"))
-			return SendVerdict{Outcome: DeliveryUnchecked, Reason: uncheckedVerdictReason}
+			return rawSubmitVerdict(pane)
 		}
 		sendSubmitKey(pane.emu, pane.submitKey)
-		return SendVerdict{Outcome: DeliveryUnchecked, Reason: uncheckedVerdictReason}
+		return rawSubmitVerdict(pane)
 	}
 
 	// Bracketed paste mode: wait for Claude Code's paste completion
@@ -815,6 +815,17 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	ps := newPendingSubmit(text, mode, "")
 	ps.seenInBox, ps.census = sighting.wait()
 	return confirmAndRetrySubmit(pane, ps)
+}
+
+// rawSubmitVerdict is the verdict of a raw send whose Enter nothing checks:
+// unchecked, except OpenCode, which answers unconfirmed until initech reads
+// an OpenCode box (ini-rwci). Its sends were left typed and unsent while the
+// sender, reading exit 0, took them as delivered.
+func rawSubmitVerdict(pane *Pane) SendVerdict {
+	if pane.AgentType() == config.AgentTypeOpenCode {
+		return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: openCodeUncheckedReason}
+	}
+	return SendVerdict{Outcome: DeliveryUnchecked, Reason: uncheckedVerdictReason}
 }
 
 // submitConfirmWindow is how long the send path watches the composer after

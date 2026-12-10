@@ -169,7 +169,7 @@ func TestRunAssign_SingleBeadSuccess(t *testing.T) {
 		return nil
 	}
 
-	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true})
+	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true, Delivery: tui.DeliveryDelivered})
 	t.Setenv("INITECH_SOCKET", sockPath)
 
 	var stderr bytes.Buffer
@@ -199,7 +199,7 @@ func TestRunAssign_MultiBeadSuccess(t *testing.T) {
 
 	assignTitles(func(id string) (string, error) { return "Task " + id, nil })
 
-	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true})
+	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true, Delivery: tui.DeliveryDelivered})
 	t.Setenv("INITECH_SOCKET", sockPath)
 
 	var stderr bytes.Buffer
@@ -228,7 +228,7 @@ func TestRunAssign_PartialFailure(t *testing.T) {
 		return "Task " + id, nil
 	})
 
-	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true})
+	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true, Delivery: tui.DeliveryDelivered})
 	t.Setenv("INITECH_SOCKET", sockPath)
 
 	var stderr bytes.Buffer
@@ -258,7 +258,7 @@ func TestRunAssign_AllFail(t *testing.T) {
 		return "", fmt.Errorf("bead %s not found", id)
 	})
 
-	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true})
+	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true, Delivery: tui.DeliveryDelivered})
 	t.Setenv("INITECH_SOCKET", sockPath)
 
 	rootCmd.SetOut(&bytes.Buffer{})
@@ -287,7 +287,7 @@ func TestRunAssign_DeduplicatesBeads(t *testing.T) {
 		return nil
 	}
 
-	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true})
+	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true, Delivery: tui.DeliveryDelivered})
 	t.Setenv("INITECH_SOCKET", sockPath)
 
 	var stderr bytes.Buffer
@@ -311,7 +311,7 @@ func TestRunAssign_CrossMachineAgent(t *testing.T) {
 
 	assignTitles(func(id string) (string, error) { return "Task", nil })
 
-	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true})
+	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true, Delivery: tui.DeliveryDelivered})
 	t.Setenv("INITECH_SOCKET", sockPath)
 
 	var stderr bytes.Buffer
@@ -338,7 +338,7 @@ func TestRunAssign_ClaimFailure(t *testing.T) {
 		return fmt.Errorf("bd update failed: locked")
 	}
 
-	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true})
+	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true, Delivery: tui.DeliveryDelivered})
 	t.Setenv("INITECH_SOCKET", sockPath)
 
 	rootCmd.SetOut(&bytes.Buffer{})

@@ -47,7 +47,11 @@ so a dispatched bead never misreports what is happening to it.
 
 Multiple beads are claimed individually (partial failures are logged and
 skipped), then dispatched as one consolidated message. Exit 0 if at least
-one bead succeeds, exit 1 if all fail.
+one bead succeeds, exit 1 if all fail. The message is reported as initech
+send reports it, with send's own line. A message initech could not confirm
+(for example still in the agent's box) leaves the beads claimed and ends
+with "assigned <bead> to <agent>; the message was not confirmed submitted:
+<reason>; peek <agent> before resending", exit 2; a refused message exits 1.
 
 With dispatch_context_warn_percent set in initech.yaml, a new bead for an
 agent whose context is at or above it also sends you (the agent running
@@ -304,23 +308,20 @@ func runAssign(cmd *cobra.Command, args []string) error {
 	// Build consolidated dispatch message.
 	dispatch := buildDispatchMessage(successes, assignMessage)
 
-	sendReq := tui.IPCRequest{
+	// The message's fate is reported as initech send reports it, verdict by
+	// verdict (ini-rwci): held and deferred are delivered later and pass. A
+	// message that could not be confirmed may well have arrived, so the claim
+	// stands and its line and exit status come last.
+	_, sendErr := deliverRequestVia(cmd.ErrOrStderr(), ipcCall, tui.IPCRequest{
 		Action: "send",
 		Target: agent,
 		Host:   host,
 		Text:   dispatch,
 		Enter:  true,
-	}
-	resp, err := ipcCall(sendReq)
-	if err != nil {
-		return fmt.Errorf("beads claimed but dispatch failed: %w\nRun: initech send %s to notify manually", err, agent)
-	}
-	if !resp.OK {
-		return fmt.Errorf("beads claimed but dispatch failed: %s\nRun: initech send %s to notify manually", resp.Error, agent)
-	}
-	if resp.Delivery == tui.DeliveryHeld {
-		// Held for do-not-disturb is delivered later, in order (ini-x432).
-		fmt.Fprintln(cmd.ErrOrStderr(), resp.Data)
+	})
+	var unconfirmed *unconfirmedSendError
+	if sendErr != nil && !errors.As(sendErr, &unconfirmed) {
+		return fmt.Errorf("beads claimed but dispatch failed: %w\nRun: initech send %s to notify manually", sendErr, agent)
 	}
 
 	// The previous holder of a moved bead hears it from initech, after the
@@ -355,6 +356,12 @@ func runAssign(cmd *cobra.Command, args []string) error {
 		summary += fmt.Sprintf(" (failed: %s)", strings.Join(failures, ", "))
 	}
 	fmt.Fprintln(cmd.ErrOrStderr(), summary)
+	if unconfirmed != nil {
+		// Both facts in one line (pm, ini-rwci): the claim stands, and the
+		// message may sit unsent in the agent's box.
+		return &unconfirmedSendError{line: fmt.Sprintf("assigned %s to %s; the message was not confirmed submitted: %s; peek %s before resending",
+			strings.Join(successIDs, ", "), agent, unconfirmed.reason, agent)}
+	}
 	return nil
 }
 

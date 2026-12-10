@@ -46,6 +46,9 @@ func i35wActionIPC(t *testing.T, byAction map[string]tui.IPCResponse) string {
 			resp, ok := byAction[req.Action]
 			if !ok {
 				resp = tui.IPCResponse{OK: true}
+				if req.Action == "send" {
+					resp.Delivery = tui.DeliveryDelivered // today's TUI answers with its verdict (ini-69fy)
+				}
 			}
 			if resp.Error == i35wHang {
 				<-done // a TUI that never answers in time

@@ -79,6 +79,9 @@ func startWarnTUI(t *testing.T, panes ...map[string]any) *warnTUI {
 					data, _ := json.Marshal(f.panes)
 					resp.Data = string(data)
 				}
+				if req.Action == "send" {
+					resp.Delivery = tui.DeliveryDelivered // today's TUI answers with its verdict (ini-69fy)
+				}
 				if req.Action == "send" && req.Target == f.refuseSendTo && f.refuseSendTo != "" {
 					resp = tui.IPCResponse{OK: false, Error: "agent not found: " + req.Target}
 				}

@@ -60,7 +60,11 @@ const (
 const (
 	withheldVerdictReason  = "submit withheld, awaiting composer repaint; the TUI delivers it when the box repaints and reports"
 	uncheckedVerdictReason = "no delivery check for this agent type"
-	noPTYVerdictReason     = "pane has no PTY"
+	// openCodeUncheckedReason is an OpenCode send's verdict until initech
+	// reads an OpenCode box (ini-rwci): unconfirmed, so the sender never
+	// reads a message that may sit unsent as delivered.
+	openCodeUncheckedReason = "initech cannot read an OpenCode input box yet: the message may still be in it, unsent; peek the pane"
+	noPTYVerdictReason      = "pane has no PTY"
 	// StuckInputDeferral is the deferral of a message held behind a pane that
 	// is not reading: the CLI prints it in place of the dialog's words.
 	StuckInputDeferral     = "the pane is not reading its input; will deliver when it does"

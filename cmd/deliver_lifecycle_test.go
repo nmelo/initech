@@ -195,7 +195,7 @@ func dispatchWriteFor(t *testing.T, target string) (status string, recordImpleme
 		status, recordImplementer = st, record
 		return nil
 	}
-	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true})
+	sockPath := startFakeIPC(t, tui.IPCResponse{OK: true, Delivery: tui.DeliveryDelivered}) // today's TUI answers with its verdict (ini-69fy)
 	t.Setenv("INITECH_SOCKET", sockPath)
 	rootCmd.SetOut(&bytes.Buffer{})
 	rootCmd.SetErr(&bytes.Buffer{})

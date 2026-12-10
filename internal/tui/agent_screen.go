@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nmelo/initech/internal/config"
@@ -42,6 +43,7 @@ type agentFrame struct {
 	box          bool
 	draft        string
 	draftRows    []string
+	draftHidden  int // rows of the draft agy scrolled above its box ("↑ N more lines")
 	queued       []string
 	nextTool     bool // Codex will submit these items at its next tool call.
 	busy, dialog bool
@@ -414,11 +416,19 @@ func readAgyFrame(rows []string) agentFrame {
 	for _, row := range rows[top+2 : end] {
 		box = append(box, strings.TrimSpace(row))
 	}
+	// A draft taller than the box scrolls: agy hides its first rows behind
+	// "↑ N more lines" on the prompt row (ini-rwci, measured at 48 columns).
+	// The marker is not draft text; the rows under it end the draft.
+	hidden := 0
+	if m := agyScrolledMarker.FindStringSubmatch(box[0]); m != nil && len(box) > 1 {
+		hidden, _ = strconv.Atoi(m[1])
+		box = box[1:]
+	}
 	draft := strings.TrimSpace(strings.Join(box, " "))
 	if agyHintOnly(draft) {
 		draft = ""
 	}
-	frame := agentFrame{box: true, busy: busy, draftRows: box, draft: draft, transcript: rows[:top]}
+	frame := agentFrame{box: true, busy: busy, draftRows: box, draftHidden: hidden, draft: draft, transcript: rows[:top]}
 	if queueVisible {
 		// Only the queue directly above this composer belongs to its queue footer.
 		start := top
@@ -480,6 +490,24 @@ func agyQueuedAppend(before, after agentFrame, proof messageProof) int {
 		}
 	}
 	return before.native
+}
+
+// agyScrolledMarker is agy's prompt row when a draft has scrolled: the
+// number of rows hidden above the box.
+var agyScrolledMarker = regexp.MustCompile(`^↑ (\d+) more lines?$`)
+
+// matchesDisplayTail reports whether the visible rows of a scrolled box are
+// the end of body, word for word, with something of body hidden above them.
+func matchesDisplayTail(rows []string, body string) bool {
+	var vis []string
+	for _, row := range rows {
+		vis = append(vis, strings.Fields(row)...)
+	}
+	words := strings.Fields(body)
+	if len(vis) == 0 || len(vis) >= len(words) {
+		return false
+	}
+	return slices.Equal(words[len(words)-len(vis):], vis)
 }
 
 func matchesDisplayRows(rows []string, body string) bool {

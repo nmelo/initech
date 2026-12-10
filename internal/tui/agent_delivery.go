@@ -235,6 +235,9 @@ func (p *Pane) awaitAgentFrame(want func(agentFrame) bool) (agentFrame, bool) {
 
 // Wraps split words or replace inter-word space with a row boundary.
 func (f agentFrame) matchesDraft(text string) bool {
+	if f.draftHidden > 0 {
+		return f.draft != "" && matchesDisplayTail(f.draftRows, text)
+	}
 	return f.draft != "" && matchesDisplayRows(f.draftRows, text)
 }
 

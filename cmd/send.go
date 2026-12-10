@@ -271,13 +271,13 @@ const olderTUIVerdictReason = "older initech running; restart it for delivery ve
 
 // unconfirmedSendError is a send that could not confirm delivery: its line,
 // and exit status 2.
-type unconfirmedSendError struct{ line string }
+type unconfirmedSendError struct{ line, reason string }
 
 func (e *unconfirmedSendError) Error() string { return e.line }
 func (e *unconfirmedSendError) ExitCode() int { return exitUnconfirmed }
 
 func unconfirmedSend(name, reason string) error {
-	return &unconfirmedSendError{fmt.Sprintf("could not confirm delivery to %s: %s; peek the pane", name, reason)}
+	return &unconfirmedSendError{line: fmt.Sprintf("could not confirm delivery to %s: %s; peek the pane", name, reason), reason: reason}
 }
 
 // deliverText is initech send's delivery: one send request to the TUI and

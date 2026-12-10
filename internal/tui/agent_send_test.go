@@ -204,7 +204,10 @@ func TestAgentSendCapturedStates(t *testing.T) {
 			// after Esc closed its slash menu, which keeps the typed text.
 			"local-codex-0170-w40-draft", "local-codex-0170-w33-draft", "local-codex-0170-w32-draft",
 			"local-agy-1512-w40-draft", "local-agy-1512-w33-draft", "local-agy-1512-w32-draft",
-			"local-agy-1512-w100-menu-after-esc", "local-agy-1512-w33-menu-after-esc"},
+			"local-agy-1512-w100-menu-after-esc", "local-agy-1512-w33-menu-after-esc",
+			// ini-rwci: a product rig's agy box at 48 columns, scrolled ("> ↑ 1
+			// more lines") by a long message typed and not submitted.
+			"rig-agy-w48-scrolled-draft"},
 		"dialog": {"qa3-codex-shortcuts", "local-codex-update-menu", "local-codex-0170-folder-dialog", "local-codex-0170-approval", "local-agy-1511-model-menu", "local-agy-1511-trust",
 			// ini-1etm: agy's slash menu, wide, at 33 columns, and north's.
 			"local-agy-1512-w100-menu-clear", "local-agy-1512-w33-menu-clear", "north-agy1-w33-slash-menu",
@@ -483,7 +486,13 @@ func TestAgentSendUnsupportedCommandsKeepTheirVerdict(t *testing.T) {
 				p.cfg.Command = []string{"other", "agy"}
 				v := v69Send(t, tu, p.name, "message text", true)
 				got, _, _ := f.stream()
-				if v.Delivery != DeliveryUnchecked || !strings.Contains(got, "message text") {
+				// OpenCode answers unconfirmed until initech reads its box
+				// (ini-rwci); a generic pane stays unchecked. Both are typed.
+				want := DeliveryUnchecked
+				if family == "opencode" {
+					want = DeliveryUnconfirmed
+				}
+				if v.Delivery != want || !strings.Contains(got, "message text") {
 					t.Fatalf("unsupported: reply %+v, PTY %q", v, got)
 				}
 			})

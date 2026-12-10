@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/nmelo/initech/internal/roles"
 	"github.com/nmelo/initech/internal/tui"
@@ -70,21 +69,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	}
 
 	if addBead != "" {
-		time.Sleep(3 * time.Second)
-		dispatch := fmt.Sprintf("[from initech] Resume %s.", addBead)
-		dresp, derr := ipcCallSocket(sockPath, tui.IPCRequest{
-			Action: "send",
-			Target: name,
-			Text:   dispatch,
-			Enter:  true,
-		})
-		if derr != nil {
-			fmt.Fprintf(out, "Warning: could not dispatch bead to %s: %v\n", name, derr)
-		} else if !dresp.OK {
-			fmt.Fprintf(out, "Warning: dispatch to %s: %s\n", name, dresp.Error)
-		} else {
-			fmt.Fprintf(out, "Dispatched: \"%s\"\n", dispatch)
-		}
+		return dispatchResume(out, sockPath, name, fmt.Sprintf("[from initech] Resume %s.", addBead))
 	}
 	return nil
 }

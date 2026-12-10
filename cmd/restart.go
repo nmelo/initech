@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/nmelo/initech/internal/tui"
 	"github.com/spf13/cobra"
@@ -54,21 +53,7 @@ func runRestart(cmd *cobra.Command, args []string) error {
 
 	// Dispatch bead if requested.
 	if restartBead != "" {
-		time.Sleep(3 * time.Second)
-		dispatch := fmt.Sprintf("[from initech] Restarted. Resume %s.", restartBead)
-		dresp, derr := ipcCallSocket(sockPath, tui.IPCRequest{
-			Action: "send",
-			Target: roleName,
-			Text:   dispatch,
-			Enter:  true,
-		})
-		if derr != nil {
-			fmt.Fprintf(out, "Warning: could not dispatch bead to %s: %v\n", roleName, derr)
-		} else if !dresp.OK {
-			fmt.Fprintf(out, "Warning: dispatch to %s: %s\n", roleName, dresp.Error)
-		} else {
-			fmt.Fprintf(out, "Dispatched: \"%s\"\n", dispatch)
-		}
+		return dispatchResume(out, sockPath, roleName, fmt.Sprintf("[from initech] Restarted. Resume %s.", restartBead))
 	}
 
 	return nil
