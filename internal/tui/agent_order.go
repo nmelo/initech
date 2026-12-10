@@ -129,8 +129,8 @@ func (t *TUI) publishAgentOrder() {
 	t.windowSrv.setAgentOrder(names)
 }
 
-// applyServedAgentOrder keeps the order a peer sent and re-stamps that peer's
-// panes from it. It saves nothing: a second window never writes window 1's
+// applyServedAgentOrder keeps the order a peer sent, re-stamps that peer's
+// panes from it and re-plans, so the ribbons show it at once. It saves nothing: a second window never writes window 1's
 // order or groups. Main goroutine.
 func (t *TUI) applyServedAgentOrder(peerName string, names []string) {
 	if t.servedAgentOrder == nil {
@@ -138,6 +138,9 @@ func (t *TUI) applyServedAgentOrder(peerName string, names []string) {
 	}
 	t.servedAgentOrder[peerName] = append([]string(nil), names...)
 	t.restampServedOrder(peerName)
+	// The ribbons draw their numbers from the plan: re-plan so the new
+	// numbers show at once, not at the next unrelated re-plan.
+	t.applyLayout()
 }
 
 // restampServedOrder numbers peerName's panes from the order it last sent.

@@ -501,3 +501,29 @@ func TestAgentOrder_AWindowThatStopsReadingNeverBlocksWindowOne(t *testing.T) {
 		t.Fatal("a connecting window waited on the stuck one")
 	}
 }
+
+// qa2's FAIL: window 2's ribbons follow a new order at once. The numbers live
+// in the plan the ribbons draw from, so a restamp without a re-plan left the
+// old numbers on screen until something else re-planned.
+func TestAgentOrder_TheSecondWindowsRibbonsFollowAtOnce(t *testing.T) {
+	tu := w2Fleet(t)
+	owner := map[string]string{}
+	for _, n := range hireOrder {
+		owner[n] = "window-2"
+	}
+	tu.applyServedPaneOwnership(owner) // window 1 assigns them all here
+	tu.applyLayout()                   // window 2 drawing hello numbers
+	if len(tu.plan.Panes) != len(hireOrder) {
+		t.Fatalf("precondition: window 2 draws %d panes, want %d", len(tu.plan.Panes), len(hireOrder))
+	}
+	tu.applyServedAgentOrder(WindowOnePeerName, w1Order)
+	got := map[string]int{}
+	for _, pr := range tu.plan.Panes {
+		got[pr.Pane.Name()] = pr.Index
+	}
+	for i, n := range w1Order {
+		if got[n] != i+1 {
+			t.Errorf("%s's ribbon reads %d, want %d (ribbons %v)", n, got[n], i+1, got)
+		}
+	}
+}
