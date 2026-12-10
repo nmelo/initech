@@ -528,17 +528,36 @@ func agyQueuedAppend(before, after agentFrame, proof messageProof) int {
 var agyScrolledMarker = regexp.MustCompile(`^↑ (\d+) more lines?$`)
 
 // matchesDisplayTail reports whether the visible rows of a scrolled box are
-// the end of body, word for word, with something of body hidden above them.
+// the end of body, with something of body hidden above them. The rows are
+// matched as matchesDisplayRows matches a box, so a word agy split across
+// two rows (a long path, hard-wrapped) still matches; the visible part may
+// start inside such a word, its first half on the hidden row above (qa2,
+// ini-rwci).
 func matchesDisplayTail(rows []string, body string) bool {
-	var vis []string
+	body = strings.TrimSpace(body)
+	first := ""
 	for _, row := range rows {
-		vis = append(vis, strings.Fields(row)...)
+		if t := strings.TrimSpace(row); t != "" {
+			first = t
+			break
+		}
 	}
-	words := strings.Fields(body)
-	if len(vis) == 0 || len(vis) >= len(words) {
+	if first == "" {
 		return false
 	}
-	return slices.Equal(words[len(words)-len(vis):], vis)
+	// From 1, never 0: body is trimmed, so a match at i >= 1 leaves something
+	// hidden above the visible rows.
+	for i := 1; i < len(body); i++ {
+		j := strings.Index(body[i:], first)
+		if j < 0 {
+			return false
+		}
+		i += j
+		if matchesDisplayRows(rows, body[i:]) {
+			return true
+		}
+	}
+	return false
 }
 
 func matchesDisplayRows(rows []string, body string) bool {

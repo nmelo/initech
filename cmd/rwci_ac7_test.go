@@ -53,6 +53,11 @@ func TestAC7_CommandsThatSendReportTheMessageLikeSend(t *testing.T) {
 				err := rootCmd.Execute()
 				rootCmd.SetArgs(nil)
 				all := out.String() + errOut.String()
+				// What a user sees (qa2): the one line, never the usage block
+				// and never the error printed a second time.
+				if strings.Contains(all, "Usage:") || strings.Contains(all, "Error:") {
+					t.Errorf("the output holds the usage block or a second error line:\n%s", all)
+				}
 				if v.fail {
 					// The line is the error itself, or printed before it (clear).
 					if err == nil || !strings.Contains(err.Error()+all, v.line) {

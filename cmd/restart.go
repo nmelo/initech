@@ -24,6 +24,8 @@ func init() {
 }
 
 func runRestart(cmd *cobra.Command, args []string) error {
+	// A failure prints its one line, never the usage block (qa2, ini-rwci).
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
 	sockPath, _, err := resolveSocket()
 	if err != nil {
 		return err

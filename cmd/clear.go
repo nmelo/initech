@@ -27,6 +27,8 @@ func init() {
 }
 
 func runClear(cmd *cobra.Command, args []string) error {
+	// A failure prints its one line, never the usage block (qa2, ini-rwci).
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
 	if !clearAll && len(args) == 0 {
 		return fmt.Errorf("specify agent name(s) or use --all")
 	}

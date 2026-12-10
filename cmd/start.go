@@ -24,6 +24,8 @@ func init() {
 }
 
 func runStart(cmd *cobra.Command, args []string) error {
+	// A failure prints its one line, never the usage block (qa2, ini-rwci).
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
 	if startBead != "" && len(args) > 1 {
 		return fmt.Errorf("--bead can only be used when starting a single agent")
 	}

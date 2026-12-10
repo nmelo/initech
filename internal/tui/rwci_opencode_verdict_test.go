@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nmelo/initech/internal/config"
@@ -31,5 +32,13 @@ func TestRawSend_OpenCodeIsUnconfirmed_GenericStaysUnchecked(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// qa2's F3: the CLI ends every could-not-confirm line with "peek the pane",
+// so the reason never carries it (red at 2ea0cad: it said it twice).
+func TestOpenCodeReason_LeavesThePeekToTheLine(t *testing.T) {
+	if strings.Contains(openCodeUncheckedReason, "peek") {
+		t.Errorf("the reason names the peek the CLI adds: %q", openCodeUncheckedReason)
 	}
 }
