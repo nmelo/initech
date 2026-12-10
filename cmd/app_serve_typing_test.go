@@ -32,7 +32,7 @@ func TestAppKeys_TheWordsAreTheCommands(t *testing.T) {
 		t.Setenv("INITECH_AGENT", "")
 		var cli bytes.Buffer
 		cliWords := ""
-		if err := keystrokeAgent(&cli, "a", "", "y", false); err != nil {
+		if err := keystrokeAgent(&cli, "a", "", []string{"y"}, false); err != nil {
 			cliWords = err.Error()
 		} else {
 			cliWords = string(bytes.TrimRight(cli.Bytes(), "\n"))
@@ -58,7 +58,7 @@ func TestAppKeys_ARefusedKeyIsTheCommandsLineAndNoCall(t *testing.T) {
 	startR0q9TUI(t, f)
 	b := &appBackend{}
 	for _, key := range []string{"tab", "", "Enter"} {
-		cliErr := keystrokeAgent(&bytes.Buffer{}, "a", "", key, false)
+		cliErr := keystrokeAgent(&bytes.Buffer{}, "a", "", []string{key}, false)
 		words, ok := b.KeyRefusal("a", key)
 		if ok || cliErr == nil || words != cliErr.Error() {
 			t.Errorf("key %q: refusal %q (ok %v), want the CLI's %v", key, words, ok, cliErr)

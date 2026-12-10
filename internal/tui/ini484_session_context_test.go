@@ -27,6 +27,8 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	claStatePath = ""
+	// No test sees the pane key of the pane running the suite (ini-lzbu).
+	os.Unsetenv(paneKeyEnv)
 	restore := isolateMachineCeiling()
 	stopProfile := startTestProfile() // nothing unless INITECH_TEST_PROFILE (ini-jr08)
 	code := m.Run()

@@ -54,6 +54,24 @@ func (k *rigPaneKey) paneKeyFor(agent string) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
+// OperatorKey is the operator's key for the rig at root (ini-lzbu): an HMAC
+// of the operator's name under window 1's rig key. The app service, which
+// acts as the operator, sends it with a keystroke, so the operator is proved
+// by a key, never by a name the request carries; no pane is ever given it.
+// It reads the rig key and never makes one: "" and the error when there is
+// none. The key is a secret: never printed, logged or on a command line.
+func OperatorKey(root string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(layoutDir(root), paneKeyFileWindowOne))
+	if err != nil {
+		return "", fmt.Errorf("read the rig key: %w", err)
+	}
+	secret, err := parsePaneKey(data)
+	if err != nil {
+		return "", err
+	}
+	return (&rigPaneKey{secret: secret}).paneKeyFor(operatorSender), nil
+}
+
 // matches reports whether key is agent's pane key under k, in constant time.
 func (k *rigPaneKey) matches(key, agent string) bool {
 	return key != "" && hmac.Equal([]byte(key), []byte(k.paneKeyFor(agent)))

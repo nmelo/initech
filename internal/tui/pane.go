@@ -302,6 +302,8 @@ type Pane struct {
 	attn                  *attentionSignal  // Mailbox the OSC 777 handler writes into. Leaf-locked; see attention_detect.go.
 	stashModeLogged       atomic.Bool       // The pane logged once that its terminal mode could not be read (stash_mode.go).
 	input                 paneInput         // Every write to the child goes through this queue (pane_input.go).
+	keyRate               keystrokeRate     // Recent agent keys per sender (keystroke_judge.go). Guarded by mu.
+	untakenText           string            // A Codex or agy send's text left in the box, Enter not confirmed (keystroke_judge.go). Guarded by mu.
 	closingOnce           sync.Once         // Makes closingCh.
 	closedOnce            sync.Once         // Closes closingCh once.
 	closingCh             chan struct{}     // Closed when the pane starts closing; use closingC.

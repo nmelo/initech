@@ -32,6 +32,10 @@ import (
 // per-test regardless of what the process-wide baseline was.
 func TestMain(m *testing.M) {
 	os.Unsetenv("INITECH_SOCKET")
+	// Nor the pane key of the pane running the tests: a request a test
+	// prints must never carry a real key (ini-lzbu). A test that wants one
+	// sets its own.
+	os.Unsetenv("INITECH_PANE_KEY")
 	// No test reaches the real gh or bd through status's rig numbers: a test
 	// that wants them sets its own statusRigRun (ini-3sl).
 	statusRigRun = func(string) rignumbers.Runner {

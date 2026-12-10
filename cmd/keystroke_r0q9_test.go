@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -67,22 +68,33 @@ func TestKeystroke_DeliveredPrintsItsLine(t *testing.T) {
 		startR0q9TUI(t, f)
 		t.Setenv("INITECH_AGENT", "")
 		var out bytes.Buffer
-		if err := keystrokeAgent(&out, "a", "", key, false); err != nil {
+		if err := keystrokeAgent(&out, "a", "", []string{key}, false); err != nil {
 			t.Fatalf("%s: %v", key, err)
 		}
 		if out.String() != "key "+key+" delivered to a\n" {
 			t.Errorf("%s: printed %q", key, out.String())
 		}
 		r := f.got()
-		if len(r) != 1 || r[0].Action != "keystroke" || r[0].Target != "a" || r[0].Text != key || r[0].From != tui.OperatorSender || r[0].Urgent {
+		// The key travels as a list (ini-lzbu); the TUI decides the sender.
+		if len(r) != 1 || r[0].Action != "keystroke" || r[0].Target != "a" || r[0].Text != "" || strings.Join(r[0].Keys, ",") != key || r[0].Urgent {
 			t.Errorf("%s: requests %+v", key, r)
 		}
+	}
+	// Several keys in one call, one line naming them all.
+	f0 := &r0q9TUI{resp: r0q9Delivered}
+	startR0q9TUI(t, f0)
+	var many bytes.Buffer
+	if err := keystrokeAgent(&many, "a", "", []string{"down", "down", "enter"}, false); err != nil || many.String() != "keys down, down, enter delivered to a\n" {
+		t.Errorf("three keys: %v, printed %q", err, many.String())
+	}
+	if r := f0.got(); len(r) != 1 || strings.Join(r[0].Keys, ",") != "down,down,enter" {
+		t.Errorf("three keys: requests %+v", r)
 	}
 	// From inside a pane the sender is that agent; --urgent rides along.
 	f := &r0q9TUI{resp: r0q9Delivered}
 	startR0q9TUI(t, f)
 	t.Setenv("INITECH_AGENT", "super")
-	if err := keystrokeAgent(&bytes.Buffer{}, "a", "peer", "esc", true); err != nil {
+	if err := keystrokeAgent(&bytes.Buffer{}, "a", "peer", []string{"esc"}, true); err != nil {
 		t.Fatal(err)
 	}
 	if r := f.got(); len(r) != 1 || r[0].From != "super" || !r[0].Urgent || r[0].Host != "peer" {
@@ -93,10 +105,10 @@ func TestKeystroke_DeliveredPrintsItsLine(t *testing.T) {
 // AC4, AC5: an unknown or empty key is refused before anything reaches the
 // TUI, exit 1.
 func TestKeystroke_AnUnknownKeyNeverLeavesTheCLI(t *testing.T) {
-	for _, key := range []string{"", "Enter", "tab", "ctrl-d"} {
+	for _, key := range []string{"", "Enter", "f1", "ctrl-d"} {
 		f := &r0q9TUI{resp: r0q9Delivered}
 		startR0q9TUI(t, f)
-		err := keystrokeAgent(&bytes.Buffer{}, "a", "", key, false)
+		err := keystrokeAgent(&bytes.Buffer{}, "a", "", []string{key}, false)
 		if v69Exit(err) != 1 || err == nil || err.Error() != "not delivered to a: "+tui.KeystrokeUnknownReason(key) {
 			t.Errorf("key %q: exit %d, %v", key, v69Exit(err), err)
 		}
@@ -117,7 +129,7 @@ func TestKeystroke_NotDeliveredIsExitOne(t *testing.T) {
 		f := &r0q9TUI{resp: tui.IPCResponse{Error: reason, Delivery: tui.DeliveryNotDelivered}}
 		startR0q9TUI(t, f)
 		var out bytes.Buffer
-		err := keystrokeAgent(&out, "a", "", "y", false)
+		err := keystrokeAgent(&out, "a", "", []string{"y"}, false)
 		if v69Exit(err) != 1 || err == nil || err.Error() != want || out.Len() != 0 {
 			t.Errorf("%q: exit %d, %v, printed %q", reason, v69Exit(err), err, out.String())
 		}
@@ -125,7 +137,7 @@ func TestKeystroke_NotDeliveredIsExitOne(t *testing.T) {
 	// An OK with no delivered verdict is not called delivered.
 	f := &r0q9TUI{resp: tui.IPCResponse{OK: true}}
 	startR0q9TUI(t, f)
-	if err := keystrokeAgent(&bytes.Buffer{}, "a", "", "y", false); v69Exit(err) != 1 {
+	if err := keystrokeAgent(&bytes.Buffer{}, "a", "", []string{"y"}, false); v69Exit(err) != 1 {
 		t.Errorf("an OK with no verdict: exit %d, %v", v69Exit(err), err)
 	}
 }
@@ -147,12 +159,32 @@ func TestKeystroke_TheUrgentFlagReachesTheWire(t *testing.T) {
 	}
 }
 
-// The command takes exactly the agent and the key.
-func TestKeystroke_TakesTheAgentAndOneKey(t *testing.T) {
-	if keystrokeCmd.Args(keystrokeCmd, []string{"a"}) == nil || keystrokeCmd.Args(keystrokeCmd, []string{"a", "y", "n"}) == nil {
-		t.Error("keystroke accepts other than two arguments")
+// The command takes the agent and one to eight keys (ini-lzbu).
+func TestKeystroke_TakesTheAgentAndUpToEightKeys(t *testing.T) {
+	nine := []string{"a", "y", "y", "y", "y", "y", "y", "y", "y", "y"}
+	if keystrokeCmd.Args(keystrokeCmd, []string{"a"}) == nil || keystrokeCmd.Args(keystrokeCmd, nine) == nil {
+		t.Error("keystroke accepts no key, or nine")
 	}
-	if keystrokeCmd.Args(keystrokeCmd, []string{"a", "y"}) != nil {
-		t.Error("keystroke refuses <agent> <key>")
+	if keystrokeCmd.Args(keystrokeCmd, []string{"a", "y"}) != nil || keystrokeCmd.Args(keystrokeCmd, nine[:9]) != nil {
+		t.Error("keystroke refuses one key, or eight")
+	}
+}
+
+// The pane key goes on the wire with the keys (the TUI's proof of the
+// caller's pane); a request never names it in a line the CLI prints.
+func TestKeystroke_ThePaneKeyGoesOnTheWire(t *testing.T) {
+	f := &r0q9TUI{resp: tui.IPCResponse{Error: "refused", Delivery: tui.DeliveryNotDelivered}}
+	startR0q9TUI(t, f)
+	t.Setenv(tui.PaneKeyEnv, "k-fixture-eng1")
+	var out bytes.Buffer
+	err := keystrokeAgent(&out, "a", "", []string{"enter"}, false)
+	if r := f.got(); len(r) != 1 || r[0].PaneKey != "k-fixture-eng1" {
+		t.Fatalf("requests %+v", r)
+	}
+	if err == nil || strings.Contains(err.Error()+out.String(), "k-fixture-eng1") {
+		t.Errorf("the key is in a printed line: %v %q", err, out.String())
+	}
+	if strings.Contains(fmt.Sprintf("%v %+v %#v", f.got(), f.got(), f.got()), "k-fixture-eng1") {
+		t.Error("a printed request carries the key")
 	}
 }

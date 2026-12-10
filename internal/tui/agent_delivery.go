@@ -85,7 +85,7 @@ func (p *Pane) unknownAgentSend(sent time.Time) SendVerdict {
 
 // typeAgentMessage runs with sendMu held. A visible echo permits submission.
 // Only a new user turn above a cleared composer confirms that Enter.
-func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) SendVerdict {
+func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) (v SendVerdict) {
 	text, _ = cleanMessage(text) // A suspended or restored queue can predate the send-side cleaner.
 	if text == "" {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "empty message"}
@@ -93,6 +93,21 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	r := p.agentReader()
 	start := time.Now()
 	wrote := p.writeBody(bracketedBody(text), "agent-bracketed")
+	if wrote == childWritten {
+		// Once typed, the text is this send's until a verdict shows it left
+		// the box: an Enter an agent presses later may submit only it
+		// (ini-lzbu, keystroke_judge.go).
+		defer func() {
+			left := v.Outcome == DeliveryDelivered || v.Outcome == DeliverySteered || v.Outcome == DeliveryQueued
+			p.mu.Lock()
+			if left {
+				p.untakenText = ""
+			} else {
+				p.untakenText = text
+			}
+			p.mu.Unlock()
+		}()
+	}
 	if wrote != childWritten {
 		if wrote == childNotReached {
 			return SendVerdict{Outcome: DeliveryDeferred, Reason: StuckInputDeferral}

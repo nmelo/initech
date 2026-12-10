@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,7 +118,17 @@ func newTestTUI(panes ...*Pane) *TUI {
 	}
 	// quitCh is always non-nil in production (made in Run); a nil one makes
 	// any quit-path test panic on close instead of testing anything.
-	return &TUI{panes: views, layoutState: ls, quitCh: make(chan struct{})}
+	return &TUI{panes: views, layoutState: ls, quitCh: make(chan struct{}), keystrokeIdentify: keystrokeAsNamed}
+}
+
+// keystrokeAsNamed is the test TUIs' keystroke caller: whoever the request
+// names, the operator when it names no one. Production never believes a
+// name (keystrokeSender); the tests of that rule set their own caller.
+func keystrokeAsNamed(_ net.Conn, req IPCRequest) (string, error) {
+	if req.From == "" {
+		return operatorSender, nil
+	}
+	return req.From, nil
 }
 
 // newTestTUIWithScreen creates a TUI with a 120x40 SimulationScreen.

@@ -165,6 +165,10 @@ type mouseSelection struct {
 // TUI is the main terminal multiplexer. It owns the tcell screen,
 // a set of terminal panes, and handles input routing, layout, and rendering.
 type TUI struct {
+	// keystrokeIdentify, when set, names a keystroke call's caller in place
+	// of the process walk (tests).
+	keystrokeIdentify func(net.Conn, IPCRequest) (string, error)
+
 	// held writes window 1's held file (.initech/held.yaml): every pane's
 	// held mail, so a restart keeps it (ini-8rkg). Nil for a viewer, which
 	// owns no panes, and with no project root.

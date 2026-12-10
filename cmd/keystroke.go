@@ -10,34 +10,46 @@ import (
 )
 
 var keystrokeCmd = &cobra.Command{
-	Use:   "keystroke [host:]<agent> <enter|esc|ctrl-c|y|n>",
-	Short: "Send one key (Enter, Esc, Ctrl-C, y or n) into an agent's pane",
-	Long: `Writes exactly one key into the agent's terminal: enter, esc, ctrl-c, y
-or n. Nothing else is typed: no bracketed paste, no Enter after it, and no
-check of the input box, so Claude Code, Codex and generic agents take it the
-same way. On Claude Code's numbered permission prompt, enter answers Yes
-(the highlighted option) and esc cancels (No); y and n are for Codex
-approvals and plain y/n questions and do nothing on a numbered prompt, as
-when typed by hand. An open dialog does not hold the operator's key (run outside any
-pane): a key is how a dialog is answered, so it goes into whatever is on
-screen. The exception is Claude Code's folder trust prompt, where enter, esc
-and ctrl-c are not delivered because they would end the agent or trust the
-folder blind; y and n do nothing there. Open the pane to answer it. Any other
-sender's key to an agent with a dialog open is not delivered: "a dialog is
-open; only the operator may answer it".
+	Use:   "keystroke [host:]<agent> <key> [<key>...]",
+	Short: "Press keys (Enter, Esc, arrows, digits...) in an agent's pane",
+	Long: `Writes keys into the agent's terminal, up to eight in one call: enter,
+esc, ctrl-c, y, n, up, down, left, right, tab, space, backspace and 0-9,
+each name exactly as written. Nothing else is typed: no bracketed paste and
+no Enter after it. A call with any other name, or more than eight keys, is
+refused whole before its first key.
 
-Prints "key <key> delivered to <agent>", exit 0, once the key has reached
-the agent's terminal. Otherwise nothing is typed and it prints
-"not delivered to <agent>: <reason>", exit 1: an unknown or empty key name,
-an agent that is not found, not running, or suspended (a key never wakes a
-suspended agent), an agent in do-not-disturb, or the folder trust prompt. A key is never queued or
-held for later. Do-not-disturb lets the operator's key through (run outside
-any pane), and super's with --urgent; --urgent from anyone else is refused:
-"only super may break do-not-disturb".
+Who presses is decided by where the command runs, never by a name it
+carries: inside an agent's pane it is that agent. The operator's keys come
+from the window, the app and the companion, which prove they are the
+operator's; from a terminal outside every pane the command is refused.
+
+The operator's key goes into whatever is on screen, except at Claude
+Code's folder trust prompt, where enter, esc and ctrl-c are refused because
+they would end the agent or trust the folder blind.
+
+An agent's keys are judged one by one on the pane's screen at that instant:
+  - Claude Code's account dialog ("This session belongs to another
+    account"): only the rig's super, and only up, down, and enter when the
+    selected option reads "Copy to <login> and continue". Matched by its
+    words, never by its place: initech keystroke eng1 down down enter.
+  - a plain input box: only enter, and only on a message initech typed
+    that was not submitted.
+  - anything else is refused: other dialogs, menus and pickers, folder
+    trust, a screen initech cannot read, a pane the operator is typing in,
+    and over 20 keys into one pane in 10 seconds (then a minute's pause).
+The first key refused stops the call.
+
+Prints "key <key> delivered to <agent>" (or "keys <k1>, <k2> delivered to
+<agent>"), exit 0, once every key reached the agent's terminal. Otherwise it
+prints "not delivered to <agent>: <reason>", exit 1, saying how many keys
+went in. A key is never queued or held for later, and never wakes a
+suspended agent. Do-not-disturb lets the operator's keys through, and
+super's with --urgent; --urgent from anyone else is refused: "only super
+may break do-not-disturb".
 
 For an agent on another machine use host:agent; that machine's initech
-writes the key and answers.`,
-	Args: cobra.ExactArgs(2),
+judges the keys on its own screen and answers.`,
+	Args: cobra.RangeArgs(2, 1+tui.KeystrokeMaxKeys),
 	RunE: runKeystroke,
 }
 
@@ -55,7 +67,7 @@ func runKeystroke(cmd *cobra.Command, args []string) error {
 		host, target = target[:idx], target[idx+1:]
 	}
 	cmd.SilenceUsage, cmd.SilenceErrors = true, true
-	return keystrokeAgent(cmd.ErrOrStderr(), target, host, args[1], keystrokeUrgent)
+	return keystrokeAgent(cmd.ErrOrStderr(), target, host, args[1:], keystrokeUrgent)
 }
 
 // ipcCaller is one IPC round trip: ipcCall for the CLI (the socket it
@@ -64,35 +76,44 @@ type ipcCaller func(tui.IPCRequest) (*tui.IPCResponse, error)
 
 // keystrokeAgent is initech keystroke after argument parsing. A key name
 // outside the table is refused here, before anything reaches the TUI.
-func keystrokeAgent(w io.Writer, target, host, key string, urgent bool) error {
-	return keystrokeVia(w, ipcCall, target, host, key, urgent, "")
+func keystrokeAgent(w io.Writer, target, host string, keys []string, urgent bool) error {
+	return keystrokeVia(w, ipcCall, target, host, keys, urgent, "")
 }
 
 // keystrokeVia is keystrokeAgent over call, sent as from ("" lets the socket
 // call stamp the sender from INITECH_AGENT, as the CLI does). It writes the
 // delivered line to w and returns the refusal as its error: the words the
 // command prints either way.
-func keystrokeVia(w io.Writer, call ipcCaller, target, host, key string, urgent bool, from string) error {
+func keystrokeVia(w io.Writer, call ipcCaller, target, host string, keys []string, urgent bool, from string) error {
 	name := target
 	if host != "" {
 		name = host + ":" + target
 	}
-	if !tui.KeystrokeKnown(key) {
-		return fmt.Errorf("not delivered to %s: %s", name, tui.KeystrokeUnknownReason(key))
+	if reason := tui.KeystrokeCheck(keys); reason != "" {
+		return fmt.Errorf("not delivered to %s: %s", name, reason)
 	}
-	resp, err := call(tui.IPCRequest{Action: "keystroke", Target: target, Host: host, Text: key, Urgent: urgent, From: from})
+	// The pane key proves the caller's pane where the process walk cannot
+	// (ini-lzbu): the TUI decides who is sending, never From.
+	resp, err := call(withPaneKey(tui.IPCRequest{Action: "keystroke", Target: target, Host: host, Keys: keys, Urgent: urgent, From: from}))
 	if err != nil {
 		return err
 	}
 	if !resp.OK {
-		if strings.HasPrefix(resp.Error, "unknown action") {
+		switch {
+		case strings.HasPrefix(resp.Error, "unknown action"):
 			return fmt.Errorf("not delivered to %s: older initech running; restart it for keystroke", name)
+		case strings.HasPrefix(resp.Error, `unknown key ""`):
+			return fmt.Errorf("not delivered to %s: older initech running; restart it for these keys", name)
 		}
 		return fmt.Errorf("not delivered to %s: %s", name, resp.Error)
 	}
 	if resp.Delivery != tui.DeliveryDelivered {
 		return fmt.Errorf("not delivered to %s: unexpected verdict %q", name, resp.Delivery)
 	}
-	fmt.Fprintf(w, "key %s delivered to %s\n", key, name)
+	if len(keys) == 1 {
+		fmt.Fprintf(w, "key %s delivered to %s\n", keys[0], name)
+	} else {
+		fmt.Fprintf(w, "keys %s delivered to %s\n", strings.Join(keys, ", "), name)
+	}
 	return nil
 }

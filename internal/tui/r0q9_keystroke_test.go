@@ -12,7 +12,10 @@ import (
 // ini-r0q.9: initech keystroke writes exactly one key into a pane: enter,
 // esc, ctrl-c, y or n. These tests read the bytes that reach the pane's PTY.
 
-var r0q9Bytes = map[string]string{"enter": "\r", "esc": "\x1b", "ctrl-c": "\x03", "y": "y", "n": "n"}
+var r0q9Bytes = map[string]string{"enter": "\r", "esc": "\x1b", "ctrl-c": "\x03", "y": "y", "n": "n",
+	// ini-lzbu's keys, stated here apart from the product's table.
+	"up": "\x1b[A", "down": "\x1b[B", "right": "\x1b[C", "left": "\x1b[D", "tab": "\t", "space": " ", "backspace": "\x7f",
+	"0": "0", "1": "1", "2": "2", "3": "3", "4": "4", "5": "5", "6": "6", "7": "7", "8": "8", "9": "9"}
 
 // r0q9Typed waits briefly for the reader to catch up and returns what the
 // pane's PTY received.
@@ -57,7 +60,7 @@ func TestKeystroke_TheKeysAreExactlyTheFive(t *testing.T) {
 // AC4, AC5: any other key name, and an empty one, is refused with nothing
 // typed.
 func TestKeystroke_AnyOtherKeyIsRefused(t *testing.T) {
-	for _, key := range []string{"", "Enter", "ENTER", "space", "ctrl-d", "yes", "y\r", "\r", "escape", "ctrl+c"} {
+	for _, key := range []string{"", "Enter", "ENTER", "SPACE", "ctrl-d", "yes", "y\r", "\r", "escape", "ctrl+c", "f1", "10", "shift-tab"} {
 		p, _, typed := dndPane(t, "a")
 		v := keystrokePane(p, key, sendOrigin{From: operatorSender})
 		if v.Outcome != DeliveryNotDelivered || v.Reason != KeystrokeUnknownReason(key) {
@@ -131,7 +134,7 @@ func TestKeystroke_TheIPCAction(t *testing.T) {
 		want string
 	}{
 		{IPCRequest{Action: "keystroke", Target: "zz", Text: "y"}, `pane "zz" not found`},
-		{IPCRequest{Action: "keystroke", Target: "a", Text: "tab"}, KeystrokeUnknownReason("tab")},
+		{IPCRequest{Action: "keystroke", Target: "a", Text: "f1"}, KeystrokeUnknownReason("f1")},
 		{IPCRequest{Action: "keystroke", Text: "y"}, "target is required"},
 	} {
 		if r := call(c.req); r.OK || r.Error != c.want || r.Delivery != DeliveryNotDelivered {
@@ -216,7 +219,8 @@ func TestKeystroke_AHostAgentKeyIsForwardedAsAKeystroke(t *testing.T) {
 		t.Fatalf("reply %+v", resp)
 	}
 	got := r.received()
-	if len(got) != 1 || got[0].Action != "keystroke" || got[0].Target != "eng1" || got[0].Text != "y" || got[0].From != "super" || !got[0].Urgent {
+	// The key travels as a list (ini-lzbu), never as Text an older peer would type.
+	if len(got) != 1 || got[0].Action != "keystroke" || got[0].Target != "eng1" || got[0].Text != "" || strings.Join(got[0].Keys, ",") != "y" || got[0].From != "super" || !got[0].Urgent {
 		t.Fatalf("the peer received %+v, want one keystroke y for eng1 from super, urgent", got)
 	}
 	r.reply = func(ControlCmd) *ControlResp {
@@ -287,10 +291,16 @@ func TestKeystroke_ADialogTakesOnlyTheOperatorsKey(t *testing.T) {
 			}
 		})
 	}
-	// The twin: no dialog, an agent's key goes in.
+	// The twin: no dialog read on a screen nothing has drawn. Since ini-lzbu
+	// (L3) an agent's key goes in only on a screen read positively, so it is
+	// refused unread; the operator's key still goes in.
 	p, _, typed := dndPane(t, "a")
-	if v := keystrokePane(p, "esc", sendOrigin{From: "eng1"}); v.Outcome != DeliveryDelivered || r0q9Typed(typed, "\x1b") != "\x1b" {
-		t.Errorf("an agent's key with no dialog: %q (%s), typed %q", v.Outcome, v.Reason, typed())
+	if v := keystrokePane(p, "esc", sendOrigin{From: "eng1"}); v.Outcome != DeliveryNotDelivered || !strings.Contains(v.Reason, "could not be read") || r0q9Typed(typed, "") != "" {
+		t.Errorf("an agent's key on an unread screen: %q (%s), typed %q", v.Outcome, v.Reason, typed())
+	}
+	p, _, typed = dndPane(t, "a")
+	if v := keystrokePane(p, "esc", sendOrigin{From: operatorSender}); v.Outcome != DeliveryDelivered || r0q9Typed(typed, "\x1b") != "\x1b" {
+		t.Errorf("the operator's key with no dialog: %q (%s), typed %q", v.Outcome, v.Reason, typed())
 	}
 }
 
@@ -305,7 +315,9 @@ func TestKeystroke_DoNotDisturbLetsTheOperatorAndSuperUrgentThrough(t *testing.T
 		broken bool
 	}{
 		{sendOrigin{From: operatorSender}, "", false},
-		{sendOrigin{From: "super", Urgent: true}, "", true},
+		// super --urgent breaks do-not-disturb; its key is then judged on the
+		// screen (ini-lzbu), here one nothing has drawn: refused unread.
+		{sendOrigin{From: "super", Urgent: true}, "a's screen could not be read", true},
 		{sendOrigin{From: "eng1", Urgent: true}, dndOnlySuperReason, false},
 		{sendOrigin{From: "super"}, "a is in do-not-disturb (", false},
 		{sendOrigin{From: "eng1"}, "a is in do-not-disturb (", false},

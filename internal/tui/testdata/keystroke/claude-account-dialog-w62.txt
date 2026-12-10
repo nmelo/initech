@@ -1,0 +1,8 @@
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  This session belongs to another account
+  Started as    A@example.invalid
+  Logged in as  B@example.invalid
+  ❯ Exit Claude Code
+    Change login
+    Copy to B@example.invalid and continue
+  Enter to confirm · Esc to exit
