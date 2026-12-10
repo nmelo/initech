@@ -2,10 +2,13 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -415,5 +418,86 @@ func TestAgentOrder_AClientWithNoStreamIsSkipped(t *testing.T) {
 	ws.setAgentOrder(w1Order)
 	if !reflect.DeepEqual(ws.daemon.agentOrder, w1Order) {
 		t.Fatalf("order kept %v", ws.daemon.agentOrder)
+	}
+}
+
+// stuckConn is a window that stopped reading: its first Write reports that it
+// was entered and then blocks until released.
+type stuckConn struct {
+	net.Conn
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (c *stuckConn) Write(b []byte) (int, error) {
+	c.once.Do(func() { close(c.entered) })
+	<-c.release
+	return 0, io.EOF
+}
+
+// lead1's finding: a window that stops reading never stalls window 1. With
+// the sender stuck writing to it, window 1 can still set its order as often
+// as it likes, the latest is what is kept, and another window connecting is
+// still sent the order (orderMu is never held across a write).
+func TestAgentOrder_AWindowThatStopsReadingNeverBlocksWindowOne(t *testing.T) {
+	stuck := &stuckConn{entered: make(chan struct{}), release: make(chan struct{})}
+	defer close(stuck.release)
+	d := &Daemon{clients: map[string]net.Conn{"window-2": stuck}, clientCtrlMu: map[string]*sync.Mutex{"window-2": {}}}
+	stop := d.startOrderSender(func(f func()) { go f() })
+	defer stop()
+	ws := &windowServer{daemon: d}
+
+	set := make(chan struct{})
+	go func() { ws.setAgentOrder([]string{"first"}); close(set) }()
+	select {
+	case <-set:
+	case <-time.After(5 * time.Second): // hang guard, not a timing
+		t.Fatal("window 1 blocked setting its order on a window that stops reading")
+	}
+	select {
+	case <-stuck.entered: // the sender is now blocked in window 2's write
+	case <-time.After(5 * time.Second): // hang guard, not a timing
+		t.Fatal("the sender never wrote to window 2")
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 50; i++ {
+			ws.setAgentOrder([]string{fmt.Sprint(i)})
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second): // hang guard, not a timing
+		t.Fatal("window 1 blocked setting its order while a window stopped reading")
+	}
+	d.orderMu.Lock()
+	kept := d.agentOrder
+	d.orderMu.Unlock()
+	if !reflect.DeepEqual(kept, []string{"49"}) {
+		t.Fatalf("kept %v, want the latest [49]", kept)
+	}
+
+	// A window connecting now is sent the order although the sender is stuck.
+	near, far := net.Pipe()
+	defer near.Close()
+	defer far.Close()
+	got := make(chan []string, 1)
+	go func() {
+		var m agentOrderMsg
+		if json.NewDecoder(far).Decode(&m) == nil {
+			got <- m.Names
+		}
+	}()
+	go d.sendAgentOrder(near, &sync.Mutex{})
+	select {
+	case names := <-got:
+		if !reflect.DeepEqual(names, []string{"49"}) {
+			t.Fatalf("connect-time order %v, want [49]", names)
+		}
+	case <-time.After(5 * time.Second): // hang guard, not a timing
+		t.Fatal("a connecting window waited on the stuck one")
 	}
 }

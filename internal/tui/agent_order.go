@@ -25,42 +25,89 @@ type agentOrderMsg struct {
 	Names  []string `json:"names"`
 }
 
-// setAgentOrder records window 1's order and sends it to every attached
-// window, each under its control-stream lock.
+// setAgentOrder records window 1's order and wakes the sender. It never
+// writes: window 1's main loop calls it, and a window that stops reading
+// must not stall that loop. The latest order wins: changes made while the
+// sender is busy are sent once, as the newest.
 func (w *windowServer) setAgentOrder(names []string) {
 	if w == nil || w.daemon == nil {
 		return
 	}
 	d := w.daemon
 	d.orderMu.Lock()
-	defer d.orderMu.Unlock()
 	d.agentOrder = append([]string(nil), names...)
-	d.sessionsMu.Lock()
-	type cw struct {
-		ctrl net.Conn
-		mu   *sync.Mutex
-	}
-	var writers []cw
-	for o, c := range d.clients {
-		writers = append(writers, cw{ctrl: c, mu: d.clientCtrlMu[o]})
-	}
-	d.sessionsMu.Unlock()
-	msg := agentOrderMsg{Action: agentOrderAction, Names: d.agentOrder}
-	for _, cw := range writers {
-		writeLocked(cw.ctrl, cw.mu, msg)
+	kick := d.orderKick
+	d.orderMu.Unlock()
+	if kick != nil {
+		select {
+		case kick <- struct{}{}:
+		default: // already woken; it sends the newest order
+		}
 	}
 }
 
-// sendAgentOrder sends the last order to one window that has just connected.
-// Nothing when no order was set (a serve daemon, or before window 1 numbered
-// its agents).
-func (d *Daemon) sendAgentOrder(ctrl net.Conn, mu *sync.Mutex) {
+// startOrderSender starts the one goroutine that writes window 1's order to
+// its attached windows, each under that window's control lock, and returns
+// its stop. A window server made without it (tests) keeps the order only.
+func (d *Daemon) startOrderSender(safeGo func(func())) (stop func()) {
+	kick := make(chan struct{}, 1)
+	quit := make(chan struct{})
 	d.orderMu.Lock()
-	defer d.orderMu.Unlock()
-	if d.agentOrder == nil {
+	d.orderKick = kick
+	d.orderMu.Unlock()
+	safeGo(func() {
+		for {
+			select {
+			case <-quit:
+				return
+			case <-kick:
+			}
+			d.sessionsMu.Lock()
+			type cw struct {
+				ctrl net.Conn
+				mu   *sync.Mutex
+			}
+			var writers []cw
+			for o, c := range d.clients {
+				writers = append(writers, cw{ctrl: c, mu: d.clientCtrlMu[o]})
+			}
+			d.sessionsMu.Unlock()
+			for _, cw := range writers {
+				d.writeLatestOrder(cw.ctrl, cw.mu)
+			}
+		}
+	})
+	var once sync.Once
+	return func() { once.Do(func() { close(quit) }) }
+}
+
+// sendAgentOrder sends the latest order to one window that has just
+// connected. Nothing when no order was set (a serve daemon, or before window
+// 1 numbered its agents).
+func (d *Daemon) sendAgentOrder(ctrl net.Conn, mu *sync.Mutex) {
+	d.writeLatestOrder(ctrl, mu)
+}
+
+// writeLatestOrder writes the newest order to one window under its control
+// lock. orderMu is held only to read the order, never across the write, so a
+// window that stops reading blocks only its own lock. Reading inside the
+// window's lock is what keeps each window's last frame the newest order,
+// whichever of the connect send and the sender writes last.
+func (d *Daemon) writeLatestOrder(ctrl net.Conn, mu *sync.Mutex) {
+	if ctrl == nil {
 		return
 	}
-	writeLocked(ctrl, mu, agentOrderMsg{Action: agentOrderAction, Names: d.agentOrder})
+	if mu != nil {
+		mu.Lock()
+		defer mu.Unlock()
+	}
+	d.orderMu.Lock()
+	names := d.agentOrder
+	d.orderMu.Unlock()
+	if names == nil {
+		return
+	}
+	writeJSON(ctrl, agentOrderMsg{Action: agentOrderAction, Names: names}) //nolint:errcheck // a dead window is dropped by its own reader
 }
 
 // publishAgentOrder sends window 1's agent order to its windows when it

@@ -200,6 +200,7 @@ func startWindowServer(project *config.Project, version string, panes []*Pane, s
 	d.listener = ln
 
 	ws := &windowServer{daemon: d, listener: ln}
+	stopOrders := d.startOrderSender(safeGo) // window 1's agent order, off the main loop (ini-vlq4)
 
 	LogInfo("window-server", "listening", "addr", ln.Addr().String(), "panes", len(d.panes))
 
@@ -216,6 +217,7 @@ func startWindowServer(project *config.Project, version string, panes []*Pane, s
 	safeGo(accept)
 
 	cleanup := func() {
+		stopOrders()
 		ln.Close()
 		for _, p := range panes {
 			p.ClearNetworkSink()

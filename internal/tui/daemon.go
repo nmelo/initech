@@ -54,11 +54,12 @@ type Daemon struct {
 	// mail held for its agents survives its restart (ini-8rkg).
 	held   *heldWriter
 	strips *stripBook // a serve daemon's list strips; nil in the window server
-	// agentOrder is window 1's agent order as last set (ini-vlq4), sent to
-	// each window at connect; under orderMu, which also holds every send of
-	// it so each window's last frame is the latest order.
+	// agentOrder is window 1's agent order as last set (ini-vlq4), and
+	// orderKick wakes its sender; both under orderMu, which is never held
+	// across a write (agent_order.go).
 	orderMu    sync.Mutex
 	agentOrder []string
+	orderKick  chan struct{}
 	authority  *AuthorityIdentity
 	panes      []*Pane
 	panesMu    sync.Mutex            // Protects panes/ringBufs/multiSinks for hot-add/remove via control commands.
