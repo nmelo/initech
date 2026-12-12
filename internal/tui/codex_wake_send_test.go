@@ -52,7 +52,7 @@ func (s *slowWake) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func (s *slowWake) send(t *testing.T, startup time.Duration) {
+func (s *slowWake) setup(t *testing.T, startup time.Duration) *Pane {
 	t.Helper()
 	cfg := PaneConfig{Name: "seat", AgentType: "codex", Command: []string{"codex"}, Dir: t.TempDir()}
 	old := NewParkedPane(cfg, 12, 32)
@@ -78,6 +78,12 @@ func (s *slowWake) send(t *testing.T, startup time.Duration) {
 		return s.p, nil
 	}
 	s.start = time.Now()
+	return old
+}
+
+func (s *slowWake) send(t *testing.T, startup time.Duration) {
+	t.Helper()
+	s.setup(t, startup)
 	conn := &dispatchConn{}
 	s.app.handleIPCSend(conn, IPCRequest{Target: "seat", Text: wakeBody, From: "owner", Enter: true})
 	resp := decodeDispatchResponse(t, conn)
@@ -339,5 +345,162 @@ func TestCodexWakeControlCutsProof(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// In a clock bubble, start through the same entry points the command and
+// the stagger use. The first box appears before the loading repaint.
+func (s *slowWake) launch(t *testing.T, path string) {
+	t.Helper()
+	s.loading = true
+	old := s.setup(t, 0)
+	var resp IPCResponse
+	switch path {
+	case "rig":
+		old.startedAt = time.Time{}
+		s.app.startPlannedPanes([]*Pane{old}, startupSpawnPlan([]PaneConfig{old.cfg}, nil, startupLiveBatch))
+		for ev := range s.app.agentEvents {
+			if ev.Type == EventAgentResumed {
+				break
+			}
+		}
+		resp.OK = true
+	case "resume":
+		resp = wakeCommand(t, s.app, old.name)
+	default:
+		if path == "held" {
+			old.EnqueueMessageFrom(wakeBody, true, "owner")
+			s.id = old.messageQueue[0].Receipt
+		}
+		conn := &dispatchConn{}
+		s.app.handleIPCRestart(conn, IPCRequest{Target: old.name})
+		resp = decodeDispatchResponse(t, conn)
+	}
+	if !resp.OK || s.p == nil {
+		t.Fatalf("start: %+v", resp)
+	}
+	t.Cleanup(s.p.Close)
+	synctest.Wait()
+	if elapsed := time.Since(s.start); elapsed < 975*time.Millisecond || elapsed > 1050*time.Millisecond {
+		t.Errorf("launched after %v, want a settled box after the loading repaint", elapsed)
+	}
+}
+
+// Simulate a composer that empties after submission, but only paints the
+// matching turn after the ordinary confirmation window has ended.
+func (s *slowWake) direct(t *testing.T, proofAfter time.Duration) (IPCResponse, time.Duration) {
+	t.Helper()
+	s.paint(wakeBox)
+	s.input.Reset()
+	s.enters = nil
+	// Repaint between polls so the emulator lock cannot add a read retry
+	// to the exact virtual-time assertions below.
+	time.AfterFunc(525*time.Millisecond, func() { s.paint(wakeBox) })
+	if proofAfter > 0 {
+		timer := time.AfterFunc(proofAfter, func() { s.paint(wakeTurn) })
+		defer timer.Stop()
+	}
+	conn := &dispatchConn{}
+	s.app.handleIPCSend(conn, IPCRequest{Target: "seat", Text: wakeBody, Enter: true, From: "owner"})
+	synctest.Wait()
+	if got := s.input.String(); got != string(bracketedBody(wakeBody))+"\r" || len(s.enters) != 1 {
+		t.Fatalf("want one paste and one Enter, got %q", got)
+	}
+	if s.p.cutWakeProof() {
+		t.Error("finished send still owns the wake proof")
+	}
+	return decodeDispatchResponse(t, conn), time.Since(s.enters[0])
+}
+
+func TestCodexFirstSendAfterStart(t *testing.T) {
+	for _, path := range []string{"restart", "rig", "resume"} {
+		t.Run(path, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				s := &slowWake{}
+				s.launch(t, path)
+				if r, d := s.direct(t, 9*time.Second); !r.OK || r.Delivery != DeliveryDelivered || d < 9*time.Second || d > 9*time.Second+2*composerEchoPoll {
+					t.Errorf("first send after %s: %+v after %v", path, r, d)
+				}
+				if r, d := s.direct(t, 0); r.Delivery != DeliveryUnconfirmed || d != submitConfirmWindow {
+					t.Errorf("second send: %+v after %v", r, d)
+				}
+			})
+		})
+	}
+}
+
+func TestCodexFirstSendBound(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		at, want time.Duration
+	}{
+		{"no proof", 0, 10 * time.Second},
+		{"remaining startup", 27 * time.Second, 3 * time.Second},
+		{"expired", 31 * time.Second, time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				s := &slowWake{}
+				s.launch(t, "restart")
+				if tc.at != 0 {
+					<-time.After(time.Until(s.start.Add(tc.at)))
+				}
+				if r, d := s.direct(t, 0); r.Delivery != DeliveryUnconfirmed || d != tc.want {
+					t.Errorf("no proof: %+v after %v, want %v", r, d, tc.want)
+				}
+			})
+		})
+	}
+}
+
+func TestCodexFirstSendCarriedByRestart(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		s := &slowWake{}
+		s.launch(t, "held")
+		s.p.maybeDrainModalQueue()
+		synctest.Wait()
+		time.AfterFunc(2900*time.Millisecond, func() { s.paint(wakeTurn) })
+		s.finish(t, ReceiptTyped, "delivered to seat", 1)
+		if r, d := s.direct(t, 0); r.Delivery != DeliveryUnconfirmed || d != submitConfirmWindow {
+			t.Errorf("after carried message: %+v after %v", r, d)
+		}
+	})
+}
+
+func TestCodexFirstSendInterrupted(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		s := &slowWake{}
+		s.launch(t, "restart")
+		time.AfterFunc(3*time.Second, func() { s.p.cutWakeProof() })
+		r, elapsed := s.direct(t, 0)
+		if r.Delivery != DeliveryUnconfirmed || !strings.Contains(r.Data, "was interrupted") || elapsed != 3*time.Second {
+			t.Errorf("interrupted send: %+v after %v", r, elapsed)
+		}
+	})
+}
+
+func TestCodexFirstSendIgnoresDraftAndClear(t *testing.T) {
+	for _, mode := range []string{"draft", "clear"} {
+		t.Run(mode, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				s := &slowWake{}
+				s.launch(t, "restart")
+				req := IPCRequest{Target: "seat", Text: wakeBody}
+				want := DeliveryDelivered
+				if mode == "clear" {
+					req = clearRequest(t, "seat")
+					// This stand-in does not echo a slash command.
+					want = DeliveryUnconfirmed
+				}
+				conn := &dispatchConn{}
+				s.app.handleIPCSend(conn, req)
+				if r := decodeDispatchResponse(t, conn); r.Delivery != want || len(s.enters) != 0 {
+					t.Fatalf("%s: %+v input %q", mode, r, s.input.String())
+				}
+				if r, _ := s.direct(t, 2900*time.Millisecond); r.Delivery != DeliveryDelivered {
+					t.Errorf("%s consumed the first submission: %+v", mode, r)
+				}
+			})
+		})
 	}
 }

@@ -177,7 +177,7 @@ func ResumeUnconfirmed(agent string) string {
 
 // An error printed by a rejected resume is PTY output too. Let the existing
 // reader recognize the composer or a dialog, never answering the question.
-func (p *Pane) codexResumeReady(quit <-chan struct{}, until time.Time, hasMail bool) bool {
+func (p *Pane) codexResumeReady(quit <-chan struct{}, until time.Time) bool {
 	var since time.Time
 	var box []string
 	tick := time.NewTicker(codexReadyPollInterval)
@@ -192,7 +192,7 @@ func (p *Pane) codexResumeReady(quit <-chan struct{}, until time.Time, hasMail b
 			}
 			rows, _ := tryMessageRows(p)
 			f := p.agentFrameFrom(rows)
-			if f.dialog || (!f.box && screenShowsModal(rows)) || (!hasMail && f.box) {
+			if f.dialog || (!f.box && screenShowsModal(rows)) {
 				return true
 			}
 			// A resumed conversation can paint its box before loading
@@ -279,7 +279,7 @@ func (n *codexNotice) Error() string {
 // starts here so a rejected resume can exit before the pane is published.
 // The caller starts only the journal when it installs the chosen child.
 func (t *TUI) continueCodex(cfg PaneConfig, wakeUntil time.Time, spawn func(PaneConfig) (*Pane, error)) (*Pane, *codexNotice, error) {
-	// Only a wake with mail shares the deadline with submit confirmation.
+	// A wake with queued mail already has a deadline on those messages.
 	deadline := wakeUntil
 	if deadline.IsZero() {
 		deadline = time.Now().Add(resumeTimeout)
@@ -301,8 +301,13 @@ func (t *TUI) continueCodex(cfg PaneConfig, wakeUntil time.Time, spawn func(Pane
 		// Never save a one-shot selector for the next launch.
 		p.cfg.Command = cfg.Command
 		p.safeGo = t.safeGo
+		if wakeUntil.IsZero() {
+			// A restart or a wake without queued mail has no message
+			// carrying the deadline. Reserve it for the first send.
+			p.firstCodexSendUntil = deadline
+		}
 		p.startTerminal()
-		ready := p.codexResumeReady(t.quitCh, deadline, !wakeUntil.IsZero())
+		ready := p.codexResumeReady(t.quitCh, deadline)
 		if !p.IsAlive() {
 			p.Close()
 			if thread == "" {

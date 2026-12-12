@@ -388,9 +388,11 @@ Give each Codex seat its own folder. On wake, Initech asks Codex for the most re
 
 - If the conversation continues, or Codex reports no conversation in that folder, `resume` exits 0. An empty folder starts a new session.
 - If the lookup fails, takes more than five seconds, or Codex exits while resuming, Initech starts a new session and `resume` exits 1. The message reads `<agent> is awake with a new session: its earlier conversation could not be continued (<reason>); re-dispatch its bead`. The seat is already awake. Send it its assignment again. On an automatic wake, super gets the same notice once and the waking message still goes to the seat.
-- If Codex stays alive but shows neither a prompt nor a dialog within the 30-second startup wait, Initech leaves it running. The lookup, launch and any fallback share those 30 seconds. The command exits 2 and says `<agent> is awake, but initech could not confirm its conversation came back; peek <agent>`. Use `initech peek <agent>` to check it.
+- If Codex stays alive but shows neither a settled prompt nor a dialog within the 30-second startup wait, Initech leaves it running. The lookup, launch and any fallback share those 30 seconds. The command exits 2 and says `<agent> is awake, but initech could not confirm its conversation came back; peek <agent>`. Use `initech peek <agent>` to check it.
 
-A message that wakes Codex gets a receipt. Before pasting, Initech waits for an empty, idle input box to stay unchanged for half a second. A loading screen or a redraw resets that check. After pressing Enter, Initech checks for delivery for up to 10 seconds within the same 30-second startup period. Your keys go through after that first Enter. Another send to the seat waits its turn.
+When a local Codex seat starts with the rig, restarts or wakes, Initech waits for an empty, idle input box to stay unchanged for half a second. A loading screen or a redraw resets that check. A message that wakes Codex gets a receipt.
+
+The first message after startup can take up to 10 seconds to confirm after Enter, including a message released from a hold. That extra time ends 30 seconds after startup began, even if you have sent nothing. Later sends use the usual timing. Your keys go through after the first Enter. Another send to the seat waits its turn.
 
 If two consecutive checks at the end still show the complete message in an idle input box and you have not typed, Initech presses Enter once more and checks for one second. It skips the retry if that second would exceed the startup limit. A draft that still matches after the retry gets `not submitted: your text is in <agent>'s box`. An uncertain result stays unconfirmed. Check the pane before sending again.
 

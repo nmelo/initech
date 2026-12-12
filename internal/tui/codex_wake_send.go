@@ -3,12 +3,27 @@ package tui
 import "time"
 
 // The first draft after resume can remain visible for seconds after
-// Enter. Only mail carried through this wake uses the startup budget.
+// Enter. Confirmation shares the launch budget, even for a direct send.
 const codexWakeConfirm = 10 * time.Second
 
 type codexWakeProof struct {
 	until time.Time
 	cut   chan struct{}
+}
+
+// beginCodexProofLocked runs under sendMu and mu. A waking queue already
+// carries its own deadline. Otherwise the first submitted message gets
+// the remaining startup time, whether sent directly or released from a hold.
+func (p *Pane) beginCodexProofLocked(m QueuedMessage) *codexWakeProof {
+	until := m.codexWakeUntil
+	if until.IsZero() && m.Enter && !m.Clear {
+		until = p.firstCodexSendUntil
+	}
+	if until.IsZero() || p.agentReader() != codexReader || !time.Now().Before(until) {
+		return nil
+	}
+	p.wakeProof = &codexWakeProof{until: until, cut: make(chan struct{})}
+	return p.wakeProof
 }
 
 // A control command needs the send lock, but never needs to wait for
@@ -31,8 +46,12 @@ func (p *Pane) cutWakeProof() bool {
 // and heldTyping until the sender has judged the screen.
 func (p *Pane) wakeBodyWritten() {
 	p.mu.Lock()
-	close(p.agentReleaseDone)
-	p.agentReleaseDone = nil
+	// A deferred write keeps the first-send opportunity for its release.
+	p.firstCodexSendUntil = time.Time{}
+	if p.agentReleaseDone != nil { // A direct send has no withdrawal waiter.
+		close(p.agentReleaseDone)
+		p.agentReleaseDone = nil
+	}
 	p.mu.Unlock()
 }
 

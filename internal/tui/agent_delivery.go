@@ -130,7 +130,15 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 		m.Time, m.HeldForAgent, m.HeldForDialog = time.Now(), true, f.dialog || p.dialogLatched()
 		return p.holdAgentMessage(m, f, reason)
 	}
-	v := p.typeAgentMessage(m, f, nil)
+	p.mu.Lock()
+	wake := p.beginCodexProofLocked(m)
+	p.mu.Unlock()
+	v := p.typeAgentMessage(m, f, wake)
+	if wake != nil {
+		p.mu.Lock()
+		p.wakeProof = nil
+		p.mu.Unlock()
+	}
 	p.noteCodexTurn(m, v)
 	if v.Outcome == DeliveryDeferred {
 		m.Time = time.Now()
@@ -587,11 +595,7 @@ func (p *Pane) drainAgentQueue() {
 		p.messageQueue = p.messageQueue[1:]
 		p.heldTyping = &m
 		p.agentReleaseDone = make(chan struct{})
-		var wake *codexWakeProof
-		if p.agentReader() == codexReader && time.Now().Before(m.codexWakeUntil) {
-			wake = &codexWakeProof{until: m.codexWakeUntil, cut: make(chan struct{})}
-			p.wakeProof = wake
-		}
+		wake := p.beginCodexProofLocked(m)
 		p.mu.Unlock()
 		p.heldChanged()
 		// Saving the typing state can take a filesystem round trip.
