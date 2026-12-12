@@ -79,6 +79,8 @@ func (p *Pane) holdAgentMessage(m QueuedMessage, f agentFrame, reason string) Se
 	}
 	mintReceipt(&m) // a re-sent message keeps its own (ini-yjcy)
 	p.messageQueue = append(p.messageQueue, m)
+	// Publish the hold before a drain or withdrawal can take the message.
+	p.noteReceipt(m, ReceiptHeld)
 	if m.HeldForDialog {
 		name := f.dialogName
 		if name == "" {
