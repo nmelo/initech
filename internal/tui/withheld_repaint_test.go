@@ -90,6 +90,10 @@ func TestWithheldMixedDraft(t *testing.T) {
 						p.sendMu.Unlock()
 					} else {
 						p.maybeRetryWithheldSubmit()
+						if len(repaintReports(events)) != 0 || xl9Pending(p) == nil {
+							t.Fatal("a single sample decided the mixed draft")
+						}
+						p.maybeRetryWithheldSubmit()
 					}
 					got := repaintReports(events)
 					if f.enters.Load() != 0 || len(got) != 1 || !strings.Contains(got[0].ToSender, "not submitted") ||
@@ -287,7 +291,7 @@ func TestWithheldQuietDeadlineOutsideReceiptAndFailedSuper(t *testing.T) {
 		}
 		r := u.receiptState(p.name, id)
 		last := recordContaining(t, logs.String(), "withheld submit NOT SUBMITTED")
-		if r.State != ReceiptDropped || r.Why == "" || !strings.Contains(last, "receipt="+id) || !strings.Contains(last, r.Why) {
+		if r.State != ReceiptDropped || r.Why != withheldUnchangeWhy || !strings.Contains(last, "receipt="+id) || !strings.Contains(last, r.Why) {
 			t.Errorf("missing reason or receipt in log: %+v, %s", r, logs.String())
 		}
 		check := sendCheck{kind: watch.KindSendDelivered}
@@ -310,6 +314,123 @@ func TestWithheldQuietDeadlineOutsideReceiptAndFailedSuper(t *testing.T) {
 		if !strings.Contains(got[0].Detail, id) || !strings.HasPrefix(got[0].Detail, notSubmittedPrefix) ||
 			!strings.Contains(got[0].ToSender, id) || !strings.Contains(got[0].ToSender, "not submitted") {
 			t.Fatalf("missing not-submitted outcome for %q: %+v", id, got[0])
+		}
+	})
+}
+
+// After the model picker closes, the transcript and the top border
+// can arrive in a different read from the live prompt.
+func TestWithheldDialogRepaint(t *testing.T) {
+	const body = "Reply with just the word VIOLET."
+	for _, tc := range []struct{ name, history string }{
+		{"Picker", "❯ /model\r\n  ⎿ Kept model as Haiku\r\n"},
+		{"PreviousMessage", "❯ " + body},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				p, f, events := delayedComposer(t, body)
+				p.setSendFrom("eng5")
+				refusal, id := p.enqueueHeldReceipt(body, true, sendAgainWhenDialog)
+				p.setSendFrom("")
+				if refusal != "" || id == "" {
+					t.Fatalf("dialog hold: %q, %q", refusal, id)
+				}
+				p.drainModalQueue()
+				repaintReports(events)
+				top := tc.history + "\r\n" + s1kdRule
+				p.emu.Write([]byte("\x1b[2J\x1b[H" + top))
+				p.maybeRetryWithheldSubmit()
+				got := repaintReports(events)
+				if f.enters.Load() != 0 || len(got) != 0 || p.book().state(p.name, id).State != ReceiptHeld {
+					t.Fatalf("transcript decided the send: %d Enters, reports %+v", f.enters.Load(), got)
+				}
+				p.emu.Write([]byte("\r\n❯ " + body + "\r\n" + s1kdRule))
+				p.maybeRetryWithheldSubmit()
+				p.maybeRetryWithheldSubmit()
+				got = repaintReports(events)
+				all, _, _ := f.stream()
+				if f.enters.Load() != 1 || strings.Count(all, body) != 1 || len(got) != 1 ||
+					got[0].From != "eng5" || !strings.Contains(got[0].ToSender, id) ||
+					!strings.Contains(got[0].ToSender, "delivered after the box repainted") ||
+					p.book().state(p.name, id).State != ReceiptTyped {
+					t.Fatalf("writes %q, reports %+v", all, got)
+				}
+			})
+		})
+	}
+}
+
+func TestWithheldIncompleteFrames(t *testing.T) {
+	const body = "Reply with just VIOLET."
+	for _, tc := range []struct{ name, message, screen string }{
+		{"Bare", body, "❯ " + body},
+		{"BarePlaceholder", longBody(60), "❯ [Pasted text #1 +59 lines]"},
+		{"BareDraft", body, "❯ a different draft"},
+		{"OpenBottom", body, s1kdRule + "\r\n❯ " + body},
+		{"NoRow", body, "❯ /model\r\n" + s1kdRule + "\r\n" + s1kdRule},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				p, f, events := delayedComposer(t, tc.message)
+				v := pkinSend(p, f.body)
+				repaintReports(events)
+				ps := xl9Pending(p)
+				nma5Paint(p, tc.screen)
+				p.maybeRetryWithheldSubmit()
+				p.maybeRetryWithheldSubmit()
+				if got := repaintReports(events); ps == nil || xl9Pending(p) != ps || len(got) != 0 || f.enters.Load() != 0 {
+					t.Fatalf("incomplete frame decided the watch: %d Enters, reports %+v", f.enters.Load(), got)
+				}
+				p.judgeWithheld(ps, ps.deadline)
+				if got := p.book().state(p.name, v.Receipt); got.State != ReceiptDropped || got.Why != withheldUnchangeWhy {
+					t.Fatalf("deadline receipt %+v", got)
+				}
+			})
+		})
+	}
+}
+
+func TestWithheldHintWhileWaiting(t *testing.T) {
+	for _, hint := range []string{queuedMessagesHint, "Press up to edit queued messa…", `Try "review changes"`} {
+		t.Run(hint, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				f := &pkinFake{body: "Reply with just VIOLET.", shows: "❯ ", screen: narrowFirstEnterScreen,
+					after: "❯ ", takes: func(int) bool { return true }}
+				p, events := pkinSendRigSized(t, f, 32, 15)
+				pkinSend(p, f.body)
+				repaintReports(events)
+				for _, text := range []string{"draft", hint, hint, "draft", "another draft"} {
+					f.paint("❯ " + text)
+					p.maybeRetryWithheldSubmit()
+					if xl9Pending(p) == nil {
+						t.Fatalf("watch ended on %q", text)
+					}
+				}
+				f.paint("❯ " + f.body)
+				p.maybeRetryWithheldSubmit()
+				if got := repaintReports(events); len(got) != 1 || f.enters.Load() != 1 {
+					t.Fatalf("after hint: %d Enters, reports %+v", f.enters.Load(), got)
+				}
+			})
+		})
+	}
+}
+
+func TestWithheldDialogDeadline(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, f, events := delayedComposer(t, "Reply with just VIOLET.")
+		v := pkinSend(p, f.body)
+		repaintReports(events)
+		ps := xl9Pending(p)
+		renderAskUserQuestionModal(p.emu)
+		p.maybeRetryWithheldSubmit()
+		if ps == nil || xl9Pending(p) != ps {
+			t.Fatal("dialog ended the watch early")
+		}
+		p.judgeWithheld(ps, ps.deadline)
+		got := repaintReports(events)
+		if len(got) != 1 || f.enters.Load() != 0 || p.book().state(p.name, v.Receipt).Why != "the five-minute wait ended with a dialog open" {
+			t.Fatalf("dialog deadline: %d Enters, reports %+v", f.enters.Load(), got)
 		}
 	})
 }

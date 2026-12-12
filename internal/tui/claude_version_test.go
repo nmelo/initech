@@ -39,10 +39,11 @@ func TestClaudeVersion_OffsetMismatchSurfacesBothVersions(t *testing.T) {
 	// A different CLI convention uses offset 2. Our measured offset 1 is
 	// now mismatched: the real proof must reject this literal 60-line/58 pair.
 	const changedConvention = "[Pasted text #1 +58 lines]"
-	p.emu.Write([]byte("❯ " + changedConvention))
+	p.emu.Write([]byte(proofScreen("❯ " + changedConvention)))
 	if p.pendingSubmit.provesSubmit(p, emuRowsBlocking(p.emu), false) {
 		t.Fatal("fixture did not reach the failed ownership proof")
 	}
+	p.maybeRetryWithheldSubmit()
 	p.maybeRetryWithheldSubmit()
 	ev := awaitVersionSurface(t, events)
 	for _, want := range []string{"measured against " + collapsedPasteMeasuredVersion, "running 2.1.240", withheldOtherText} {
@@ -95,11 +96,9 @@ func TestClaudeVersion_SuccessfulProofNeverQueriesVersion(t *testing.T) {
 		return "2.1.240", nil
 	})
 	armWithheld(p, longBody(60))
-	p.emu.Write([]byte("❯ [Pasted text #1 +59 lines]"))
+	p.emu.Write([]byte(proofScreen("❯ [Pasted text #1 +59 lines]")))
 	p.maybeRetryWithheldSubmit()
-	select {
-	case <-submits:
-	case <-time.After(time.Second):
+	if keys := (&e1Rig{p: p, submits: submits}).keys(t); keys != "\r" {
 		t.Fatal("positive proof did not submit")
 	}
 	if calls.Load() != 0 {
@@ -153,7 +152,8 @@ func TestClaudeVersion_MissingBinaryIsCachedAndReportsMeasuredOnly(t *testing.T)
 		p, _, events := proofPane(t)
 		p.claudeVersion = probe
 		armWithheld(p, longBody(60))
-		p.emu.Write([]byte("❯ [Pasted text #1 +58 lines]"))
+		p.emu.Write([]byte(proofScreen("❯ [Pasted text #1 +58 lines]")))
+		p.maybeRetryWithheldSubmit()
 		p.maybeRetryWithheldSubmit()
 		ev := awaitVersionSurface(t, events)
 		if !strings.Contains(ev.Detail, "measured against "+collapsedPasteMeasuredVersion) || strings.Contains(ev.Detail, "running ") {
@@ -166,35 +166,38 @@ func TestClaudeVersion_MissingBinaryIsCachedAndReportsMeasuredOnly(t *testing.T)
 }
 
 func TestClaudeVersion_HungLookupDoesNotHoldSendLockAndTimesOut(t *testing.T) {
-	p, _, events := proofPane(t)
-	started := make(chan struct{})
-	p.claudeVersion = newClaudeVersionProbe(func(ctx context.Context, _ string, _ ...string) (string, error) {
-		close(started)
-		<-ctx.Done()
-		return "2.1.240", ctx.Err() // Partial output after timeout is not a version result.
+	sendBubble(t, func(t *testing.T) {
+		p, _, events := proofPane(t)
+		started := make(chan struct{})
+		p.claudeVersion = newClaudeVersionProbe(func(ctx context.Context, _ string, _ ...string) (string, error) {
+			close(started)
+			<-ctx.Done()
+			return "2.1.240", ctx.Err() // Partial output after timeout is not a version result.
+		})
+		armWithheld(p, longBody(60))
+		p.emu.Write([]byte(proofScreen("❯ [Pasted text #1 +58 lines]")))
+		returned := make(chan struct{})
+		p.maybeRetryWithheldSubmit()
+		go func() { p.maybeRetryWithheldSubmit(); close(returned) }()
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("lookup not reached")
+		}
+		select {
+		case <-returned:
+		case <-time.After(100 * time.Millisecond):
+			t.Fatal("readLoop stalled behind lookup")
+		}
+		if !p.sendMu.TryLock() {
+			t.Fatal("lookup retained the send lock")
+		}
+		p.sendMu.Unlock()
+		ev := awaitVersionSurface(t, events)
+		if !strings.Contains(ev.Detail, "measured against "+collapsedPasteMeasuredVersion) || strings.Contains(ev.Detail, "running ") {
+			t.Fatal(ev.Detail)
+		}
 	})
-	armWithheld(p, longBody(60))
-	p.emu.Write([]byte("❯ [Pasted text #1 +58 lines]"))
-	returned := make(chan struct{})
-	go func() { p.maybeRetryWithheldSubmit(); close(returned) }()
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("lookup not reached")
-	}
-	select {
-	case <-returned:
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("readLoop stalled behind lookup")
-	}
-	if !p.sendMu.TryLock() {
-		t.Fatal("lookup retained the send lock")
-	}
-	p.sendMu.Unlock()
-	ev := awaitVersionSurface(t, events)
-	if !strings.Contains(ev.Detail, "measured against "+collapsedPasteMeasuredVersion) || strings.Contains(ev.Detail, "running ") {
-		t.Fatal(ev.Detail)
-	}
 }
 
 func TestClaudeVersion_FailedOrUnparseableOutputDoesNotInventVersion(t *testing.T) {

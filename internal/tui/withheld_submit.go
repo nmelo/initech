@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,8 +68,12 @@ func submitBox(rows []string) (text string, scrolled bool) {
 			}
 		}
 	}
+	return submitInputText(rows), false
+}
+
+func submitInputText(rows []string) string {
 	if len(rows) == 0 {
-		return "", false
+		return ""
 	}
 	first := strings.TrimSpace(rows[0])
 	for _, glyph := range []string{"❯", "›", ">"} {
@@ -77,7 +82,64 @@ func submitBox(rows []string) (text string, scrolled bool) {
 			break
 		}
 	}
-	return strings.TrimSpace(first + strings.Join(rows[1:], "")), false
+	return strings.TrimSpace(first + strings.Join(rows[1:], ""))
+}
+
+type submitFrame uint8
+
+const (
+	barePrompt submitFrame = iota
+	partialBox
+	wholeBox
+)
+
+// Claude paints the upper rule before the input row. Until both rules
+// surround the prompt (or a marked scroll), a ❯ may be an earlier turn.
+// Keep the visible input separately for the first Enter's edit check.
+func submitFrameRows(rows []string) (submitFrame, []string) {
+	_, first, found := composerTailFromRows(rows)
+	if scroll, ok := scrolledBoxFirstRow(rows); ok {
+		first, found = scroll, true
+	}
+	if !found {
+		return partialBox, nil
+	}
+	plain := func(s string) bool {
+		t := strings.TrimSpace(s)
+		return t != "" && strings.Trim(t, "─") == ""
+	}
+	top := first > 0 && (plain(rows[first-1]) || isBoxBorder(rows[first-1]) || isScrolledBoxRule(rows[first-1]))
+	end := len(rows)
+	for i := first + 1; i < len(rows); i++ {
+		if plain(rows[i]) || isBoxBorder(rows[i]) || isScrolledBoxRule(rows[i]) {
+			if end != len(rows) || !top {
+				return partialBox, nil // a transcript prompt above a new rule
+			}
+			end = i
+		}
+	}
+	if end < len(rows) {
+		if !plain(rows[end]) {
+			return partialBox, nil
+		}
+		return wholeBox, rows[first:end]
+	}
+	if !top {
+		return barePrompt, rows[first:]
+	}
+	// The lower rule may still carry the previous frame's status text.
+	// A continuation row is input unless the full rule is there.
+	rule := strings.TrimSpace(rows[first-1])
+	for i := first + 1; i < end; i++ {
+		if plain(rule) && strings.HasPrefix(rows[i], rule+" ") {
+			end = i
+			break
+		}
+	}
+	for end > first+1 && strings.TrimSpace(rows[end-1]) == "" {
+		end--
+	}
+	return partialBox, rows[first:end]
 }
 
 // provesSubmit is stricter than a sighting after Enter. A line anywhere
@@ -86,6 +148,24 @@ func submitBox(rows []string) (text string, scrolled bool) {
 func (ps *pendingSubmit) provesSubmit(p *Pane, rows []string, first bool) bool {
 	if screenShowsModal(rows) || p.dialogLatched() || p.operatorKeys.Load() != ps.keysBeforePaste.Load() {
 		return false
+	}
+	shape, input := submitFrameRows(rows)
+	if !first && shape != wholeBox {
+		return false
+	}
+	if shape == partialBox {
+		if ps.echoRows != nil {
+			return len(input) > 0 && slices.Equal(input, ps.echoRows)
+		}
+		// At the echo deadline a cut or redrawing border can leave
+		// the entire paste visible. Never infer a missing row here.
+		if len(input) > 0 && isComposerPromptRow(input[0]) {
+			run := stripSpace(submitInputText(input))
+			return run != "" && run == ps.bodyFlat && (utf8.RuneCountInString(run) >= minProvenRunes || run != stripSpace(ps.tailAtWithhold))
+		}
+		if _, _, found := composerTailFromRows(rows); found && len(input) == 0 {
+			return false
+		}
 	}
 	text, scrolled := submitBox(rows)
 	run := stripSpace(text)
@@ -103,7 +183,7 @@ func (ps *pendingSubmit) provesSubmit(p *Pane, rows []string, first bool) bool {
 		}
 		return !scrolled && marker[1] == strconv.Itoa(ps.pasteCount)
 	}
-	if first && !scrolled && ps.initialUnframedPaste(rows) {
+	if first && shape == barePrompt && !scrolled && ps.initialUnframedPaste(rows) {
 		return true
 	}
 	if scrolled || run != ps.bodyFlat {

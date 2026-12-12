@@ -842,7 +842,11 @@ Claude's `Press up to edit queued messages` and `Try "…"` hints count as an em
 a paste, even when they wrap or Claude clips them with an ellipsis at the right edge.
 With neither border visible, the first Enter can follow a change on the prompt row or
 the appearance of the message across several rows. A dialog or operator input still blocks it.
-A late Enter requires the message alone in the box and at least 12 visible
+While a border is being drawn, initech waits for the echo window to end before accepting
+the message on its own in the visible input rows. If a border repaints after initech
+has already recognized the message, the input rows must still match before it presses Enter.
+
+A late Enter requires both borders, the message alone in the box and at least 12 visible
 non-space characters. Initech ignores combining marks and zero-width spaces when matching
 screen text and counting these characters. The message itself keeps them.
 A scrolled box must show one continuous suffix through the last character, with at least 12
@@ -850,6 +854,12 @@ non-space characters visible and no draft before the paste. A collapsed paste mu
 only thing in the box, must be new, and must match the size rules below. Initech checks these
 conditions before submitting, including when another send arrives. It never presses Enter
 into a dialog or after the operator has typed into the pane since the paste began.
+
+While waiting for a late Enter, initech ignores an incomplete box or a prompt with no
+borders. A previous turn can still be visible above the first border. Initech reports
+other text only after two identical views of a complete box. Claude's own hints still
+count as empty. If the box stays empty throughout the five minutes, the report says
+`the five-minute wait ended without proof of our text`.
 
 Initech records one final result with the receipt in the receiving session's log.
 `withheld submit DELIVERED` means initech pressed Enter once on the matching box.

@@ -1448,7 +1448,10 @@ func boxRunIsOurs(p *Pane, ps *pendingSubmit) bool {
 	if paneHasModal(p) {
 		return false
 	}
-	screen := emuRowsBlocking(p.emu)
+	return boxRunIsOursOn(emuRowsBlocking(p.emu), ps)
+}
+
+func boxRunIsOursOn(screen []string, ps *pendingSubmit) bool {
 	// A scrolled box (Claude Code 2.1.326) first, cut off by the bottom edge
 	// on a short pane or not (ini-w6kr): its rows are the middle and end of
 	// a long message, exactly the run this proof reads.
@@ -1744,7 +1747,9 @@ func composerAcceptedBody(p *Pane, before string, ps *pendingSubmit) (accepted b
 		if found {
 			lastTail = after
 		}
-		if ps.provesSubmit(p, rows, true) {
+		shape, input := submitFrameRows(rows)
+		if (shape != partialBox || !time.Now().Before(deadline)) && ps.provesSubmit(p, rows, true) {
+			ps.echoRows = input
 			return true, lastTail
 		}
 		if time.Now().After(deadline) {
@@ -2435,9 +2440,10 @@ type pendingSubmit struct {
 	withheldAt      time.Time     // When we withheld, so the operator is told how long a message waited.
 	preview         string        // For operator-facing records.
 	from            string        // Who receives the final outcome.
-	// Two stable samples can show that someone else emptied the box.
+	echoRows        []string      // The proven echo before the first Enter's paste delay.
+	// Two stable samples can show an external submit or another draft.
 	screenAtWithhold []string
-	emptySample      []string
+	previousSample   []string
 	mode             string       // Injection mode, for the log.
 	tailAtWithhold   string       // The composer tail when we withheld: "nothing has changed yet".
 	stashedDraft     string       // Before Ctrl+S. Only used during the bounded restore window.
@@ -2851,17 +2857,18 @@ const (
 // samples are requested, including when the last frame is ambiguous.
 func (p *Pane) judgeWithheld(ps *pendingSubmit, now time.Time) {
 	expired := !now.Before(ps.deadline)
-	if paneHasModal(p) {
-		if expired {
-			p.surfaceUndeliveredSubmit(ps, "the five-minute wait ended with a dialog open")
-		}
-		return
-	}
 	rows := emuRowsBlocking(p.emu)
-	tail, _, found := composerTailFromRows(rows)
+	shape, _ := submitFrameRows(rows)
+	dialog := screenShowsModal(rows) || p.dialogLatched()
+	whole := !dialog && shape == wholeBox
+	cols, _ := p.emuSize()
+	empty := whole && !submitHasDraft(rows, cols)
 	if expired {
 		why := withheldUnchangeWhy
-		if found && tail == "" {
+		initial, _ := submitFrameRows(ps.screenAtWithhold)
+		if dialog {
+			why = "the five-minute wait ended with a dialog open"
+		} else if empty && initial == wholeBox && submitHasDraft(ps.screenAtWithhold, cols) {
 			why = "the five-minute wait ended: " + withheldEmptiedWhy
 		}
 		p.surfaceUndeliveredSubmit(ps, why)
@@ -2871,32 +2878,30 @@ func (p *Pane) judgeWithheld(ps *pendingSubmit, now time.Time) {
 		p.surfaceUndeliveredSubmit(ps, "operator input reached the pane after the paste began")
 		return
 	}
-	above := bodyShownAbove(rows, ps) && ps.screenAtWithhold != nil && !bodyShownAbove(ps.screenAtWithhold, ps)
+	above := whole && bodyShownAbove(rows, ps)
+	newAbove := above && ps.screenAtWithhold != nil && !bodyShownAbove(ps.screenAtWithhold, ps)
+	tail, _, _ := composerTailFromRows(rows)
+	other := whole && !empty && !above && tail != ps.tailAtWithhold && !boxRunIsOursOn(rows, ps)
 	// A replacement can take ownership while this pane reads the screen.
-	// Do not race the successor's next sample.
+	// Only consecutive complete samples may end a watch on text alone.
 	p.mu.Lock()
 	if p.pendingSubmit != ps {
 		p.mu.Unlock()
 		return
 	}
-	prev := ps.emptySample
-	ps.emptySample = nil
-	if found && tail == "" && above {
-		ps.emptySample = rows
+	prev := ps.previousSample
+	ps.previousSample = nil
+	if (empty && newAbove) || other {
+		ps.previousSample = rows
 	}
 	p.mu.Unlock()
 	switch {
-	case above && screenShowsQueuedLine(rows):
+	case newAbove && screenShowsQueuedLine(rows):
 		p.surfaceUndeliveredSubmit(ps, withheldEmptiedWhy+": "+withheldSeenQueued)
-		return
-	case found && tail == "" && above:
-		if prev != nil && slices.Equal(prev, rows) {
-			p.surfaceUndeliveredSubmit(ps, withheldEmptiedWhy+": "+withheldSeenAbove)
-			return
-		}
-	case found && tail != "" && tail != ps.tailAtWithhold && !boxRunIsOurs(p, ps) && !bodyShownAbove(rows, ps):
+	case empty && newAbove && slices.Equal(prev, rows):
+		p.surfaceUndeliveredSubmit(ps, withheldEmptiedWhy+": "+withheldSeenAbove)
+	case other && slices.Equal(prev, rows):
 		p.surfaceUndeliveredSubmit(ps, withheldOtherText)
-		return
 	}
 }
 

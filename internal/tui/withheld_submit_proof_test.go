@@ -67,6 +67,8 @@ func proofPaneSized(t *testing.T, cols, rows int) (*Pane, <-chan []byte, <-chan 
 				return
 			default:
 			}
+			// awaitEncodedInput writes nil after Enter. As in responseLoop,
+			// the next pipe read blocks until another write or cleanup.
 			n, err := p.emu.Read(buf)
 			if n > 0 {
 				select {
@@ -77,15 +79,6 @@ func proofPaneSized(t *testing.T, cols, rows int) (*Pane, <-chan []byte, <-chan 
 			}
 			if err != nil {
 				return
-			}
-			if n == 0 {
-				// AN EMPTY READ MUST NOT SPIN, and this drain must not
-				// OUTLIVE its test. Both were true here and cost a red main
-				// (ini-a9d8): every cell passed alone, and the accumulated
-				// drains from earlier cells were still running during a
-				// timing-sensitive eviction test later in the package, which
-				// went red with nobody having touched it.
-				time.Sleep(2 * time.Millisecond)
 			}
 		}
 	}()
@@ -116,12 +109,10 @@ func TestProof_CollapsedPasteIsOurs(t *testing.T) {
 	body := longBody(60)
 	armWithheld(p, body)
 
-	p.emu.Write([]byte("❯ [Pasted text #1 +59 lines]"))
+	p.emu.Write([]byte(proofScreen("❯ [Pasted text #1 +59 lines]")))
 	p.maybeRetryWithheldSubmit()
 
-	select {
-	case <-submits:
-	case <-time.After(time.Second):
+	if keys := (&e1Rig{p: p, submits: submits}).keys(t); keys != "\r" {
 		t.Fatal("our own paste, collapsed by Claude, was not recognised as ours.\n\n" +
 			"Every message past the collapse threshold takes the surface path and is " +
 			"never delivered -- which is most of what this fleet sends.")
@@ -135,13 +126,12 @@ func TestProof_CollapsedPasteOfAnotherSizeIsNotOurs(t *testing.T) {
 	armWithheld(p, longBody(60))
 
 	// Somebody else's much larger paste is sitting in the composer.
-	p.emu.Write([]byte("❯ [Pasted text #2 +400 lines]"))
+	p.emu.Write([]byte(proofScreen("❯ [Pasted text #2 +400 lines]")))
+	p.maybeRetryWithheldSubmit()
 	p.maybeRetryWithheldSubmit()
 
-	select {
-	case b := <-submits:
-		t.Fatalf("submitted (%q) into a composer holding a paste of a different size", string(b))
-	case <-time.After(400 * time.Millisecond):
+	if b := (&e1Rig{p: p, submits: submits}).keys(t); b != "" {
+		t.Fatalf("submitted (%q) into a composer holding a paste of a different size", b)
 	}
 	assertSurfaced(t, events)
 }
@@ -154,15 +144,14 @@ func TestProof_ShortFinalLineDoesNotForgeASubmit(t *testing.T) {
 	armWithheld(p, "here is the long body of the message\nthanks")
 
 	// The operator is typing their own line, which happens to contain "thanks".
-	p.emu.Write([]byte("❯ no thanks, I will do it myself"))
+	p.emu.Write([]byte(proofScreen("❯ no thanks, I will do it myself")))
+	p.maybeRetryWithheldSubmit()
 	p.maybeRetryWithheldSubmit()
 
-	select {
-	case b := <-submits:
+	if b := (&e1Rig{p: p, submits: submits}).keys(t); b != "" {
 		t.Fatalf("FORGED SUBMIT (%q): the operator's half-written line was sent because "+
 			"it contained our short final line. That is the harm the belt exists to "+
-			"prevent, produced by the fix for a dropped message.", string(b))
-	case <-time.After(400 * time.Millisecond):
+			"prevent, produced by the fix for a dropped message.", b)
 	}
 	assertSurfaced(t, events)
 }
@@ -180,15 +169,14 @@ func TestProof_ShortFinalLineAloneIsNotProof(t *testing.T) {
 	p, submits, events := proofPane(t)
 	armWithheld(p, "here is the long body of the message\nthanks")
 
-	p.emu.Write([]byte("❯ thanks")) // could be ours; could be the operator's
+	p.emu.Write([]byte(proofScreen("❯ thanks"))) // could be ours; could be the operator's
 
 	p.maybeRetryWithheldSubmit()
-	select {
-	case b := <-submits:
+	p.maybeRetryWithheldSubmit()
+	if b := (&e1Rig{p: p, submits: submits}).keys(t); b != "" {
 		t.Fatalf("FORGED SUBMIT (%q). The belt withheld because it suspected a DIALOG "+
 			"swallowed our paste, so this is the belt answering a picker on the "+
-			"operator's behalf with whatever short word was on the row.", string(b))
-	case <-time.After(400 * time.Millisecond):
+			"operator's behalf with whatever short word was on the row.", b)
 	}
 	assertSurfaced(t, events)
 }
@@ -202,12 +190,10 @@ func TestProof_TheWholeBodyOnScreenIsProof(t *testing.T) {
 	armWithheld(p, "here is the long body of the message\nthanks")
 
 	// Claude puts the first line on the prompt row and the rest beneath it.
-	p.emu.Write([]byte("❯ here is the long body of the message\r\nthanks"))
+	p.emu.Write([]byte(proofScreen("❯ here is the long body of the message\r\nthanks")))
 
 	p.maybeRetryWithheldSubmit()
-	select {
-	case <-submits:
-	case <-time.After(time.Second):
+	if keys := (&e1Rig{p: p, submits: submits}).keys(t); keys != "\r" {
 		t.Fatal("a composer visibly holding our entire body was not accepted as proof; " +
 			"corroborating more than one row is what makes short sign-offs deliverable " +
 			"at all, and without it every such message surfaces")
@@ -227,7 +213,7 @@ func TestProof_ABodyTooShortToProveSurfaces(t *testing.T) {
 	p, submits, events := proofPane(t)
 	armWithheld(p, "ok")
 
-	p.emu.Write([]byte("❯ ok"))
+	p.emu.Write([]byte(proofScreen("❯ ok")))
 	p.mu.Lock()
 	p.pendingSubmit.deadline = time.Now().Add(-time.Second)
 	p.mu.Unlock()
@@ -237,11 +223,9 @@ func TestProof_ABodyTooShortToProveSurfaces(t *testing.T) {
 	if !strings.HasPrefix(ev.Detail, notSubmittedPrefix) {
 		t.Fatalf("event reads %q; want the not-submitted report", ev.Detail)
 	}
-	select {
-	case b := <-submits:
+	if b := (&e1Rig{p: p, submits: submits}).keys(t); b != "" {
 		t.Fatalf("submitted (%q) on a two-rune body: there is nothing on that screen "+
-			"that our paste can produce and the operator cannot", string(b))
-	default:
+			"that our paste can produce and the operator cannot", b)
 	}
 }
 
@@ -254,14 +238,12 @@ func TestProof_RequiresTheTransition(t *testing.T) {
 	p.pendingSubmit = newPendingSubmit(longBody(60), "bracketed", "[Pasted text #1 +59 lines]")
 	p.mu.Unlock()
 
-	p.emu.Write([]byte("❯ [Pasted text #1 +59 lines]"))
+	p.emu.Write([]byte(proofScreen("❯ [Pasted text #1 +59 lines]")))
 	p.maybeRetryWithheldSubmit()
 
-	select {
-	case b := <-submits:
+	if b := (&e1Rig{p: p, submits: submits}).keys(t); b != "" {
 		t.Fatalf("submitted (%q) on a composer that never changed; a leftover placeholder "+
-			"is not evidence that OUR paste landed", string(b))
-	case <-time.After(400 * time.Millisecond):
+			"is not evidence that OUR paste landed", b)
 	}
 }
 
@@ -269,41 +251,43 @@ func TestProof_RequiresTheTransition(t *testing.T) {
 // retry takes sendMu across check AND write, and uses TryLock so a busy sender
 // defers the retry instead of stalling the readLoop.
 func TestProof_HeldSendLockDefersRatherThanStalling(t *testing.T) {
-	p, submits, _ := proofPane(t)
-	body := longBody(60)
-	armWithheld(p, body)
-	p.emu.Write([]byte("❯ [Pasted text #1 +59 lines]"))
+	sendBubble(t, func(t *testing.T) {
+		p, submits, _ := proofPane(t)
+		body := longBody(60)
+		armWithheld(p, body)
+		p.emu.Write([]byte(proofScreen("❯ [Pasted text #1 +59 lines]")))
 
-	p.sendMu.Lock() // a concurrent sender is mid-paste
-	done := make(chan struct{})
-	go func() { p.maybeRetryWithheldSubmit(); close(done) }()
+		p.sendMu.Lock() // a concurrent sender is mid-paste
+		done := make(chan struct{})
+		go func() { p.maybeRetryWithheldSubmit(); close(done) }()
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			p.sendMu.Unlock()
+			t.Fatal("the retry BLOCKED on sendMu from the readLoop path; that stalls the " +
+				"emulator feed and freezes the pane's rendering for as long as a sender holds " +
+				"the lock")
+		}
+		select {
+		case b := <-submits:
+			p.sendMu.Unlock()
+			t.Fatalf("submitted (%q) while another sender held sendMu -- the submit can land "+
+				"inside somebody else's half-written body", string(b))
+		case <-time.After(300 * time.Millisecond):
+		}
+
+		// POSITIVE CONTROL: the same instrument must see a submit once the lock is
+		// free, or "no submit" above proves nothing about the code.
 		p.sendMu.Unlock()
-		t.Fatal("the retry BLOCKED on sendMu from the readLoop path; that stalls the " +
-			"emulator feed and freezes the pane's rendering for as long as a sender holds " +
-			"the lock")
-	}
-	select {
-	case b := <-submits:
-		p.sendMu.Unlock()
-		t.Fatalf("submitted (%q) while another sender held sendMu -- the submit can land "+
-			"inside somebody else's half-written body", string(b))
-	case <-time.After(300 * time.Millisecond):
-	}
-
-	// POSITIVE CONTROL: the same instrument must see a submit once the lock is
-	// free, or "no submit" above proves nothing about the code.
-	p.sendMu.Unlock()
-	p.maybeRetryWithheldSubmit()
-	select {
-	case <-submits:
-	case <-time.After(2 * time.Second):
-		t.Fatal("instrument check failed: no submit was seen even with the lock free, so " +
-			"the absence assertions above measured nothing")
-	}
+		p.maybeRetryWithheldSubmit()
+		select {
+		case <-submits:
+		case <-time.After(2 * time.Second):
+			t.Fatal("instrument check failed: no submit was seen even with the lock free, so " +
+				"the absence assertions above measured nothing")
+		}
+	})
 }
 
 func assertSurfaced(t *testing.T, events <-chan AgentEvent) {
@@ -357,31 +341,33 @@ func TestProof_QuietPaneStillResolves(t *testing.T) {
 // creates: the sweep and the output hook must not both act on one message, or
 // the operator is told a message failed while it is being delivered.
 func TestProof_OneMessageIsResolvedOnce(t *testing.T) {
-	p, _, events := proofPane(t)
-	tui := &TUI{panes: []PaneView{p}, quitCh: make(chan struct{})}
+	sendBubble(t, func(t *testing.T) {
+		p, _, events := proofPane(t)
+		tui := &TUI{panes: []PaneView{p}, quitCh: make(chan struct{})}
 
-	body := longBody(60)
-	armWithheld(p, body)
-	p.mu.Lock()
-	ps := p.pendingSubmit
-	ps.deadline = time.Now().Add(-time.Second) // already past
-	p.mu.Unlock()
+		body := longBody(60)
+		armWithheld(p, body)
+		p.mu.Lock()
+		ps := p.pendingSubmit
+		ps.deadline = time.Now().Add(-time.Second) // already past
+		p.mu.Unlock()
 
-	p.emu.Write([]byte("❯ [Pasted text #1 +59 lines]")) // deliverable
-	tui.modalMaintenance(time.Now())                    // sweep surfaces it
-	p.maybeRetryWithheldSubmit()                        // output hook, same message
+		p.emu.Write([]byte(proofScreen("❯ [Pasted text #1 +59 lines]"))) // deliverable
+		tui.modalMaintenance(time.Now())                                 // sweep surfaces it
+		p.maybeRetryWithheldSubmit()                                     // output hook, same message
 
-	select {
-	case <-events:
-	case <-time.After(time.Second):
-		t.Fatal("instrument check: no event at all, so the count below proves nothing")
-	}
-	select {
-	case ev := <-events:
-		t.Fatalf("one message produced a second resolution (%q): the operator is told a "+
-			"message failed while the other path delivers it", ev.Detail)
-	case <-time.After(300 * time.Millisecond):
-	}
+		select {
+		case <-events:
+		case <-time.After(time.Second):
+			t.Fatal("instrument check: no event at all, so the count below proves nothing")
+		}
+		select {
+		case ev := <-events:
+			t.Fatalf("one message produced a second resolution (%q): the operator is told a "+
+				"message failed while the other path delivers it", ev.Detail)
+		case <-time.After(300 * time.Millisecond):
+		}
+	})
 }
 
 // TestProof_AMessageIsClaimedByExactlyOneResolver pins the compare-and-clear
@@ -443,12 +429,10 @@ func TestProof_EvidenceBelowThePromptRowCounts(t *testing.T) {
 	p, submits, _ := proofPane(t)
 	armWithheld(p, "hi\nhere is the long body of the message")
 
-	p.emu.Write([]byte("❯ hi\r\nhere is the long body of the message"))
+	p.emu.Write([]byte(proofScreen("❯ hi\r\nhere is the long body of the message")))
 
 	p.maybeRetryWithheldSubmit()
-	select {
-	case <-submits:
-	case <-time.After(time.Second):
+	if keys := (&e1Rig{p: p, submits: submits}).keys(t); keys != "\r" {
 		t.Fatal("a body whose evidence sits BELOW the prompt row was not proven; any " +
 			"message opening with a short line is undeliverable when only one row is read")
 	}
@@ -463,12 +447,10 @@ func TestProof_AWrappedLineIsStillOurLine(t *testing.T) {
 	long := "/Users/nmelo/Desktop/Projects/initech/" + strings.Repeat("deep-path-segment/", 12)
 	armWithheld(p, long)
 
-	p.emu.Write([]byte("❯ " + long)) // 120-column pane: this wraps
+	p.emu.Write([]byte(proofScreen("❯ " + long))) // 120-column pane: this wraps
 
 	p.maybeRetryWithheldSubmit()
-	select {
-	case <-submits:
-	case <-time.After(time.Second):
+	if keys := (&e1Rig{p: p, submits: submits}).keys(t); keys != "\r" {
 		t.Fatal("a line that WRAPPED was not recognised as ours; the composer is showing " +
 			"our text and the proof cannot see it because the rows were rejoined wrong")
 	}
@@ -500,12 +482,10 @@ func TestProof_ALineThatWrapsOnASpaceIsStillOurLine(t *testing.T) {
 			b = body
 		}
 		armWithheld(p, b)
-		p.emu.Write([]byte("❯ " + b))
+		p.emu.Write([]byte(proofScreen("❯ " + b)))
 
 		p.maybeRetryWithheldSubmit()
-		select {
-		case <-submits:
-		case <-time.After(time.Second):
+		if keys := (&e1Rig{p: p, submits: submits}).keys(t); keys != "\r" {
 			t.Fatalf("a single-line body that wrapped ON A SPACE (pad %d) proved nothing, "+
 				"so the operator is told a message failed while it is visibly in the "+
 				"composer -- and a re-send delivers it twice", pad)

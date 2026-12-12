@@ -267,7 +267,7 @@ func TestCollapsedOneLine_TheCountedFormIsUnchanged(t *testing.T) {
 // proof of ours, so nothing is pressed.
 func TestCollapsedOneLine_TheBeltNeverTakesSomebodyElsesBarePaste(t *testing.T) {
 	p, _, _ := proofPane(t)
-	nma5Paint(p, "❯ [Pasted text #2]")
+	p.emu.Write([]byte(proofScreen("❯ [Pasted text #2]")))
 	ps := newPendingSubmit("[from super] short note for you", "bracketed", "")
 	if ps.provesSubmit(p, emuRowsBlocking(p.emu), false) {
 		t.Fatal("a bare placeholder proved a short withheld body was ours")

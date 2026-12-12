@@ -178,12 +178,16 @@ func TestWithheldE1lp_TheQueuedLineReportsAnExternalSubmit(t *testing.T) {
 }
 
 // Rule 2: the box holds other text and our message is nowhere above it:
-// the watch ends at once, with the sender line.
+// two matching complete frames end the watch with the sender line.
 func TestWithheldE1lp_OtherTextEndsTheWatchWithoutEnter(t *testing.T) {
 	r := e1Withhold(t, e1Before)
 	draft := append([]string(nil), e1Emptied...)
 	draft[3] = "❯ the operator types a draft"
 	r.show(t, draft)
+	r.p.judgeWithheld(r.ps, time.Now())
+	if !r.pending() {
+		t.Fatal("one sample of other text ended the watch")
+	}
 	r.p.judgeWithheld(r.ps, time.Now())
 	ev := nextSubmitReport(r.events)
 	if !strings.HasPrefix(ev.Detail, notSubmittedPrefix) || !strings.Contains(ev.Detail, withheldOtherText) {

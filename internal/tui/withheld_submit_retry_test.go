@@ -32,9 +32,14 @@ func drainRetryEvents(ch <-chan AgentEvent) []AgentEvent {
 	}
 }
 
-// composerShowing paints a composer row with the given content.
+// Draw both borders so late proof checks the actual contents.
+func proofScreen(row string) string {
+	rule := strings.Repeat("─", 40)
+	return "\x1b[2J\x1b[H" + rule + "\r\n" + row + "\r\n" + rule
+}
+
 func composerShowing(emu *vt.SafeEmulator, content string) {
-	_, _ = emu.Write([]byte("\x1b[2J\x1b[24;1H❯ " + content))
+	_, _ = emu.Write([]byte(proofScreen("❯ " + content)))
 }
 
 // The AC's first case: the message ARRIVES once the composer repaints holding
@@ -78,6 +83,7 @@ func TestWithheldSubmit_NeverForgesASubmitWhenTheComposerChanged(t *testing.T) {
 
 	// The operator started typing, or the agent cleared and reused the composer.
 	composerShowing(emu, "something the operator is typing")
+	p.maybeRetryWithheldSubmit()
 	p.maybeRetryWithheldSubmit()
 	if got := strings.Count(w.keys(t), "\r"); got != 0 {
 		t.Errorf("FORGED SUBMIT: sent %d Enter(s) into a composer that no longer holds our text", got)

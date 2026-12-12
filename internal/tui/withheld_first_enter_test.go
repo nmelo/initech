@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 const firstEnterBody = "Please review the following items. " +
@@ -34,6 +35,58 @@ func checkFirstEnter(t *testing.T, p *Pane, f *pkinFake, want int) {
 	}
 	if want == 1 && v.Receipt != "" {
 		t.Fatalf("ordinary send unexpectedly held: %+v", v)
+	}
+}
+
+// The echo was whole before the paste delay. The border can repaint
+// during that delay, but an edit inside the box must still stop Enter.
+func TestWithheldBorderRepaint(t *testing.T) {
+	for _, tc := range []struct {
+		name, edit string
+		want       int
+	}{
+		{"Outside", "", 1},
+		{"Draft", "\x1b[38;1H❯ " + nma5Body + " DRAFT", 0},
+		{"NewRow", "\x1b[39;1H\x1b[2K  DRAFT", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				f := &pkinFake{body: nma5Body, after: "❯ ", takes: func(int) bool { return true }, screen: s1kdScreen}
+				p, _ := pkinSendRig(t, f)
+				s1kdStream(t, p, func(k int) {
+					p.emu.Write([]byte(fmt.Sprintf("\x1b[39;1H\x1b[2K%s %d%s", s1kdRule, k, tc.edit)))
+				})
+				checkFirstEnter(t, p, f, tc.want)
+			})
+		})
+	}
+}
+
+func TestWithheldHalfPoll(t *testing.T) {
+	for _, tc := range []struct {
+		name, after string
+		want        int
+	}{
+		{"Open", "", 1},
+		{"ChangingBorder", "\r\n" + s1kdRule + " 2\r\n  Working", 1},
+		{"Draft", " DRAFT", 0},
+		{"Continuation", "\r\n  DRAFT\r\n" + s1kdRule + " 2", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				f := &pkinFake{body: nma5Body, after: "❯ ", takes: func(int) bool { return true }}
+				p, _ := pkinSendRig(t, f)
+				f.screen = func(box string) string {
+					return "\x1b[2J\x1b[H" + s1kdRule + "\r\n" + box + tc.after
+				}
+				start := time.Now()
+				checkFirstEnter(t, p, f, tc.want)
+				_, _, enter := f.stream()
+				if tc.want == 1 && enter.Sub(start) < composerEchoWindow {
+					t.Fatal("accepted an incomplete frame before the echo window ended")
+				}
+			})
+		})
 	}
 }
 

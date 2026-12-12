@@ -36,7 +36,7 @@ func (t *TUI) replacePane(i int, np PaneView) {
 				if nl.pendingSubmit == nil {
 					// Every key in the successor is newer than this paste.
 					ps.keysBeforePaste.Store(0)
-					ps.emptySample = nil
+					ps.previousSample = nil
 					nl.pendingSubmit, carried = ps, true
 				}
 				nl.mu.Unlock()
