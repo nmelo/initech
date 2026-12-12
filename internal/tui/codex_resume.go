@@ -177,7 +177,9 @@ func ResumeUnconfirmed(agent string) string {
 
 // An error printed by a rejected resume is PTY output too. Let the existing
 // reader recognize the composer or a dialog, never answering the question.
-func (p *Pane) codexResumeReady(quit <-chan struct{}, until time.Time) bool {
+func (p *Pane) codexResumeReady(quit <-chan struct{}, until time.Time, hasMail bool) bool {
+	var since time.Time
+	var box []string
 	tick := time.NewTicker(codexReadyPollInterval)
 	defer tick.Stop()
 	deadline := time.NewTimer(time.Until(until))
@@ -188,7 +190,20 @@ func (p *Pane) codexResumeReady(quit <-chan struct{}, until time.Time) bool {
 			if !p.IsAlive() {
 				return false
 			}
-			if f := p.readAgentFrame(); f.box || f.dialog {
+			rows, _ := tryMessageRows(p)
+			f := p.agentFrameFrom(rows)
+			if f.dialog || (!f.box && screenShowsModal(rows)) || (!hasMail && f.box) {
+				return true
+			}
+			// A resumed conversation can paint its box before loading
+			// finishes. Keep the mail on the old pane through redraws.
+			if state, ok := codexScreenSignature(rows); !ok || state != StateIdle {
+				since = time.Time{}
+				continue
+			}
+			if since.IsZero() || !slices.Equal(f.paddedRows, box) {
+				since, box = time.Now(), f.paddedRows
+			} else if time.Since(since) >= codexReadyStableDuration {
 				return true
 			}
 		case <-deadline.C:
@@ -263,8 +278,12 @@ func (n *codexNotice) Error() string {
 // continueCodex runs off-main before handing the pane its mail. The terminal
 // starts here so a rejected resume can exit before the pane is published.
 // The caller starts only the journal when it installs the chosen child.
-func (t *TUI) continueCodex(cfg PaneConfig, spawn func(PaneConfig) (*Pane, error)) (*Pane, *codexNotice, error) {
-	deadline := time.Now().Add(resumeTimeout)
+func (t *TUI) continueCodex(cfg PaneConfig, wakeUntil time.Time, spawn func(PaneConfig) (*Pane, error)) (*Pane, *codexNotice, error) {
+	// Only a wake with mail shares the deadline with submit confirmation.
+	deadline := wakeUntil
+	if deadline.IsZero() {
+		deadline = time.Now().Add(resumeTimeout)
+	}
 	thread, reason := codexWakeThread(cfg, t.codexLookup)
 	cleared := t.codexStillCleared(cfg, thread)
 	if cleared {
@@ -283,7 +302,7 @@ func (t *TUI) continueCodex(cfg PaneConfig, spawn func(PaneConfig) (*Pane, error
 		p.cfg.Command = cfg.Command
 		p.safeGo = t.safeGo
 		p.startTerminal()
-		ready := p.codexResumeReady(t.quitCh, deadline)
+		ready := p.codexResumeReady(t.quitCh, deadline, !wakeUntil.IsZero())
 		if !p.IsAlive() {
 			p.Close()
 			if thread == "" {

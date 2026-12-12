@@ -430,6 +430,8 @@ type QueuedMessage struct {
 	// watchPending holds a watch line in the queue, untyped, until its
 	// MarkHanded is on disk; drains stop at it. Never in the held file.
 	watchPending bool
+	// In memory only, for the queue transferred by a plain Codex wake.
+	codexWakeUntil time.Time
 }
 
 // wireSuspendResume gives a pane its resume-on-message trigger (ini-g7fl):
@@ -846,7 +848,11 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 	LogInfo("resource", "resume spawn size", "agent", agentName,
 		"rows", rows, "cols", cols, "emu_h", rawRows, "emu_w", rawCols)
 	codex := plainCodex(cfg)
-	np, notice, err := t.spawnPane(cfg, rows, cols, codex)
+	var wakeUntil time.Time
+	if codex && pane.QueueLen() > 0 {
+		wakeUntil = time.Now().Add(resumeTimeout)
+	}
+	np, notice, err := t.spawnPane(cfg, rows, cols, codex, wakeUntil)
 	if err != nil {
 		LogError("resource", "resume failed", "agent", pane.name, "err", err)
 		return fmt.Errorf("resume %s: %w", pane.name, err)
@@ -911,6 +917,11 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 				// pane holds them in hand (the held file keeps them) until
 				// each is typed (ini-8rkg).
 				msgs = pane.DrainQueue()
+				if !wakeUntil.IsZero() {
+					for j := range msgs {
+						msgs[j].codexWakeUntil = wakeUntil
+					}
+				}
 				if np.agentReader() != noAgentReader {
 					giveQueueToRestartedPane(np, msgs)
 					msgs = nil
@@ -1107,7 +1118,7 @@ func waitForQuiescence(lastOutput func() time.Time, stable, cap time.Duration, q
 // spawnPane starts an admitted seat. Only a wake or restart of a direct
 // Codex command needs to choose a conversation before installing the pane.
 // A hot add starts the configured command as-is.
-func (t *TUI) spawnPane(cfg PaneConfig, rows, cols int, continueCodex bool) (*Pane, *codexNotice, error) {
+func (t *TUI) spawnPane(cfg PaneConfig, rows, cols int, continueCodex bool, wakeUntil time.Time) (*Pane, *codexNotice, error) {
 	spawn := func(c PaneConfig) (*Pane, error) {
 		if t.paneSpawner != nil {
 			return t.paneSpawner(c, rows, cols)
@@ -1115,7 +1126,7 @@ func (t *TUI) spawnPane(cfg PaneConfig, rows, cols int, continueCodex bool) (*Pa
 		return NewPane(c, rows, cols)
 	}
 	if continueCodex {
-		return t.continueCodex(cfg, spawn)
+		return t.continueCodex(cfg, wakeUntil, spawn)
 	}
 	p, err := spawn(cfg)
 	return p, nil, err

@@ -63,7 +63,7 @@ func TestCodexClearRestartIntent(t *testing.T) {
 					want = p.cfg.Command
 				}
 				var got []string
-				_, _, err := app.continueCodex(p.cfg, func(cfg PaneConfig) (*Pane, error) {
+				_, _, err := app.continueCodex(p.cfg, time.Time{}, func(cfg PaneConfig) (*Pane, error) {
 					got = cfg.Command
 					return nil, io.EOF // Stop at the launch decision.
 				})

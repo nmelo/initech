@@ -157,7 +157,7 @@ func TestGrokDispatchRequiresEmptyBox(t *testing.T) {
 			_, p, child := grokRig(t, agentCapture(t, "local-grok-w40-landed"))
 			child.shows = agentCapture(t, "local-grok-w40h9-five")
 			child.after = agentCapture(t, "local-grok-w40-landed")
-			v := p.typeAgentMessage(QueuedMessage{Text: grokFive, Enter: true}, before)
+			v := p.typeAgentMessage(QueuedMessage{Text: grokFive, Enter: true}, before, nil)
 			synctest.Wait()
 			if writes, _, _ := child.stream(); writes != "" || v.Outcome != DeliveryNotDelivered {
 				t.Errorf("before %+v: got %+v, wrote %d bytes", before, v, len(writes))

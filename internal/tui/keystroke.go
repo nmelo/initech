@@ -175,8 +175,9 @@ func keystrokeScreen(p *Pane) ([]string, bool) {
 	}
 }
 
-// Hold sendMu for the whole sequence. Local agents never wait behind a
-// send. Outside and app keys take their place in the input queue.
+// Hold sendMu for the whole sequence. A wake finishes its proof on
+// the last screen. Other sends refuse a local agent key while busy.
+// Outside and app keys take their place in the input queue.
 func keystrokeVerified(p *Pane, keys []string, o keyOrigin, stillCaller func() bool) SendVerdict {
 	if reason := KeystrokeCheck(keys); reason != "" {
 		o.log(p.name, "-", "unknown", "unknown", "refused: invalid key list")
@@ -184,6 +185,7 @@ func keystrokeVerified(p *Pane, keys []string, o keyOrigin, stillCaller func() b
 	}
 	names := strings.Join(keys, ",")
 	if o.source != keyPane {
+		p.cutWakeProof()
 		if v, held := p.heldInputCall(o.source == keyApp, func() SendVerdict {
 			return keystrokeLocked(p, keys, o, nil)
 		}); held {
@@ -197,7 +199,10 @@ func keystrokeVerified(p *Pane, keys []string, o keyOrigin, stillCaller func() b
 			}
 			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: reason}
 		}
-		if !p.sendMu.TryLock() {
+		if p.cutWakeProof() {
+			// Judge the key after the wake has made its final read.
+			p.sendMu.Lock()
+		} else if !p.sendMu.TryLock() {
 			o.log(p.name, names, "unknown", "unknown", "refused: busy")
 			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: p.name + " has a send or another key in progress"}
 		}

@@ -147,6 +147,7 @@ func (t *TUI) handleIPCStop(conn net.Conn, req IPCRequest) {
 		return
 	}
 	// Wait for any in-flight send to finish before closing.
+	pane.cutWakeProof()
 	pane.sendMu.Lock()
 	defer pane.sendMu.Unlock()
 	if !pane.IsAlive() {
@@ -375,7 +376,7 @@ func (t *TUI) restartOffMain(old *Pane, oldIdx int, cfg PaneConfig) (int, error)
 	old.closeHoldingSendMu()
 	old.sendMu.Unlock()
 	// Create new pane off-main (may fork/exec).
-	np, notice, err := t.spawnPane(cfg, rows, cols, codex)
+	np, notice, err := t.spawnPane(cfg, rows, cols, codex, time.Time{})
 	if err != nil {
 		LogError("pane", "restart failed", "name", old.Name(), "err", err)
 		restoreQueueAfterFailedRestart(old, carried)
@@ -504,7 +505,7 @@ func (t *TUI) addPaneWithDetail(name string) (string, error) {
 		return "", err
 	}
 	// Create the pane off-main (may fork/exec).
-	p, _, err := t.spawnPane(cfg, shortTileTerminalRows, cols, false)
+	p, _, err := t.spawnPane(cfg, shortTileTerminalRows, cols, false, time.Time{})
 	if err != nil {
 		LogError("pane", "hot-add launch failed", "name", name, "err", err)
 		return "", fmt.Errorf("create pane %q: %w", name, err)
@@ -745,6 +746,7 @@ func (t *TUI) handleIPCInterrupt(conn net.Conn, req IPCRequest) {
 			req.Target, req.Target)})
 		return
 	}
+	pane.cutWakeProof()
 	pane.sendMu.Lock()
 	if pane.ptmx == nil {
 		pane.sendMu.Unlock()

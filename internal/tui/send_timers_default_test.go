@@ -18,6 +18,8 @@ func TestSendTimers_ConfirmEchoAndDrainKeepTheirValues(t *testing.T) {
 		got, want time.Duration
 	}{
 		{"submitConfirmWindow", submitConfirmWindow, 1000 * time.Millisecond},
+		{"codexWakeConfirm", codexWakeConfirm, 10 * time.Second},
+		{"codexReadyStableDuration", codexReadyStableDuration, 500 * time.Millisecond},
 		{"composerEchoWindow", composerEchoWindow, 1500 * time.Millisecond},
 		{"queueDrainInterval", queueDrainInterval, 500 * time.Millisecond},
 		{"replayEscapeGap", replayEscapeGap, 120 * time.Millisecond},

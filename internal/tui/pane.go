@@ -247,10 +247,11 @@ var _ PaneView = (*Pane)(nil)
 // Pane represents a terminal pane backed by a PTY process.
 // It uses a SafeEmulator from charmbracelet/x/vt for terminal emulation.
 type Pane struct {
-	agentReleaseDone chan struct{} // Closed when the claimed receipt is typed or restored.
-	receipts         *receiptBook  // nil: the process's book (ini-yjcy); a test sets its own.
-	frameChange                    // Content changed since the last frame (ini-ysr.1).
-	cfg              PaneConfig    // Original config for restart.
+	agentReleaseDone chan struct{}   // Closed when a withdrawal can be answered.
+	wakeProof        *codexWakeProof // Active Codex wake release, guarded by mu.
+	receipts         *receiptBook    // nil: the process's book (ini-yjcy); a test sets its own.
+	frameChange                      // Content changed since the last frame (ini-ysr.1).
+	cfg              PaneConfig      // Original config for restart.
 	name             string
 	// onSuspendedMessage fires when SendText queues for a suspended pane
 	// (ini-g7fl): the TUI wires it to resume-on-message, because the pane

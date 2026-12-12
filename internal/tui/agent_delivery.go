@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -129,7 +130,7 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 		m.Time, m.HeldForAgent, m.HeldForDialog = time.Now(), true, f.dialog || p.dialogLatched()
 		return p.holdAgentMessage(m, f, reason)
 	}
-	v := p.typeAgentMessage(m, f)
+	v := p.typeAgentMessage(m, f, nil)
 	p.noteCodexTurn(m, v)
 	if v.Outcome == DeliveryDeferred {
 		m.Time = time.Now()
@@ -198,7 +199,7 @@ func agyPasteBody(text string) []byte {
 // Grok confirms by clearing that exact draft. Other readers also need
 // evidence of a turn or a native queue entry. Codex can also confirm
 // a running task from its timer when the user turn has scrolled away.
-func (p *Pane) typeAgentMessage(m QueuedMessage, before agentFrame) SendVerdict {
+func (p *Pane) typeAgentMessage(m QueuedMessage, before agentFrame, wake *codexWakeProof) SendVerdict {
 	text, _ := cleanMessage(m.Text) // A suspended or restored queue can predate the send-side cleaner.
 	if text == "" {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "empty message"}
@@ -214,7 +215,8 @@ func (p *Pane) typeAgentMessage(m QueuedMessage, before agentFrame) SendVerdict 
 		}
 	}
 	start := time.Now()
-	defer p.holdOperatorInput()()
+	release := sync.OnceFunc(p.holdOperatorInput())
+	defer release()
 	keys := p.operatorKeys.Load()
 	var body []byte
 	idleAgy := r == agyReader && !before.busy
@@ -234,6 +236,9 @@ func (p *Pane) typeAgentMessage(m QueuedMessage, before agentFrame) SendVerdict 
 			return SendVerdict{Outcome: DeliveryDeferred, Reason: StuckInputDeferral}
 		}
 		return p.unknownAgentSend(start)
+	}
+	if wake != nil {
+		p.wakeBodyWritten()
 	}
 	notePerfMarkerWritten(p, text)
 	want := strings.TrimSpace(text)
@@ -345,6 +350,17 @@ func (p *Pane) typeAgentMessage(m QueuedMessage, before agentFrame) SendVerdict 
 	entered := time.Now()
 	retried := false
 	deadline = entered.Add(submitConfirmWindow)
+	var interrupted, draftLastSample bool
+	if wake != nil {
+		// Only the paste and its Enter own the operator's keyboard.
+		// An edit replayed here is also a veto on any later Enter.
+		release()
+		interrupted = wake.stopped(p)
+		deadline = entered.Add(codexWakeConfirm)
+		if wake.until.Before(deadline) {
+			deadline = wake.until
+		}
+	}
 	proofLastSample := false
 	fullLastSample := false
 	nextToolLastSample := false
@@ -354,6 +370,9 @@ func (p *Pane) typeAgentMessage(m QueuedMessage, before agentFrame) SendVerdict 
 		!beforeEnter.codexScrolled && r.matchesUntakenDraft(beforeEnter.paddedRows, text)
 	takenLastSample := false
 	for {
+		if wake != nil && !interrupted && keys != p.operatorKeys.Load() {
+			return p.unknownAgentSend(start)
+		}
 		f := p.readAgentFrame()
 		if r == agyReader && f.box && f.draft == "" {
 			if i := agyQueuedAppend(beforeEnter, f, proofText); i >= 0 {
@@ -407,6 +426,26 @@ func (p *Pane) typeAgentMessage(m QueuedMessage, before agentFrame) SendVerdict 
 			return SendVerdict{Outcome: DeliveryDelivered}
 		}
 		takenLastSample = taken
+		if wake != nil {
+			if interrupted {
+				return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: p.name + " was interrupted before initech could confirm"}
+			}
+			draft := !state.busy && p.wakeDraftMatches(f, text)
+			if left := time.Until(deadline); left > 0 {
+				draftLastSample = draft
+				interrupted = wake.interrupted(p, time.After(min(left, composerEchoPoll)))
+				continue
+			}
+			// Never interpret a clipped observation or a single frame
+			// as permission to retry or report a failed submission.
+			if !draft || !draftLastSample || (!retried && time.Until(wake.until) < submitConfirmWindow) {
+				return p.unknownAgentSend(start)
+			}
+			if wake.stopped(p) {
+				interrupted = true
+				continue
+			}
+		}
 		if !time.Now().Before(deadline) {
 			// Grok never retries. Its unchanged draft proves the submit
 			// failed even if the progress indicator appeared after Enter.
@@ -423,11 +462,28 @@ func (p *Pane) typeAgentMessage(m QueuedMessage, before agentFrame) SendVerdict 
 						p.untakenText = text
 						return notSubmitted()
 					}
-					if !pressEnter() {
+					if wake != nil {
+						// Recheck at the writer. An operator key can arrive
+						// between this sample and the actual retry.
+						wrote, _ := p.writeInputItemWait(&inputItem{data: []byte("\r"), current: func() bool {
+							return !wake.stopped(p) && keys == p.operatorKeys.Load() && time.Now().Before(wake.until)
+						}})
+						if wrote != childWritten {
+							if wake.stopped(p) {
+								interrupted = true
+								continue
+							}
+							return p.unknownAgentSend(start)
+						}
+					} else if !pressEnter() {
 						return p.unknownAgentSend(start)
 					}
 					retried = true
+					draftLastSample = false
 					deadline = time.Now().Add(submitConfirmWindow)
+					if wake != nil && wake.until.Before(deadline) {
+						deadline = wake.until
+					}
 					continue
 				}
 				if r != grokReader && f.busy != before.busy {
@@ -531,6 +587,11 @@ func (p *Pane) drainAgentQueue() {
 		p.messageQueue = p.messageQueue[1:]
 		p.heldTyping = &m
 		p.agentReleaseDone = make(chan struct{})
+		var wake *codexWakeProof
+		if p.agentReader() == codexReader && time.Now().Before(m.codexWakeUntil) {
+			wake = &codexWakeProof{until: m.codexWakeUntil, cut: make(chan struct{})}
+			p.wakeProof = wake
+		}
 		p.mu.Unlock()
 		p.heldChanged()
 		// Saving the typing state can take a filesystem round trip.
@@ -541,15 +602,19 @@ func (p *Pane) drainAgentQueue() {
 		p.mu.Unlock()
 		v := SendVerdict{Outcome: DeliveryDeferred}
 		if available && f.free() && !p.dialogLatched() && !p.inputWedged() {
-			v = p.typeAgentMessage(m, f)
+			v = p.typeAgentMessage(m, f, wake)
 			p.noteCodexTurn(m, v)
 		}
-		// Publish the verdict before waking withdrawals. A deferred write
-		// leaves the receipt held and restores the queue under mu below.
+		// A wake can already have told withdrawals that the write
+		// succeeded. Publish the result before releasing any other
+		// waiters. A deferred write goes back on the queue below.
 		p.settleReceipt(m, v)
 		p.mu.Lock()
-		close(p.agentReleaseDone)
-		p.agentReleaseDone = nil
+		p.wakeProof = nil
+		if p.agentReleaseDone != nil {
+			close(p.agentReleaseDone)
+			p.agentReleaseDone = nil
+		}
 		p.heldTyping = nil
 		if v.Outcome == DeliveryDeferred {
 			p.messageQueue = append([]QueuedMessage{m}, p.messageQueue...)
@@ -597,7 +662,18 @@ func (p *Pane) withdrawReceipt(id, from string) (string, error) {
 	p.mu.Lock()
 	// A write that never reaches the child restores this receipt to the queue.
 	// Wait only for the writer of this receipt to decide its outcome.
-	for p.heldTyping != nil && p.heldTyping.Receipt == id && p.agentReleaseDone != nil {
+	for p.heldTyping != nil && p.heldTyping.Receipt == id {
+		if p.agentReleaseDone == nil {
+			if p.wakeProof == nil {
+				break // Another type of drain owns this receipt.
+			}
+			owner := p.heldTyping.From
+			p.mu.Unlock()
+			if owner != "" && !sameSender(owner, from) {
+				return "", fmt.Errorf("receipt %s belongs to another sender", id)
+			}
+			return "", fmt.Errorf("receipt %s was already typed, cannot withdraw", id)
+		}
 		done := p.agentReleaseDone
 		p.mu.Unlock()
 		<-done
