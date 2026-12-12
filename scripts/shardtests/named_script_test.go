@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,6 +98,40 @@ func TestNamedScript_CheckRefusesEachBadInputInOneLine(t *testing.T) {
 		if c.value != "" && len(c.value) > 3 && strings.Contains(out, c.value) {
 			t.Errorf("%s: the refusal echoes the refused value:\n%s", name, out)
 		}
+	}
+}
+
+// A large package passes the check (the ini-58b3 bug eng24 hit on
+// ./internal/tui): its file list is far over a pipe's buffer, so a listing
+// piped into a reader that stops at the first match dies of SIGPIPE, and
+// pipefail turned that into a refusal.
+func TestNamedScript_CheckAcceptsAPackageWhoseListingOverflowsAPipe(t *testing.T) {
+	dir, _ := namedRepo(t)
+	big := filepath.Join(dir, "big")
+	if err := os.MkdirAll(big, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2500; i++ { // about 200 KB of names; a pipe holds 64 KB at most
+		name := fmt.Sprintf("a%04d_%s.go", i, strings.Repeat("x", 70))
+		if err := os.WriteFile(filepath.Join(big, name), []byte("package big\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"add", "big"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "big"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	head, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, code := runNamedScript(t, dir, "check", map[string]string{
+		"SHA": strings.TrimSpace(string(head)), "PKG": "./big", "TESTS": "TestA", "SHORT": "false", "RACE": "false"})
+	if code != 0 {
+		t.Fatalf("a package of 2500 files: exit %d, want 0:\n%s", code, out)
 	}
 }
 

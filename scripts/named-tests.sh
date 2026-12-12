@@ -29,11 +29,16 @@ check() {
   [[ "/${PKG}/" != *"/../"* ]] || die "package must not leave the repository with .."
   local dir=${PKG#./}
   dir=${dir%/}
+  # The listing is read whole, never piped into a reader that stops early:
+  # under pipefail a SIGPIPE in git would read as "no Go files" on any package
+  # whose listing overflows the pipe (./internal/tui does).
+  local names
   if [[ -z "$dir" ]]; then
-    git ls-tree --name-only "$full" | grep -q '\.go$' || die "package has no Go files at that commit"
+    names=$(git ls-tree --name-only "$full") || die "could not list the repository at that commit"
   else
-    git ls-tree --name-only "$full" -- "$dir/" | grep -q '\.go$' || die "package has no Go files at that commit"
+    names=$(git ls-tree --name-only "$full" -- "$dir/") || die "could not list the package at that commit"
   fi
+  [[ "$names"$'\n' == *".go"$'\n'* ]] || die "package has no Go files at that commit"
   [[ -n "${TESTS:-}" ]] || die "tests (the -run value) is empty"
   [[ "$TESTS" != *$'\n'* && "$TESTS" != *$'\r'* ]] || die "tests must be one line"
   ((${#TESTS} <= 500)) || die "tests is longer than 500 characters"
