@@ -270,6 +270,8 @@ func TestAgentSendCapturedStates(t *testing.T) {
 		expected["draft"] = append(expected["draft"], base+"wall", base+"gap")
 	}
 	expected["draft"] = append(expected["draft"], "local-grok-w100h24-smile", "local-grok-w100h24-japan", "local-grok-w100h24-variation")
+	expected["draft"] = append(expected["draft"], "local-grok-w40h16-one-lf", "local-grok-w40h16-five-lf",
+		"local-grok-w100h24-wide-lf", "local-grok-w100h24-five-lf2", "local-grok-w100h24-five-leading", "local-grok-w100h24-five-space")
 	expected["busy"] = append(expected["busy"], "local-grok-w40h9-typing", "local-grok-w100h9-typing")
 	expected["dialog"] = append(expected["dialog"], "local-grok-w100h24-approve", "local-grok-w40h19-approve")
 	expected["unreadable"] = append(expected["unreadable"], "local-grok-w40h9-approve", "local-grok-w100h9-approve", "local-grok-w39h6-approve")

@@ -236,8 +236,11 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 				return false
 			}
 			if strings.HasPrefix(f.draft, "[Pasted: ") {
+				// Grok counts a final newline as a terminator. A second
+				// one still represents an empty line in the paste.
+				lines := 1 + strings.Count(strings.TrimSuffix(text, "\n"), "\n")
 				return f.draftHidden == 0 && len(f.visibleRows) == 1 &&
-					f.visibleRows[0] == fmt.Sprintf("[Pasted: %d lines]", 1+strings.Count(text, "\n"))
+					f.visibleRows[0] == fmt.Sprintf("[Pasted: %d lines]", lines)
 			}
 		}
 		if (f.codexScrolled || r == grokReader && f.draftHidden > 0) &&
@@ -251,6 +254,11 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 			}
 			if f.codexScrolled || f.draftHidden > 0 {
 				return matchesRowTail(f.paddedRows, want, r.matchesUntakenDraft)
+			}
+			// A literal Grok draft shows the final blank row. The
+			// exact wide-cell matcher needs its matching line break.
+			if r == grokReader && strings.HasSuffix(text, "\n") {
+				return r.matchesUntakenDraft(f.paddedRows, text)
 			}
 			return r.matchesUntakenDraft(f.paddedRows, want)
 		}
