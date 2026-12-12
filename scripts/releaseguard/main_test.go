@@ -146,6 +146,52 @@ func TestVerdict_OtherCommitIsRefused(t *testing.T) {
 	}
 }
 
+// ini-2jrh: main's full suite runs as a scheduled tip run, so a cut can have
+// its own full run from one. A full, green tip run at exactly the cut passes;
+// a tip run that skipped its work (main had not moved) never does, and
+// neither does a full green run on a commit that only contains the cut: the
+// release still needs the full suite green on its exact sha.
+func TestVerdict_AFullGreenTipRunAtTheCutPasses(t *testing.T) {
+	r := greenRun()
+	r.Event = "schedule"
+	if err := verdict(sha, gateJobs, []Run{r}); err != nil {
+		t.Fatalf("a full green tip run at the cut was refused: %v", err)
+	}
+}
+
+// A dispatch is for timing a branch, never a gate (ci.yml): refused even
+// full and green at the cut.
+func TestVerdict_ADispatchRunIsRefused(t *testing.T) {
+	r := greenRun()
+	r.Event = "workflow_dispatch"
+	if err := verdict(sha, gateJobs, []Run{r}); err == nil {
+		t.Fatal("a dispatch run at the cut passed the release guard")
+	}
+}
+
+func TestVerdict_ATipRunThatSkippedItsWorkIsRefused(t *testing.T) {
+	r := greenRun()
+	r.Event = "schedule"
+	for i := range r.Jobs {
+		if r.Jobs[i].Name != "gate" {
+			r.Jobs[i].Conclusion = "skipped"
+		}
+	}
+	err := verdict(sha, gateJobs, []Run{r})
+	if err == nil || !strings.Contains(err.Error(), "not green") {
+		t.Fatalf("a tip run with skipped shards: %v, want refused as not green", err)
+	}
+}
+
+func TestVerdict_AFullRunOnlyOnADescendantIsRefused(t *testing.T) {
+	r := greenRun()
+	r.Event = "schedule"
+	r.HeadSHA = "f00dfeedf00dfeedf00dfeedf00dfeedf00dfeed" // a later tip that contains the cut
+	if err := verdict(sha, gateJobs, []Run{r}); err == nil {
+		t.Fatal("a cut with a full run only on a descendant passed: the cut needs its own")
+	}
+}
+
 func TestVerdict_OneGreenRunAmongCancelledPasses(t *testing.T) {
 	cancelled := greenRun()
 	cancelled.ID, cancelled.Conclusion = 2, "cancelled"

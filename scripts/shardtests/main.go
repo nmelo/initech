@@ -203,9 +203,9 @@ type testEvent struct {
 
 // relay copies go test -json events from r: every event's output to w, so
 // the log reads like -v, and returns the top-level tests that reported a
-// result (pass, fail or skip). Subtests ("Parent/sub") are not top-level.
-func relay(r io.Reader, w io.Writer) []string {
-	var names []string
+// result (pass, fail or skip) and, apart, those whose result was fail.
+// Subtests ("Parent/sub") are not top-level.
+func relay(r io.Reader, w io.Writer) (names, failed []string) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 1<<16), 1<<24)
 	for sc.Scan() {
@@ -219,10 +219,13 @@ func relay(r io.Reader, w io.Writer) []string {
 		case "pass", "fail", "skip":
 			if ev.Test != "" && !strings.Contains(ev.Test, "/") {
 				names = append(names, ev.Test)
+				if ev.Action == "fail" {
+					failed = append(failed, ev.Test)
+				}
 			}
 		}
 	}
-	return names
+	return names, failed
 }
 
 func writeIDs(path string, ids []testID) error {
@@ -253,11 +256,16 @@ func readIDs(path string) ([]testID, error) {
 	return out, nil
 }
 
-// record is what one shard leaves for the census.
+// record is what one shard leaves for the census. failed holds the
+// top-level tests that failed, and "<pkg> (package)" for a package that
+// failed with no failing test (a build error, a panic outside a test).
 type record struct {
-	dir                     string
-	all, selected, executed []testID
+	dir                             string
+	all, selected, executed, failed []testID
 }
+
+// packageFailure names a package that failed with no failing test of its own.
+const packageFailure = "(package)"
 
 func readRecord(dir string) (record, error) {
 	r := record{dir: dir}
@@ -268,8 +276,38 @@ func readRecord(dir string) (record, error) {
 	if r.selected, err = readIDs(filepath.Join(dir, "selected.txt")); err != nil {
 		return r, err
 	}
-	r.executed, err = readIDs(filepath.Join(dir, "executed.txt"))
+	if r.executed, err = readIDs(filepath.Join(dir, "executed.txt")); err != nil {
+		return r, err
+	}
+	r.failed, err = readIDs(filepath.Join(dir, "failed.txt"))
 	return r, err
+}
+
+// failures is every failed test across the records, sorted, one per line as
+// "<package> <test>": what a run's summary lists, so a test that fails on
+// several runs shows by its name.
+func failures(recs []record) []string {
+	var out []string
+	for _, r := range recs {
+		for _, t := range r.failed {
+			out = append(out, t.String())
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// summarize writes the run's failed tests as Markdown for
+// $GITHUB_STEP_SUMMARY: a line saying none failed, or one per test.
+func summarize(w io.Writer, failed []string) {
+	if len(failed) == 0 {
+		fmt.Fprintln(w, "### Failed tests: none")
+		return
+	}
+	fmt.Fprintf(w, "### Failed tests: %d\n\n", len(failed))
+	for _, f := range failed {
+		fmt.Fprintf(w, "- `%s`\n", f)
+	}
 }
 
 // census checks the shards' records against each other. It returns every
@@ -382,6 +420,7 @@ func runShard(args []string) error {
 	}
 	var selected, executed []testID
 	var failed []string
+	var failedTests []testID
 	order := make([]string, 0, len(sel))
 	for pkg := range sel {
 		order = append(order, pkg)
@@ -425,17 +464,24 @@ func runShard(args []string) error {
 			}
 			events = io.TeeReader(stdout, eventsFile)
 		}
-		for _, name := range relay(events, os.Stdout) {
+		names, bad := relay(events, os.Stdout)
+		for _, name := range names {
 			executed = append(executed, testID{pkg, name})
+		}
+		for _, name := range bad {
+			failedTests = append(failedTests, testID{pkg, name})
 		}
 		if eventsFile != nil {
 			eventsFile.Close()
 		}
 		if err := cmd.Wait(); err != nil {
 			failed = append(failed, pkg)
+			if len(bad) == 0 {
+				failedTests = append(failedTests, testID{pkg, packageFailure})
+			}
 		}
 	}
-	for path, ids := range map[string][]testID{"all.txt": all, "selected.txt": selected, "executed.txt": executed} {
+	for path, ids := range map[string][]testID{"all.txt": all, "selected.txt": selected, "executed.txt": executed, "failed.txt": failedTests} {
 		if err := writeIDs(filepath.Join(*outDir, path), ids); err != nil {
 			return err
 		}
@@ -481,6 +527,18 @@ func runCensus(args []string) error {
 	}
 	sort.Strings(lines)
 	fmt.Println(strings.Join(lines, "\n"))
+	// The run's failures by test name, on every run, green or red (ini-2jrh):
+	// in the log and, on GitHub, in the run's summary.
+	failed := failures(recs)
+	fmt.Printf("FAILED TESTS: %d\n", len(failed))
+	for _, f := range failed {
+		fmt.Println("  FAILED", f)
+	}
+	var sum strings.Builder
+	summarize(&sum, failed)
+	if err := appendFile("GITHUB_STEP_SUMMARY", sum.String()+"\n"); err != nil {
+		return err
+	}
 	probs := census(recs)
 	if len(probs) > 0 {
 		for _, p := range probs {
@@ -494,7 +552,7 @@ func runCensus(args []string) error {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: shardtests run|census ...")
+		fmt.Fprintln(os.Stderr, "usage: shardtests run|census|tip|timing|bisect ...")
 		os.Exit(2)
 	}
 	var err error
@@ -503,6 +561,12 @@ func main() {
 		err = runShard(os.Args[2:])
 	case "census":
 		err = runCensus(os.Args[2:])
+	case "tip":
+		err = runTip(os.Args[2:])
+	case "timing":
+		err = runTiming(os.Args[2:])
+	case "bisect":
+		err = runBisect(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown mode %q", os.Args[1])
 	}

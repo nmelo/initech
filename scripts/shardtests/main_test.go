@@ -172,10 +172,14 @@ func TestRelay_ReadsTopLevelResultsFromEvents(t *testing.T) {
 		ev("output", "TestFour", "--- PASS: TestFake (0.00s)\n") + ev("pass", "TestFour", "") +
 		ev("pass", "ExampleFive", "") + ev("pass", "", "") + "not json at all\n"
 	var shown strings.Builder
-	got := relay(strings.NewReader(in), &shown)
+	got, failed := relay(strings.NewReader(in), &shown)
 	want := []string{"TestOne", "TestTwo", "TestThree", "TestFour", "ExampleFive"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("relay = %v, want %v", got, want)
+	}
+	// Only the top-level fail: a skip, a pass and a subtest are not failures.
+	if !slices.Equal(failed, []string{"TestTwo"}) {
+		t.Fatalf("relay failed = %v, want [TestTwo]", failed)
 	}
 	if !strings.Contains(shown.String(), "Project name [demo]: --- PASS: TestOne") || !strings.Contains(shown.String(), "not json at all") {
 		t.Fatalf("relay did not show the output as -v would:\n%s", shown.String())

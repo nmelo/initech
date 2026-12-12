@@ -1,0 +1,66 @@
+name: Bisect
+
+# BISECT A RED TIP RUN (ini-2jrh, pre-mortem (a)): ci.yml runs the full suite
+# on main's tip at most every ten minutes, so a red tip run covers every
+# commit since the last green one. shipper owns the bisect from the first red
+# tip run and names the commit that broke it within one more run: this one.
+# It runs only the failed tests (the red run's summary names them) at the
+# last green full run's commit and at each commit after it, oldest first, and
+# names the first commit where they fail, or says it cannot (they fail at the
+# good commit too, or never fail: a flake).
+#
+#   gh workflow run bisect.yml --ref main -f good=<sha> -f bad=<sha> \
+#     -f tests='TestA|TestB' -f pkgs='./internal/tui ./cmd'
+#
+# Dispatch only: it is never a full run and counts as green for nothing
+# (scripts/cigreen reads ci.yml's runs alone).
+on:
+  workflow_dispatch:
+    inputs:
+      good:
+        description: The last green full run's commit (full or short sha)
+        required: true
+      bad:
+        description: The red tip run's commit
+        required: true
+      tests:
+        description: The failed top-level tests, joined by | (TestA|TestB)
+        required: true
+      pkgs:
+        description: Their packages, space-separated (./internal/tui ./cmd)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  bisect:
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Wait for the shared Mac host (load gate)
+        uses: ./.github/actions/load-gate
+
+      # The tool is built once from the dispatched ref, since bisecting checks
+      # out other commits under it. The inputs reach it as environment
+      # variables, never spliced into the script, and it refuses anything
+      # that is not a sha, a test name or a ./package path.
+      - name: Bisect
+        env:
+          GOOD: ${{ inputs.good }}
+          BAD: ${{ inputs.bad }}
+          TESTS: ${{ inputs.tests }}
+          PKGS: ${{ inputs.pkgs }}
+        run: |
+          go build -o "$RUNNER_TEMP/shardtests" ./scripts/shardtests
+          read -r -a pkgs <<< "$PKGS"
+          "$RUNNER_TEMP/shardtests" bisect -good "$GOOD" -bad "$BAD" -tests "$TESTS" "${pkgs[@]}"

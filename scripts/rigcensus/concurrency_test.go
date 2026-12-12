@@ -9,24 +9,24 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// mainPushOnlyGroup is the only concurrency group ci.yml may use.
-// Pushes to main resolve to one shared group per workflow, so a newer main push
-// cancels the older run; every other run (release/** pushes, pull requests,
-// schedule, dispatch) resolves to its own run id and is never cancelled or
+// tipOnlyGroup is the only concurrency group ci.yml may use (ini-2jrh).
+// Scheduled tip runs resolve to one shared group per workflow, so at most one
+// tip run runs and the newest waits; every other run (release/** pushes, pull
+// requests, dispatch) resolves to its own run id and is never cancelled or
 // replaced. GitHub drops an older pending run in a shared group even with
-// cancel-in-progress off, so a per-run group is the only way to never cancel.
-const mainPushOnlyGroup = "${{ github.workflow }}-${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'main-push' || github.run_id }}"
+// cancel-in-progress off, so a per-run group is the only way to never cancel:
+// a release gate's run must never be dropped.
+const tipOnlyGroup = "${{ github.workflow }}-${{ github.event_name == 'schedule' && 'tip' || github.run_id }}"
 
-// TestWorkflows_OnlyMainPushesShareAConcurrencyGroup fences the release gate
+// TestWorkflows_OnlyTipRunsShareAConcurrencyGroup fences the release gate
 // against a cancelled run: a release-branch or tag run that a concurrency group
 // could cancel leaves the cut with no CI or rig evidence. ci.yml must carry
-// exactly the main-push-only group with cancel-in-progress off (ini-c5a.7, the
-// operator via the chief of staff): a started main run always finishes and a burst
-// collapses to the newest pending sha. rigs.yml carries one literal group for
+// exactly the tip-only group with cancel-in-progress off (ini-c5a.7, ini-2jrh):
+// a started tip run always finishes and the next waits behind it. rigs.yml carries one literal group for
 // every run, so at most one rigs run is on the workbench at a time (the chief of staff's
 // condition), also with cancel off. release.yml, which builds and publishes a
 // tag, must carry no concurrency at all.
-func TestWorkflows_OnlyMainPushesShareAConcurrencyGroup(t *testing.T) {
+func TestWorkflows_OnlyTipRunsShareAConcurrencyGroup(t *testing.T) {
 	root := repoRoot(t)
 	type concurrency struct {
 		Group            string `yaml:"group"`
@@ -53,9 +53,9 @@ func TestWorkflows_OnlyMainPushesShareAConcurrencyGroup(t *testing.T) {
 		}
 		switch {
 		case c == nil:
-			t.Errorf("%s: no concurrency block; superseded main runs would queue on the self-hosted runners", name)
-		case c.Group != mainPushOnlyGroup:
-			t.Errorf("%s: concurrency group is %q; want %q so only main pushes share a group", name, c.Group, mainPushOnlyGroup)
+			t.Errorf("%s: no concurrency block; overlapping tip runs would queue on the self-hosted runners", name)
+		case c.Group != tipOnlyGroup:
+			t.Errorf("%s: concurrency group is %q; want %q so only tip runs share a group", name, c.Group, tipOnlyGroup)
 		case c.CancelInProgress != cancel:
 			t.Errorf("%s: cancel-in-progress is %v, want %v", name, c.CancelInProgress, cancel)
 		}

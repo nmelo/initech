@@ -8,7 +8,19 @@ on:
     # nothing for it. And it must be a PUSH trigger: build-and-test's census steps
     # run only when github.event_name != 'pull_request', so a pull_request run is lighter,
     # and a PR into main runs on the merge ref rather than the branch sha.
-    branches: [main, 'release/**']
+    #
+    # MAIN IS NOT HERE (ini-2jrh): a push to main runs no
+    # full suite. The schedule below runs it on main's tip at most every ten
+    # minutes, and only when main has moved; a change is green once a full run
+    # on a commit that contains it passes (scripts/cigreen). A release cut
+    # still needs its own full run at the exact sha: the gate pushes
+    # release/gate-<sha>, which this trigger runs.
+    branches: ['release/**']
+  # THE TIP RUN (ini-2jrh): GitHub runs a schedule on main's tip. The gate
+  # job's first step skips the work when main has not moved since the last
+  # tip run, so a still main starts nothing but that check.
+  schedule:
+    - cron: '*/10 * * * *'
   pull_request:
     branches: [main]
   # For MEASURING a branch on the operator's Mac (ini-bus5): a review branch
@@ -19,6 +31,9 @@ on:
 
 permissions:
   contents: read
+  # The tip check reads the previous tip run, and the census step reads this
+  # run's jobs for its queue wait and run time (ini-2jrh).
+  actions: read
 
 # The one test that binds the host's own LAN address reads this and stops with
 # a skip that names where it runs instead (rigs.yml's darwin job), so the
@@ -40,18 +55,15 @@ env:
 # the Mac goes away: timeout-minutes counts only once a job STARTS, so a job
 # queued for an offline self-hosted runner waits (up to 24h) instead of failing.
 #
-# CONCURRENCY (ini-c5a.7, the operator via the chief of staff): main pushes share one
-# group with cancel-in-progress off, so a run that has started always finishes,
-# and GitHub keeps at most one more, the newest, pending: a burst of pushes
-# collapses to the newest sha instead of queueing one run per push, and an
-# intermediate sha may get no run of its own (a cut there re-runs it). With
-# cancel-in-progress on, a run waiting at the load gate was cancelled by the
-# next push; with no group, every push queued a full run and the waiting runs
-# held every runner. Every other run -- release/** pushes, pull requests,
-# schedule, dispatch -- gets its own group (its run id) and is never cancelled
-# or replaced.
+# CONCURRENCY (ini-c5a.7, ini-2jrh): tip runs share one group with
+# cancel-in-progress off, so a tip run that has started always finishes and
+# GitHub keeps at most one more, the newest, pending; a tip run that would
+# start while another is still going waits, and a tip that has moved on by
+# then is what it runs. Every other run -- release/** pushes, pull requests,
+# dispatch -- gets its own group (its run id) and is never cancelled or
+# replaced.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'main-push' || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'tip' || github.run_id }}
   cancel-in-progress: false
 
 # SPEED (ini-bus5, ini-p2ve): every release cut gates on this workflow, so its
@@ -106,9 +118,18 @@ jobs:
   # starts the work needs it, so a waiting run holds exactly one runner and its
   # other jobs wait in GitHub's queue holding none. Gating inside each job had
   # a waiting run hold six runners and filled the host at a load of 4.8.
+  #
+  # THE TIP CHECK comes first (ini-2jrh): on a schedule run it reads the
+  # previous tip run and answers go=false when main has not moved since, so
+  # the load gate and every job doing the work are skipped; every other event
+  # answers go=true. A run that skipped is never full (scripts/cigreen,
+  # scripts/releaseguard), and a tip check that cannot read the previous run
+  # fails rather than guess.
   gate:
     runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 25  # the gate's 20-minute cap, then it lets the run go
+    outputs:
+      go: ${{ steps.tip.outputs.go }}
     steps:
       - uses: actions/checkout@v5
 
@@ -117,11 +138,19 @@ jobs:
           go-version-file: go.mod
           cache: ${{ github.event_name == 'pull_request' }}
 
+      - name: Tip check (does this run do the work)
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./scripts/shardtests tip -repo "$GITHUB_REPOSITORY" -event "$GITHUB_EVENT_NAME" -sha "$GITHUB_SHA" -run-id "$GITHUB_RUN_ID"
+
       - name: Wait for the shared Mac host (load gate)
+        if: steps.tip.outputs.go == 'true'
         uses: ./.github/actions/load-gate
 
   build-and-test:
     needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     # 25, not 15: this job also runs the census steps, bounded at 900 s.
     timeout-minutes: 25
@@ -257,6 +286,7 @@ jobs:
   # what `make test-full` runs (see SPEED above); full-suite-census proves it.
   full-suite-1:
     needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 25
     steps:
@@ -279,6 +309,7 @@ jobs:
 
   full-suite-2:
     needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 25
     steps:
@@ -301,6 +332,7 @@ jobs:
 
   full-suite-3:
     needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 25
     steps:
@@ -323,6 +355,7 @@ jobs:
 
   full-suite-4:
     needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 25
     steps:
@@ -345,6 +378,7 @@ jobs:
 
   full-suite-5:
     needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 25
     steps:
@@ -367,6 +401,7 @@ jobs:
 
   full-suite-6:
     needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 25
     steps:
@@ -388,8 +423,8 @@ jobs:
           if-no-files-found: error
 
   full-suite-census:
-    needs: [full-suite-1, full-suite-2, full-suite-3, full-suite-4, full-suite-5, full-suite-6]
-    if: always()
+    needs: [gate, full-suite-1, full-suite-2, full-suite-3, full-suite-4, full-suite-5, full-suite-6]
+    if: ${{ !cancelled() && needs.gate.outputs.go == 'true' }}
     runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 10
     steps:
@@ -434,6 +469,15 @@ jobs:
         run: |
           echo "full-suite-1: $S1  full-suite-2: $S2  full-suite-3: $S3  full-suite-4: $S4  full-suite-5: $S5  full-suite-6: $S6"
           test "$S1" = success && test "$S2" = success && test "$S3" = success && test "$S4" = success && test "$S5" = success && test "$S6" = success
+
+      # ini-2jrh: every run's queue wait and run time, in its summary, from the
+      # first run, so the next change to this is made on numbers. The census
+      # step above lists the run's failed tests by name there too.
+      - name: Queue wait and run time
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./scripts/shardtests timing -repo "$GITHUB_REPOSITORY" -run-id "$GITHUB_RUN_ID" -attempt "$GITHUB_RUN_ATTEMPT"
 
   # ITEM 2 (ini-0lko): the CENSUS leg. Builds the real binary; no Claude needed.
   #

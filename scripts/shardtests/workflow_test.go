@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -113,8 +114,14 @@ func TestCIWorkflow_TheCensusNeedsEveryShardAndAlwaysRuns(t *testing.T) {
 			t.Errorf("full-suite-census does not need full-suite-%d", k)
 		}
 	}
-	if job.If != "always()" {
-		t.Errorf("full-suite-census runs if %q, want always(): a red shard would skip it", job.If)
+	// It runs whatever the shards concluded (a status function in the
+	// condition drops GitHub's implicit success()), and only when the tip
+	// check let the run do the work (ini-2jrh); it needs the gate for that.
+	if want := "${{ !cancelled() && needs.gate.outputs.go == 'true' }}"; job.If != want {
+		t.Errorf("full-suite-census runs if %q, want %q: a red shard would skip it, or a skipped tip run would run it", job.If, want)
+	}
+	if !needs["gate"] {
+		t.Error("full-suite-census does not need gate: it cannot read the tip check")
 	}
 	var census, gate, noShort bool
 	for _, s := range job.Steps {
@@ -253,5 +260,81 @@ func TestCIWorkflow_TheJobSetIsTheGateThenTheWork(t *testing.T) {
 	}
 	if len(job.Steps) == 0 {
 		t.Error("build-and-test has no steps: this test is not reading it")
+	}
+}
+
+// ini-2jrh: a push to main runs no full suite; release/**
+// pushes still do (the release gate's exact-sha run on release/gate-<sha>);
+// the tip run is a schedule every ten minutes; pull requests and dispatch
+// keep working. Every job doing the work, the census included, runs only when
+// the gate's tip check said go, so a skipped tip run does no work and is
+// never full; the tip check is the gate's first step after setup-go, before
+// the load gate, which it also guards.
+func TestCIWorkflow_MainPushesRunNothingAndTheTipRunsEveryTenMinutes(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRootForWorkflows(t), ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		On map[string]yaml.Node `yaml:"on"`
+	}
+	if err := yaml.Unmarshal(raw, &w); err != nil {
+		t.Fatal(err)
+	}
+	var push struct {
+		Branches []string `yaml:"branches"`
+	}
+	var schedule []struct {
+		Cron string `yaml:"cron"`
+	}
+	pn, sn := w.On["push"], w.On["schedule"]
+	if err := pn.Decode(&push); err != nil {
+		t.Fatal(err)
+	}
+	if err := sn.Decode(&schedule); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(push.Branches, ",") != "release/**" {
+		t.Errorf("ci.yml push branches %v, want only release/**: a push to main runs no full suite", push.Branches)
+	}
+	if len(schedule) != 1 || schedule[0].Cron != "*/10 * * * *" {
+		t.Errorf("ci.yml schedule %+v, want one '*/10 * * * *': the tip run", schedule)
+	}
+	_, pr := w.On["pull_request"]
+	_, dispatch := w.On["workflow_dispatch"]
+	if !pr || !dispatch || len(w.On) != 4 {
+		t.Errorf("ci.yml triggers %d (pull_request %v, workflow_dispatch %v), want push, schedule, pull_request and workflow_dispatch: an engineer must still run the full suite on a branch", len(w.On), pr, dispatch)
+	}
+	ci := readCI(t)
+	const goIf = "needs.gate.outputs.go == 'true'"
+	var gated int
+	for key, job := range ci.Jobs {
+		switch key {
+		case "gate", "full-suite-census":
+			continue // the census: TestCIWorkflow_TheCensusNeedsEveryShardAndAlwaysRuns
+		}
+		if job.If != goIf {
+			t.Errorf("%s runs if %q, want %q: a skipped tip run must do no work", key, job.If, goIf)
+		}
+		gated++
+	}
+	if gated != 7 {
+		t.Errorf("found %d work jobs, want 7: this test is not reading them", gated)
+	}
+	steps := ci.Jobs["gate"].Steps
+	var tip, gate = -1, -1
+	for i, s := range steps {
+		if strings.HasPrefix(s.Run, "go run ./scripts/shardtests tip ") {
+			tip = i
+		}
+		if s.Uses == "./.github/actions/load-gate" {
+			gate = i
+			if s.If != "steps.tip.outputs.go == 'true'" {
+				t.Errorf("the load gate runs if %q: a skipped tip run must not wait at it", s.If)
+			}
+		}
+	}
+	if tip < 0 || gate < 0 || tip > gate {
+		t.Errorf("gate job: tip check at step %d, load gate at %d; want the tip check first", tip, gate)
 	}
 }

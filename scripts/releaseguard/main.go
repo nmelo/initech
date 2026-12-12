@@ -5,10 +5,12 @@
 //
 // The required jobs are the job keys of .github/workflows/ci.yml at the tagged
 // commit, the one list shipper's gate reads; the guard keeps no list of its
-// own. It passes when one push-event ci.yml run at that commit concluded
-// success and its jobs are exactly that set, every one green. A commit with
-// only a build job, a pull-request run, a red or missing job, or no run at all
-// is refused.
+// own. It passes when one full ci.yml run at that commit concluded success
+// and its jobs are exactly that set, every one green: a push run (the gate's
+// release/gate-<sha> branch) or a scheduled tip run on main (ini-2jrh). A
+// commit with only a build job, a pull-request or dispatch run, a red,
+// skipped or missing job, a full run only on a later commit, or no run at
+// all is refused.
 //
 // Usage (in release.yml): go run ./scripts/releaseguard -sha "$GITHUB_SHA"
 // with GH_TOKEN and GITHUB_REPOSITORY set. Exit 0 pass, 1 refused.
@@ -60,8 +62,9 @@ func expectedJobs(ciYAML []byte) ([]string, error) {
 	return keys, nil
 }
 
-// verdict returns nil when one run proves the commit green: a push run at sha
-// that concluded success with exactly the expected jobs, each a success.
+// verdict returns nil when one run proves the commit green: a push or
+// scheduled tip run at sha that concluded success with exactly the expected
+// jobs, each a success (a tip run that skipped its work has skipped jobs).
 // Otherwise it returns why each run fell short.
 func verdict(sha string, expected []string, runs []Run) error {
 	if len(runs) == 0 {
@@ -72,8 +75,8 @@ func verdict(sha string, expected []string, runs []Run) error {
 		switch {
 		case r.HeadSHA != sha:
 			why = append(why, fmt.Sprintf("run %d is at %s, not %s", r.ID, r.HeadSHA, sha))
-		case r.Event != "push":
-			why = append(why, fmt.Sprintf("run %d is a %s run, not push", r.ID, r.Event))
+		case r.Event != "push" && r.Event != "schedule":
+			why = append(why, fmt.Sprintf("run %d is a %s run, not push or a tip run", r.ID, r.Event))
 		case r.Conclusion != "success":
 			why = append(why, fmt.Sprintf("run %d concluded %q", r.ID, r.Conclusion))
 		default:
@@ -84,7 +87,7 @@ func verdict(sha string, expected []string, runs []Run) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("no green push run at %s: %s", sha, strings.Join(why, "; "))
+	return fmt.Errorf("no full green run at %s: %s", sha, strings.Join(why, "; "))
 }
 
 // jobProblem compares a run's jobs with the expected set; "" when they are
@@ -191,5 +194,5 @@ func main() {
 		fmt.Fprintln(os.Stderr, "releaseguard: REFUSED:", err)
 		os.Exit(1)
 	}
-	fmt.Printf("releaseguard: %s has a green push CI run with all %d jobs: %s\n", *sha, len(expected), strings.Join(expected, ", "))
+	fmt.Printf("releaseguard: %s has a full green CI run with all %d jobs: %s\n", *sha, len(expected), strings.Join(expected, ", "))
 }
