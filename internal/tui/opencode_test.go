@@ -236,3 +236,106 @@ func TestOpenCodeCommands(t *testing.T) {
 		})
 	}
 }
+
+// The read loop can hold renderMu longer than the 2 ms snapshot budget.
+// Drive the real lock on the bubble clock. No test waits on a real repaint.
+func TestOpenCodeMissedRead(t *testing.T) {
+	const body = "[from agent] a short test line, typed and not sent"
+	for _, tc := range []struct {
+		name, want, stream string
+	}{
+		{"twin", DeliveryDelivered, body + "\r"},
+		{"before-paste", DeliveryDelivered, body + "\r"},
+		{"after-paste", DeliveryDelivered, body + "\r"},
+		{"after-enter", DeliveryDelivered, body + "\r"},
+		{"draft-under-lock", DeliveryNotDelivered, ""},
+		{"menu-under-lock", DeliveryUnconfirmed, body},
+		{"locked-from-readiness", DeliveryUnconfirmed, body + "\r"},
+		{"locked-throughout", DeliveryUnconfirmed, body + "\r"},
+		{"locked-after-paste", DeliveryUnconfirmed, body + "\r"},
+		{"locked-after-enter", DeliveryUnconfirmed, body + "\r"},
+		{"foreign-then-locked", DeliveryUnconfirmed, body},
+		{"latched-under-lock", DeliveryUnconfirmed, body},
+		{"interrupted-clear", DeliveryNotDelivered, body + "\r"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				idle := openCodeCapture(t, 47, "idle")
+				draft := openCodeCapture(t, 47, "short")
+				clear := openCodeCapture(t, 47, "working")
+				menu := agentCapture(t, "auto-opencode-w47-dialog")
+				if tc.name == "draft-under-lock" {
+					idle = draft
+				}
+				app, p, f, _ := narrowRig(t, config.AgentTypeOpenCode, idle, 47)
+				f.body, f.shows, f.after = body, draft, clear
+				hold := func(d time.Duration) {
+					p.renderMu.Lock()
+					if d > 0 {
+						time.AfterFunc(d, p.renderMu.Unlock)
+					} else {
+						t.Cleanup(p.renderMu.Unlock)
+					}
+				}
+				switch tc.name {
+				case "before-paste", "draft-under-lock":
+					hold(5 * time.Millisecond)
+				case "locked-throughout", "locked-from-readiness":
+					hold(0)
+				}
+				f.key = func(b string) {
+					switch b {
+					case body:
+						f.paint(draft)
+						switch tc.name {
+						case "after-paste", "menu-under-lock":
+							if tc.name == "menu-under-lock" {
+								f.paint(menu)
+							}
+							time.AfterFunc(rawSubmitDelay.Get()-time.Millisecond, func() { hold(5 * time.Millisecond) })
+						case "locked-after-paste":
+							hold(0)
+						case "foreign-then-locked":
+							f.paint(strings.Replace(draft, "short", "other", 1))
+							time.AfterFunc(rawSubmitDelay.Get()+composerEchoPoll/2, func() { hold(0) })
+						case "latched-under-lock":
+							hold(0)
+							p.mu.Lock()
+							p.dialogOpen = true
+							p.mu.Unlock()
+						}
+					case "\r":
+						switch tc.name {
+						case "after-enter":
+							time.AfterFunc(composerEchoPoll-time.Millisecond, func() { hold(5 * time.Millisecond) })
+						case "locked-after-enter":
+							time.AfterFunc(composerEchoPoll-time.Millisecond, func() { hold(0) })
+						case "interrupted-clear":
+							// The first clear is followed by a miss, then one
+							// clear, then the original draft. No consecutive pair.
+							time.AfterFunc(2*composerEchoPoll-time.Millisecond, func() { hold(5 * time.Millisecond) })
+							time.AfterFunc(3*composerEchoPoll+composerEchoPoll/2, func() { f.paint(draft) })
+						}
+					}
+				}
+				start := time.Now()
+				var outcome string
+				switch tc.name {
+				case "before-paste", "draft-under-lock", "locked-throughout":
+					// Start under sendMu, past the startup readiness poll.
+					outcome = pkinSend(p, body).Outcome
+				default:
+					outcome = v69Send(t, app, p.name, body, true).Delivery
+				}
+				synctest.Wait()
+				got, _, enterAt := f.stream()
+				if got != tc.stream || outcome != tc.want {
+					t.Fatalf("PTY %q, verdict %q, want %q / %s", got, outcome, tc.stream, tc.want)
+				}
+				if tc.name == "locked-after-paste" && enterAt.Sub(start) < submitConfirmWindow {
+					t.Fatalf("Enter arrived before the read window elapsed: %v", enterAt.Sub(start))
+				}
+			})
+		})
+	}
+}

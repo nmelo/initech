@@ -1682,8 +1682,9 @@ func (p *Pane) isCodexReadyForSend() bool {
 	if !alive {
 		return false
 	}
-	if agentType == config.AgentTypeOpenCode && p.openCodeFrame().box {
-		return true
+	if agentType == config.AgentTypeOpenCode {
+		ready, _ := p.openCodeReady()
+		return ready
 	}
 	if paneUsesCodexScreenActivity(agentType) {
 		// Codex's idle prompt animates, so the byte-silence gate below never
@@ -1714,17 +1715,24 @@ func (p *Pane) waitForCodexReady(timeout time.Duration) bool {
 	trustAccepted := false
 	var readySince time.Time
 	for {
-		p.renderMu.Lock()
-		text := emulatorBottomTextBlocking(p.emu, p.emu.Height())
-		p.renderMu.Unlock()
-		if !trustAccepted && isCodexTrustPrompt(text) && p.hasPTY() {
-			if p.AgentType() == config.AgentTypeOpenCode {
+		var ready bool
+		if p.AgentType() == config.AgentTypeOpenCode {
+			var poll bool
+			ready, poll = p.openCodeReady()
+			if !poll {
 				return false
 			}
-			p.writeInput([]byte("\r"))
-			trustAccepted = true
+		} else {
+			p.renderMu.Lock()
+			text := emulatorBottomTextBlocking(p.emu, p.emu.Height())
+			p.renderMu.Unlock()
+			if !trustAccepted && isCodexTrustPrompt(text) && p.hasPTY() {
+				p.writeInput([]byte("\r"))
+				trustAccepted = true
+			}
+			ready = p.isCodexReadyForSend()
 		}
-		if p.isCodexReadyForSend() {
+		if ready {
 			if readySince.IsZero() {
 				readySince = time.Now()
 			} else if time.Since(readySince) >= codexReadyStableDuration {

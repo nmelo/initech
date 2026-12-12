@@ -738,7 +738,10 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: openCodeEmptyReason}
 		}
 		keys = pane.operatorKeys.Load()
-		before = pane.openCodeFrame()
+		before, _ = pane.openCodeFrameUntil(time.Now().Add(submitConfirmWindow))
+		if pane.isClosing() {
+			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: noPTYVerdictReason}
+		}
 		if before.dialog || (before.box && !before.free()) {
 			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "OpenCode has a draft or dialog open, nothing was typed"}
 		}

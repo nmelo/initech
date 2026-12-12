@@ -908,7 +908,8 @@ Recovery: `initech send <agent> "You were working on <bead-id>. Run bd show <bea
   Initech leaves existing drafts and dialogs alone, including the commands menu. An empty message exits 1 without typing. Initech sends a multiline message as one paste.
   It presses Enter once when the draft matches. If the box scrolls, all visible text must match the end of the message, with at least 12 characters visible.
   A label such as `[Pasted ~1 lines]` qualifies only if the box started empty, the label stands alone, the line count matches and no operator key reached the pane during the paste.
-  Two consecutive readings of an empty box after Enter, with no intervening operator key, confirm delivery (exit 0).
+  If a repaint prevents a screen read, Initech checks again within the same one-second window. If it gets no reading before submission, it presses Enter once and reports unconfirmed (exit 2).
+  Two consecutive readings of an empty box after Enter, with no intervening operator key, confirm delivery (exit 0). A missed read breaks that pair and Initech keeps checking until the window ends.
   If the draft stays in the box or a paste label fails those checks, the command prints `not submitted: your text is in <agent>'s box` and exits 1.
   If Initech cannot read the initial box, it still types and presses Enter unless it detects a dialog or an unverified paste label. An unreadable box or lost confirmation exits 2. Check the pane before sending again.
 - Generic commands other than agy and Grok Build answer `sent to <agent>, unconfirmed: no delivery check for this agent type` and exit 0.

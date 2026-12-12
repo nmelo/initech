@@ -80,15 +80,46 @@ func readOpenCodeBox(rows []string) agentFrame {
 	return f
 }
 
-func (p *Pane) openCodeFrame() agentFrame {
+// Readiness is advisory. If a repaint holds the screen, let the bounded
+// check under sendMu decide. Never block here or accept a trust prompt.
+func (p *Pane) openCodeReady() (ready, poll bool) {
 	rows, ok := tryScreenRows(p)
 	if !ok {
-		// A missed snapshot is not permission to submit blind.
-		return agentFrame{dialog: true}
+		return false, false
+	}
+	if readOpenCodeFrame(rows).box {
+		return true, true
+	}
+	text := strings.Join(rows, "\n")
+	if isCodexTrustPrompt(text) {
+		return false, false
+	}
+	return time.Since(p.LastOutputTime()) >= ptyIdleTimeout && isCodexReadyPrompt(text), true
+}
+
+// A missed lock gives no evidence about the box. Only a real dialog
+// or the independent dialog latch can veto submission as a dialog.
+func (p *Pane) tryOpenCodeFrame() (agentFrame, bool) {
+	rows, ok := tryScreenRows(p)
+	if !ok {
+		return agentFrame{dialog: p.dialogLatched()}, false
 	}
 	f := readOpenCodeFrame(rows)
 	f.dialog = f.dialog || p.dialogLatched() || (!f.box && (isCodexTrustPrompt(strings.Join(rows, "\n")) || screenShowsModal(rows)))
-	return f
+	return f, true
+}
+
+// Before typing and before Enter, retry only a missed snapshot. The
+// caller owns the deadline so a busy pane cannot extend the echo window.
+func (p *Pane) openCodeFrameUntil(deadline time.Time) (agentFrame, bool) {
+	for {
+		f, ok := p.tryOpenCodeFrame()
+		left := time.Until(deadline)
+		if ok || f.dialog || p.isClosing() || left <= 0 {
+			return f, ok
+		}
+		time.Sleep(min(left, composerEchoPoll))
+	}
 }
 
 func openCodeEmpty(agentType, text string, enter bool) bool {
@@ -118,8 +149,10 @@ func (p *Pane) submitOpenCode(text string, before agentFrame, keys uint64) SendV
 	unknown := SendVerdict{Outcome: DeliveryUnconfirmed, Reason: openCodeUncheckedReason}
 	kept := SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text is in %s's box", p.name)}
 	deadline := time.Now().Add(submitConfirmWindow)
+	readEcho := false
+	confirmable := before.box
 	for {
-		f := p.openCodeFrame()
+		f, ok := p.openCodeFrameUntil(deadline)
 		if f.dialog || p.isClosing() {
 			return unknown
 		}
@@ -130,6 +163,16 @@ func (p *Pane) submitOpenCode(text string, before agentFrame, keys uint64) SendV
 		if edited {
 			return unknown
 		}
+		if !ok {
+			// A readable mismatch must not turn into a blind submit
+			// because the last poll missed its lock.
+			if readEcho {
+				return unknown
+			}
+			confirmable = false
+			break
+		}
+		readEcho = true
 		if !before.box || openCodeEcho(f, text) {
 			break
 		}
@@ -144,13 +187,14 @@ func (p *Pane) submitOpenCode(text string, before agentFrame, keys uint64) SendV
 	} else if wrote, _ := p.writeInputWait([]byte("\r")); wrote != childWritten {
 		return unknown
 	}
-	if !before.box {
+	if !confirmable {
 		return unknown
 	}
 	deadline = time.Now().Add(submitConfirmWindow)
 	clear := false
 	for {
-		f := p.openCodeFrame()
+		// A miss breaks a consecutive pair, but not the watch.
+		f, _ := p.tryOpenCodeFrame()
 		if f.dialog || p.isClosing() || keys != p.operatorKeys.Load() {
 			return unknown
 		}
