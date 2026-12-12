@@ -10,23 +10,16 @@
 // second engineer for a P1 eng3 could have taken, the idle-with-bead net could
 // never fire for it, and every send to it took the queued-submit path.
 //
-// WHAT DISCRIMINATES. The animation runs while Codex is WORKING too (the same
-// capture shows "• Working (2m 40s • esc to interrupt)" above an animated
-// prompt), so the animation is noise on both frames. The status line is the
-// signal: Working on screen = running; the composer at rest with no Working
-// line = idle; neither = hold the last state. And the dots land INSIDE the
-// prompt text ("›⠁Ask Codex to do anything", captured verbatim), so every
-// match strips U+2800–U+28FF first -- the tier-2 discipline (rendered rows,
-// lowercase, whitespace-compact) plus that one strip.
-//
-// Fixtures: internal/tui/testdata/codex/0.154.0/ -- captured from the real
-// eng3 pane through the TUI's own emulator, never hand-drawn. A new Codex
-// version that changes the prompt or the status line changes this file only
-// after a new capture.
+// Both activity and delivery read the same composer and its adjacent
+// status block. The heading changes during a turn. The spinner, elapsed
+// time and position distinguish it from an old turn in the conversation.
+// Fixtures: testdata/codex/ and testdata/agent_send/.
 package tui
 
 import (
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/nmelo/initech/internal/config"
 )
@@ -39,23 +32,80 @@ const (
 	activityByLiveness     = "liveness"
 )
 
-// codexWorkingRow recognizes both spinner phases at the start of Codex's status line while it
-// works: "• Working (2m 40s • esc to interrupt)". The "esc to interrupt" tail
-// is truncated at pane width in the capture, so only the head is relied on.
-func codexWorkingRow(n string) bool {
-	return strings.HasPrefix(n, "•working(") || strings.HasPrefix(n, "◦working(")
-}
-
 // codexComposerPrefix is Codex's composer chevron.
 const codexComposerPrefix = "›"
 
-// codexIdlePlaceholder is the normalized composer-at-rest row: Codex 0.154.0
-// shows this placeholder only while the composer is EMPTY, which is what
-// "at rest" means. Prefix, not equality: the animation parks dots after the
-// text too ("› Ask Codex to do anything         ⠈"), and those are harmless
-// even unstripped -- it is the dot INSIDE the text ("›⠁Ask Codex…") that
-// only the strip can rescue, and that one row is what the strip is for.
-const codexIdlePlaceholder = codexComposerPrefix + "askcodextodoanything"
+var (
+	codexTimer         = regexp.MustCompile(`^([0-9]+h )?([0-9]+m )?[0-9]+s`)
+	codexPartialTimer  = regexp.MustCompile(`^([0-9]+h )?([0-9]+m )?[0-9]+([hm] ?)?…$`)
+	codexBackgroundRow = regexp.MustCompile(`^  [0-9]+ background terminals? running( ·.*)?$`)
+)
+
+// readCodexActivity starts immediately above the composer or its queue.
+// Only cross continuations belonging to an indented detail. Indentation
+// alone could be a quote of a previous turn.
+func (f *agentFrame) readCodexActivity(above, footer []string) {
+	// At 32 columns the shortcut can be the only signal. It must be
+	// the last row below a box we already found, outside any draft.
+	if len(footer) > 0 {
+		last := strings.TrimRight(stripBraille(footer[len(footer)-1]), " ")
+		if (last == "  esc to interrupt" && f.draft == "") ||
+			(last == "  tab to queue message" && f.draft != "") {
+			f.busy = true
+		}
+	}
+	for j := len(above) - 1; j >= 0; j-- {
+		line := strings.TrimRight(stripBraille(above[j]), " ")
+		if line == "" || codexNoticeRow(line) || codexBackgroundRow.MatchString(line) {
+			continue
+		}
+		for j > 0 && strings.HasPrefix(line, "    ") {
+			j--
+			line = strings.TrimRight(stripBraille(above[j]), " ")
+			if !strings.HasPrefix(line, "  ") {
+				return
+			}
+		}
+		if strings.HasPrefix(line, "  └ ") || strings.HasPrefix(line, "  Tip: ") {
+			continue
+		}
+		if !strings.HasPrefix(line, "• ") && !strings.HasPrefix(line, "◦ ") {
+			return
+		}
+		// Headings can contain parentheses. Use only the final timer.
+		if i := strings.LastIndex(line, " ("); i >= 0 {
+			text := line[i+2:]
+			if codexPartialTimer.MatchString(text) {
+				f.busy = true
+				return
+			}
+			if timer := codexTimer.FindString(text); timer != "" && codexTimerEnd(text[len(timer):]) {
+				elapsed, err := time.ParseDuration(strings.ReplaceAll(timer, " ", ""))
+				if err == nil {
+					f.busy = true
+					f.codexElapsed, f.codexElapsedKnown = elapsed, true
+				}
+				return
+			}
+		}
+		if !f.busy && strings.HasSuffix(line, "…") {
+			// A pre-time cut is neither an idle box nor permission to type.
+			f.codexCut = true
+			f.box = false
+		}
+		return
+	}
+}
+
+func codexTimerEnd(tail string) bool {
+	const hint = " • esc to interrupt"
+	before, after, closed := strings.Cut(tail, ")")
+	if !closed {
+		prefix, cut := strings.CutSuffix(tail, "…")
+		return (cut || strings.HasPrefix(prefix, " • esc")) && strings.HasPrefix(hint, prefix)
+	}
+	return (before == "" || before == hint) && (after == "" || after == "…" || strings.HasPrefix(after, " ·"))
+}
 
 // stripBraille removes the ambient animation's glyphs (U+2800–U+28FF).
 func stripBraille(s string) string {
@@ -67,46 +117,18 @@ func stripBraille(s string) string {
 	}, s)
 }
 
-// normalizeCodexRow is the one normalization every Codex signature match goes
-// through: strip the animation, lowercase, fold the curly apostrophe, compact
-// whitespace.
-func normalizeCodexRow(row string) string {
-	return compactPromptText(strings.ToLower(strings.ReplaceAll(stripBraille(row), "’", "'")))
-}
-
-// codexScreenSignature reads a Codex pane's rendered rows and reports
-// (StateRunning, true) when the Working status line is on screen,
-// (StateIdle, true) when the composer is at rest with no Working line and no
-// startup (trust / MCP boot) screen, and ok=false when neither signature is
-// present -- the caller holds its last state then.
-//
-// The composer counts as at rest only when it shows the placeholder or is
-// bare; see codexIdlePlaceholder.
+// codexScreenSignature uses the delivery reader even for the legacy ready
+// check. A draft, dialog or unreadable frame cannot establish readiness.
 func codexScreenSignature(rows []string) (ActivityState, bool) {
-	composer := false
-	var all strings.Builder
-	for _, row := range rows {
-		n := normalizeCodexRow(row)
-		if n == "" {
-			continue
-		}
-		if codexWorkingRow(n) {
-			return StateRunning, true
-		}
-		all.WriteString(n)
-		all.WriteByte('\n')
-		// The composer at rest: the placeholder, or a bare chevron (the
-		// composer-only frames older fixtures carry). A composer holding text
-		// -- typed input, or a dialog's "› 1. Yes, continue" -- is not at
-		// rest and yields no signature, so the caller holds its state.
-		if n == codexComposerPrefix || strings.HasPrefix(n, codexIdlePlaceholder) {
-			composer = true
-		}
+	f := codexReader.read(rows)
+	if f.busy {
+		return StateRunning, true
 	}
-	if !composer {
+	if !f.free() {
 		return StateRunning, false
 	}
-	screen := all.String()
+	screen := strings.ToLower(stripBraille(strings.Join(rows, "\n")))
+	screen = compactPromptText(strings.ReplaceAll(screen, "’", "'"))
 	for _, pattern := range codexNotReadyPromptPatterns {
 		if strings.Contains(screen, compactPromptText(pattern)) {
 			return StateRunning, false

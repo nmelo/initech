@@ -232,8 +232,8 @@ func (p *Pane) effectiveIdleTimeout() time.Duration {
 
 // updateActivity derives activity state. Called per pane on every render
 // tick. claude-code and generic panes use PTY output recency (ptyIdleTimeout
-// for the responsive UI indicators); Codex panes use the screen signature
-// (codexScreenSignature), because Codex's idle prompt animates and byte
+// for the responsive UI indicators); Codex panes use the rendered frame
+// (readCodexFrame), because Codex's idle prompt animates and byte
 // recency reads it as running forever (ini-lnnk). The idle-with-bead
 // notification uses a separate, longer threshold (default 60s) measured over
 // byte silence for byte-recency panes and over signature-idle time for Codex.
@@ -246,6 +246,7 @@ func (p *Pane) updateActivity() {
 	reader := p.agentReader()
 	useSig := reader != noAgentReader
 	sigState, sigOK := StateRunning, false
+	var cut bool
 	if useSig {
 		if rows, ok := tryScreenRows(p); ok {
 			f := p.agentFrameFrom(rows)
@@ -254,10 +255,10 @@ func (p *Pane) updateActivity() {
 				sigState, sigOK = StateWaitingInput, true
 			case f.busy:
 				sigState, sigOK = StateRunning, true
+			case f.codexCut:
+				cut = true
 			case f.box:
 				sigState, sigOK = StateIdle, true
-			case reader == codexReader:
-				sigState, sigOK = codexScreenSignature(rows)
 			}
 		}
 	}
@@ -295,9 +296,9 @@ func (p *Pane) updateActivity() {
 		switch {
 		case sigOK:
 			p.activity = sigState
-		case silenceDur >= p.effectiveIdleTimeout():
-			// No signature but the bytes stopped long ago: idle, whatever the
-			// screen shows. Byte silence stays SUFFICIENT for idle (a Codex
+		case !cut && silenceDur >= p.effectiveIdleTimeout():
+			// A clipped spinner holds the previous state even in silence.
+			// Otherwise byte silence stays sufficient for idle (a Codex
 			// build that stops animating, or a frame the signature does not
 			// know, must not read as running forever -- that is this bug in
 			// the other direction); it is just no longer NECESSARY.

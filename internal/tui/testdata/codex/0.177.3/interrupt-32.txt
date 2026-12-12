@@ -1,0 +1,12 @@
+• Looking at one of the examples
+  in the current project and the
+  output of the last commands
+  before changing the test
+  input fixtures.
+
+
+› Ask Codex to do anything
+
+  GPT-6.3-Astra xhigh · Context
+  45% used · weekly 84% left
+  esc to interrupt

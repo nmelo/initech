@@ -220,6 +220,8 @@ The top edge of every pane is a plain line in every state; nothing moves along i
 
 #### status --json
 
+For Codex, Initech reads the spinner and elapsed time just above the input box. Any heading counts, including `Waiting for background terminal`. If the pane cuts off the heading before the time appears, Initech keeps the previous state. A queued message or the `esc to interrupt` shortcut can also show that the turn is running. Once the turn ends, an empty input box reads `idle` immediately. Quoted status lines in the conversation don’t count.
+
 `initech status --json` prints a JSON array to stdout, one object per agent, and nothing else; errors and notes go to stderr. It exits 0 when the TUI answered. Every object has every key below. **A value initech did not read is `null`, never a guess.**
 
 | Key | Value |

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
@@ -62,6 +63,10 @@ type agentFrame struct {
 	menuFilter string
 	native     int
 	transcript []string
+
+	codexCut          bool // spinner cut before its time
+	codexElapsed      time.Duration
+	codexElapsedKnown bool // a complete timer, including 0s
 }
 
 func (f agentFrame) free() bool { return f.box && !f.busy && !f.dialog && f.draft == "" }
@@ -101,10 +106,10 @@ func (r agentReader) read(rows []string) agentFrame {
 }
 
 // codexNoticeRow reports one of the status notices Codex draws between its
-// Working row and its composer: a row that starts with ⚠ once trimmed, such
+// progress row and its composer: a row that starts with ⚠ once trimmed, such
 // as "⚠ weekly limit: 11% left · /status" or, near the limit, "⚠ weekly
-// limit: only 5% left · /status" (ini-bvjy). The walk from the composer to
-// the Working row steps over these and blank rows, nothing else.
+// limit: only 5% left · /status" (ini-bvjy). The walk to a queue steps
+// over these and blank rows.
 func codexNoticeRow(row string) bool {
 	return strings.HasPrefix(strings.TrimSpace(stripBraille(row)), "⚠")
 }
@@ -280,10 +285,11 @@ func readCodexFrame(rows []string, bottomBlank bool) agentFrame {
 	for j >= 0 && (strings.TrimSpace(stripBraille(rows[j])) == "" || codexNoticeRow(rows[j])) {
 		j--
 	}
-	if header, items := codexNextToolItems(rows[:j+1]); len(items) > 0 {
+	if header, items := codexNextToolItems(rows[:j+1]); header >= 0 {
 		f.busy, f.nextTool = true, true
 		f.queued, f.native = items, len(items)
 		f.transcript = rows[:header]
+		f.readCodexActivity(rows[:header], rows[end:])
 		return f
 	}
 	// A narrow shelf can end on an indented continuation of the
@@ -312,25 +318,7 @@ func readCodexFrame(rows []string, bottomBlank bool) agentFrame {
 		// A clipped queue is still evidence of work.
 		f.busy = true
 	}
-	for j >= 0 && strings.TrimSpace(stripBraille(rows[j])) == "" {
-		j--
-	}
-	// A narrow pane wraps the active status across several rows.
-	for ; j >= 0; j-- {
-		line := strings.TrimSpace(rows[j])
-		if line == "" {
-			break
-		}
-		progress := strings.ToLower(line)
-		if codexWorkingRow(normalizeCodexRow(line)) || strings.Contains(progress, " • esc to interrupt)") ||
-			strings.HasPrefix(progress, "• server is busy, reconnecting ") || strings.HasPrefix(progress, "◦ server is busy, reconnecting ") {
-			f.busy = true
-			break
-		}
-		if !strings.HasPrefix(rows[j], " ") {
-			break
-		}
-	}
+	f.readCodexActivity(rows[:j+1], rows[end:])
 	return f
 }
 
@@ -338,20 +326,26 @@ func readCodexFrame(rows []string, bottomBlank bool) agentFrame {
 // Rows are padded by the terminal. Codex indents wrapped heading text by two
 // columns and item continuations by four, including a standalone ellipsis.
 func codexNextToolItems(rows []string) (int, []string) {
-	const heading = "• Messages to be submitted after next tool call (press esc to interrupt and send immediately)"
+	const title = "• Messages to be submitted after next tool call"
+	const heading = title + " (press esc to interrupt and send immediately)"
 	header := len(rows) - 1
 	for header >= 0 && strings.HasPrefix(rows[header], "  ") && strings.TrimSpace(rows[header]) != "" {
 		header--
 	}
 	if header < 0 || !strings.HasPrefix(rows[header], "• ") {
-		return 0, nil
+		return -1, nil
 	}
 	first := header + 1
 	for first < len(rows) && !strings.HasPrefix(rows[first], "  ↳ ") {
 		first++
 	}
+	// At eight rows only the first header line may fit. Keep the
+	// timer above it without inventing an item or confirming a send.
+	if header == len(rows)-1 && strings.TrimRight(rows[header], " ") == title {
+		return header, nil
+	}
 	if !matchesDisplayRows(rows[header:first], heading) {
-		return 0, nil
+		return -1, nil
 	}
 	var items []string
 	for _, row := range rows[first:] {
@@ -361,7 +355,7 @@ func codexNextToolItems(rows []string) (int, []string) {
 		case strings.HasPrefix(row, "    ") && strings.TrimSpace(row) != "":
 			items[len(items)-1] += "\n" + strings.TrimSpace(row)
 		default:
-			return 0, nil
+			return -1, nil
 		}
 	}
 	return header, items
