@@ -14,9 +14,10 @@
 //
 //	go run ./scripts/cigreen <sha>
 //
-// Exit 0 green (names the run), 1 red (a full run containing the change
-// failed and none passed; names it), 2 not yet (no full run contains it),
-// 3 could not answer (one line on stderr). It reads the GitHub API with
+// Exit 0 only when green. Otherwise the last line says which: red (a full run
+// containing the change failed and none passed; names it), not yet (no full
+// run contains it), or on stderr why it could not answer. The built binary
+// exits 1, 2 and 3 for those; go run turns every one into 1. It reads the GitHub API with
 // GH_TOKEN, GITHUB_TOKEN or `gh auth token`.
 package main
 
