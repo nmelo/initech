@@ -36,3 +36,38 @@ func (t *TUI) sendStartupNotice(agents []PaneConfig, plan []spawnMode) {
 	}
 	t.sendInitechLine(note)
 }
+
+// windowCopyNotice runs once after the logger opens. Only the log receives
+// the system error. The line sent to a pane is fixed text.
+func windowCopyNotice(err error) string {
+	if err == nil {
+		return ""
+	}
+	const note = "this window runs from the installed file; restart it right after an upgrade"
+	LogWarn("window-copy", note, "err", err)
+	return note
+}
+
+// A viewer has no local panes. Send through its connection to window 1.
+func sendViewerCopyNotice(panes []PaneView, note string) {
+	for _, pv := range panes {
+		if p, ok := pv.(*RemotePane); ok && p.Name() == superPaneName {
+			p.SendTextFrom("[from "+initechSender+"] "+note, true, sendOrigin{From: initechSender})
+			return
+		}
+	}
+}
+
+func (t *TUI) sendWindowCopyNotice(note string) {
+	if note != "" && t.hasLocalPane(superPaneName) {
+		t.sendInitechLine(note)
+	}
+}
+
+func (d *Daemon) sendWindowCopyNotice(note string) {
+	if note != "" {
+		if p := d.findPane(superPaneName); p != nil {
+			go initechSend(p, "[from "+initechSender+"] "+note, sendOrigin{From: initechSender})
+		}
+	}
+}

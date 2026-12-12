@@ -35,10 +35,11 @@ import (
 
 // DaemonConfig holds the configuration for a headless daemon session.
 type DaemonConfig struct {
-	Project *config.Project
-	Agents  []PaneConfig
-	Version string
-	Verbose bool
+	WindowCopyErr error // A start from the installed file needs an upgrade warning.
+	Project       *config.Project
+	Agents        []PaneConfig
+	Version       string
+	Verbose       bool
 	// BuildAgent constructs a PaneConfig for a role named in the project
 	// config — the same builder boot uses — so reload_agents can spawn roles
 	// added to initech.yaml after startup WITHOUT a daemon bounce (ini-ap3i:
@@ -510,6 +511,7 @@ func RunDaemon(cfg DaemonConfig) error {
 		LogInfo("daemon", "agent started", "name", acfg.Name, "pid", p.pid)
 	}
 	d.loadHeldMail(time.Now())
+	d.sendWindowCopyNotice(windowCopyNotice(cfg.WindowCopyErr))
 	defer func() {
 		for _, p := range d.snapshotPanes() {
 			p.Close()

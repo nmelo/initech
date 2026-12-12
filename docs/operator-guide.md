@@ -310,6 +310,12 @@ A remote can be added or removed while initech runs, with no restart. Window 1 r
 
 ### Upgrading with Rigs Running
 
+**The first time you upgrade to a release with window copies, restart every window and `initech serve` right away.** Older processes still depend on the installed file. Removing it while they run can make macOS deny access to files on the Desktop across all rigs.
+
+On macOS each release window, including a second window and `initech serve`, runs from `~/Library/Application Support/initech/versions/<version>-<short hash>/initech`. Windows on the same build share a verified copy. A start removes older copies only when it can take an exclusive lock on them. Each running window holds a shared lock until it exits, even if it crashes. The newest release stays available. Development builds and short commands such as `send`, `peek` and `status` run where they started.
+
+If the copy cannot be made, verified or started, the window keeps running from the installed file. The log and the rig’s super pane receive “this window runs from the installed file; restart it right after an upgrade”. Restart that window immediately after each upgrade. Other running windows still need a restart to use the new version.
+
 `brew upgrade initech` removes `/opt/homebrew/bin/initech` before it builds the new version, so while it runs every agent's `initech send`, `peek` and `deliver` fails, and a hung brew leaves them failing. On a Mac with rigs running, the fleet upgrades through `scripts/release/brew_upgrade_bounded.sh`, not bare `brew upgrade`: brew only downloads and checks the tarball, the script builds the new version beside the old one and runs it to prove it, then renames the link over, so the link never goes away. A second run at the same time refuses. A brew call past its time bound is stopped, and the link stays on the old version. `--prune` also removes old versions from the Cellar, keeping the installed one, the previous one and any a running initech started from. On any other Mac, `brew upgrade initech` is the way to upgrade. A running rig stays on the version it started with until it restarts.
 
 ## Key Commands Quick Reference
