@@ -48,8 +48,9 @@ type agentFrame struct {
 	box           bool
 	draft         string
 	draftRows     []string
-	codexScrolled bool // ↑ at the right edge of Codex’s prompt row
-	draftHidden   int  // rows of the draft agy scrolled above its box ("↑ N more lines")
+	visibleRows   []string // draft without the prompt and padding, preserving indentation
+	codexScrolled bool     // ↑ at the right edge of Codex’s prompt row
+	draftHidden   int      // rows of the draft agy scrolled above its box ("↑ N more lines")
 	queued        []string
 	nextTool      bool // Codex will submit these items at its next tool call.
 	busy, dialog  bool
@@ -62,6 +63,18 @@ type agentFrame struct {
 }
 
 func (f agentFrame) free() bool { return f.box && !f.busy && !f.dialog && f.draft == "" }
+
+// A manual Enter needs the exact visible rows. Keep the send reader's
+// trimmed rows and flattened text for its echo, scroll and hint checks.
+func (f *agentFrame) setDraft(rows []string) {
+	f.visibleRows = make([]string, len(rows))
+	for i, row := range rows {
+		f.visibleRows[i] = strings.TrimRight(row, " ")
+		rows[i] = strings.TrimSpace(row)
+	}
+	f.draftRows = rows
+	f.draft = strings.TrimSpace(strings.Join(f.draftRows, " "))
+}
 
 func (r agentReader) read(rows []string) agentFrame {
 	height := len(rows)
@@ -240,12 +253,13 @@ func readCodexFrame(rows []string, bottomBlank bool) agentFrame {
 	}
 	row := strings.TrimPrefix(stripBraille(rows[i]), codexComposerPrefix)
 	row, scrolled := strings.CutSuffix(row, "↑")
-	box := []string{strings.TrimSpace(row)}
+	box := []string{strings.TrimPrefix(row, " ")}
 	for _, line := range rows[i+1 : end] {
-		box = append(box, strings.TrimSpace(stripBraille(line)))
+		box = append(box, strings.TrimPrefix(stripBraille(line), "  "))
 	}
-	f := agentFrame{box: true, draftRows: box, draft: strings.TrimSpace(strings.Join(box, " ")), transcript: rows[:i], codexScrolled: scrolled}
-	if !scrolled && codexHintOnly(box) {
+	f := agentFrame{box: true, transcript: rows[:i], codexScrolled: scrolled}
+	f.setDraft(box)
+	if !scrolled && codexHintOnly(f.draftRows) {
 		f.draft = ""
 	}
 	if scrolled && f.draft == "" {
@@ -459,23 +473,24 @@ func readAgyFrame(rows []string) agentFrame {
 	if top < 0 || top+1 >= end || !strings.HasPrefix(rows[top+1], ">") {
 		return agentFrame{}
 	}
-	box := []string{strings.TrimSpace(strings.TrimPrefix(rows[top+1], ">"))}
+	first := strings.TrimPrefix(rows[top+1], ">")
+	box := []string{strings.TrimPrefix(first, " ")}
 	for _, row := range rows[top+2 : end] {
-		box = append(box, strings.TrimSpace(row))
+		box = append(box, strings.TrimPrefix(row, "  "))
 	}
 	// A draft taller than the box scrolls: agy hides its first rows behind
 	// "↑ N more lines" on the prompt row (ini-rwci, measured at 48 columns).
 	// The marker is not draft text; the rows under it end the draft.
 	hidden := 0
-	if m := agyScrolledMarker.FindStringSubmatch(box[0]); m != nil && len(box) > 1 {
+	if m := agyScrolledMarker.FindStringSubmatch(strings.TrimSpace(box[0])); m != nil && len(box) > 1 {
 		hidden, _ = strconv.Atoi(m[1])
 		box = box[1:]
 	}
-	draft := strings.TrimSpace(strings.Join(box, " "))
-	if agyHintOnly(draft) {
-		draft = ""
+	frame := agentFrame{box: true, busy: busy, draftHidden: hidden, transcript: rows[:top]}
+	frame.setDraft(box)
+	if agyHintOnly(frame.draft) {
+		frame.draft = ""
 	}
-	frame := agentFrame{box: true, busy: busy, draftRows: box, draftHidden: hidden, draft: draft, transcript: rows[:top]}
 	if queueVisible {
 		// Only the queue directly above this composer belongs to its queue footer.
 		start := top

@@ -35,7 +35,7 @@ const (
 // keystrokeScreenRead is a classified screen.
 type keystrokeScreenRead struct {
 	kind  keystrokeKind
-	draft string         // the box's text, for a composer
+	draft []string       // physical rows of a nonempty composer, excluding hints
 	acct  *accountDialog // the dialog, for kindAccount
 	held  *pendingSubmit // the exact withheld Claude submission observed on this read
 	why   string         // a reader's own refusal for this screen, if it has one
@@ -132,7 +132,10 @@ func keystrokeClassifyRows(p *Pane, rows []string) keystrokeScreenRead {
 		case r == grokReader && !f.box:
 			return keystrokeScreenRead{kind: kindUnknown, why: keystrokeUnreadReason(p.name)}
 		case f.box && !f.codexScrolled && f.draftHidden == 0 && !f.busy:
-			return keystrokeScreenRead{kind: kindComposer, draft: f.draft}
+			if f.draft == "" {
+				return keystrokeScreenRead{kind: kindComposer}
+			}
+			return keystrokeScreenRead{kind: kindComposer, draft: f.visibleRows}
 		}
 		return keystrokeScreenRead{kind: kindUnknown}
 	}
@@ -173,10 +176,13 @@ func keystrokeClassifyRows(p *Pane, rows []string) keystrokeScreenRead {
 		// Continuations can have the same two-column gutter as the prompt.
 		lines = append(lines, strings.TrimRight(strings.TrimPrefix(line, "  "), " "))
 	}
+	if len(lines) == 1 && lines[0] == "" {
+		return keystrokeScreenRead{kind: kindComposer}
+	}
 	p.mu.Lock()
 	held := p.pendingSubmit
 	p.mu.Unlock()
-	return keystrokeScreenRead{kind: kindComposer, draft: strings.Join(lines, "\n"), held: held}
+	return keystrokeScreenRead{kind: kindComposer, draft: lines, held: held}
 }
 
 // keystrokeOptionList reports a ❯ option row in the live dialog rows that is
@@ -221,7 +227,7 @@ func keystrokeJudge(p *Pane, s keystrokeScreenRead, key string, super bool) stri
 		if key != "enter" {
 			return fmt.Sprintf("%s shows its input box; an agent may press only Enter there, on a send's own untaken text", p.name)
 		}
-		if s.draft == "" {
+		if len(s.draft) == 0 {
 			return fmt.Sprintf("%s's input box is empty; Enter there would submit nothing an agent sent", p.name)
 		}
 		if !s.ownsUntakenText(p) {
@@ -235,27 +241,25 @@ func keystrokeJudge(p *Pane, s keystrokeScreenRead, key string, super bool) stri
 // Only a complete, unedited draft may receive a single Enter. The sweep’s
 // partial-body evidence is deliberately insufficient for a manual key.
 func (s keystrokeScreenRead) ownsUntakenText(p *Pane) bool {
-	if s.draft == "" || p.untakenText == "" || p.untakenOperatorKey != p.operatorKeys.Load() {
+	if p.untakenText == "" || p.untakenOperatorKey != p.operatorKeys.Load() {
 		return false
 	}
-	if p.agentReader() != noAgentReader {
-		return s.draft == p.untakenText
+	if p.agentReader() == noAgentReader && (s.held == nil || s.held.fromUnknown || !time.Now().Before(s.held.deadline)) {
+		return false
 	}
-	return s.held != nil && !s.held.fromUnknown && time.Now().Before(s.held.deadline) &&
-		matchesClaudeDraft(s.draft, p.untakenText)
+	return matchesUntakenDraft(s.draft, p.untakenText)
 }
 
 // A display row may end mid-word or lose spaces in the terminal's padding.
 // A real newline must end a row, and an empty row needs a real newline.
 // The final row must exhaust the original body exactly.
-func matchesClaudeDraft(display, body string) bool {
-	for {
-		row, next, more := strings.Cut(display, "\n")
+func matchesUntakenDraft(rows []string, body string) bool {
+	for i, row := range rows {
 		rest, ok := strings.CutPrefix(body, row)
 		if !ok {
 			return false
 		}
-		if !more {
+		if i == len(rows)-1 {
 			return rest == ""
 		}
 		rest = strings.TrimLeft(rest, " ")
@@ -263,8 +267,9 @@ func matchesClaudeDraft(display, body string) bool {
 		if !hardBreak && (row == "" || rest == "") {
 			return false
 		}
-		display, body = next, rest
+		body = rest
 	}
+	return false
 }
 
 // isClaudePane reports a Claude Code pane: the one type whose account

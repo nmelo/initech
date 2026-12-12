@@ -50,13 +50,15 @@ func readGrokFrame(rows []string) agentFrame {
 		if !left || !right {
 			return agentFrame{}
 		}
-		draft = append(draft, strings.TrimSpace(content))
+		draft = append(draft, content)
 	}
 	busy := grokProgress(rows[:top])
 	for _, line := range below {
 		busy = busy || strings.Contains(line, "Ctrl+c:cancel")
 	}
-	return agentFrame{box: true, busy: busy, draftRows: draft, draft: strings.TrimSpace(strings.Join(draft, " "))}
+	f := agentFrame{box: true, busy: busy}
+	f.setDraft(draft)
+	return f
 }
 
 func grokProgress(rows []string) bool {

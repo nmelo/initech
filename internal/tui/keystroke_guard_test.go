@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -304,6 +305,110 @@ func TestKeystrokeRealSendProof(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Keep the captured 32-column frames. Only the draft changes. The child
+// ignores the send's Enter so a later IPC key has to prove the entire box.
+func TestKeystrokeWrappedAgentDraft(t *testing.T) {
+	for _, seat := range []struct {
+		name, family, capture string
+		width                 int
+	}{
+		{"agy", "generic", "local-agy-1512-w32", 28},
+		{"codex", "codex", "local-codex-0170-w32", 30},
+		{"grok", "generic", "local-grok-w32", 24},
+	} {
+		idle := agentCapture(t, seat.capture+"-idle")
+		if seat.name != "grok" {
+			t.Run(seat.name+"/placeholder", func(t *testing.T) {
+				sendBubble(t, func(t *testing.T) {
+					p, typed := l67zAt(t, seat.name, rowsOf(idle))
+					// Even a send whose text equals the visible hint cannot own it.
+					p.untakenText = strings.Join(p.readAgentFrame().draftRows, "\n")
+					v := keystrokePane(p, "enter", lzbuSuper)
+					synctest.Wait()
+					if p.untakenText == "" || v.Outcome != DeliveryNotDelivered || typed() != "" {
+						t.Fatalf("placeholder got %+v, typed %q", v, typed())
+					}
+				})
+			})
+		}
+		box := func(display string) string {
+			if display == "" {
+				return idle
+			}
+			if seat.name != "grok" {
+				return strings.Replace(agentCapture(t, seat.capture+"-draft"), "fix tests", strings.ReplaceAll(display, "\n", "\n  "), 1)
+			}
+			rows := strings.Split(display, "\n")
+			prompt := "❯"
+			for i, row := range rows {
+				rows[i] = fmt.Sprintf(" │ %s %-25s│", prompt, row)
+				prompt = " "
+			}
+			return strings.Replace(idle, " │ ❯ "+strings.Repeat(" ", 25)+"│", strings.Join(rows, "\n"), 1)
+		}
+		const path = "src/internal/example/long/directory/reader.go"
+		for _, tc := range []struct {
+			name, body, display string
+			allow               bool
+		}{
+			{"two lines", "first line\nsecond line", "first line\nsecond line", true},
+			{"blank line", "first\n\nlast", "first\n\nlast", true},
+			{"split path", path, path[:seat.width] + "\n" + path[seat.width:], true},
+			{"soft wrap", "one two three", "one two\nthree", true},
+			{"indented", "one\n  two", "one\n  two", true},
+			{"changed", "one two", "one\ntoo", false},
+			{"partial", "one two three", "one\ntwo", false},
+			{"extended", "one two", "one\ntwo three", false},
+			{"moved break", "one two\nthree", "one\ntwo three", false},
+			{"missing blank", "one\n\ntwo", "one\ntwo", false},
+			{"extra blank", "one  two", "one\n\ntwo", false},
+			{"added indent", "one two", "one\n  two", false},
+			{"empty", "one two", "", false},
+		} {
+			t.Run(seat.name+"/"+tc.name, func(t *testing.T) {
+				sendBubble(t, func(t *testing.T) {
+					app, p, child, _ := narrowRig(t, seat.family, idle, 32)
+					if seat.name == "grok" {
+						p.cfg.Command = []string{"grok"}
+					}
+					child.takes = func(int) bool { return false }
+					if tc.allow {
+						child.shows = box(tc.display)
+					} else {
+						child.shows = box(tc.body)
+					}
+					v := v69Send(t, app, p.name, tc.body, true)
+					synctest.Wait()
+					before := child.enters.Load()
+					if v.Delivery != DeliveryNotDelivered || before == 0 || p.untakenText != tc.body {
+						t.Fatalf("send did not leave its own draft: %+v, %d Enters", v, before)
+					}
+					if !tc.allow {
+						child.paint(box(tc.display))
+					}
+					app.keystrokeIdentify = keyCaller("eng1")
+					req := IPCRequest{Target: p.name, Keys: []string{"enter"}}
+					first := keyCall(t, app, req)
+					again := keyCall(t, app, req)
+					synctest.Wait()
+					got := child.enters.Load() - before
+					if tc.allow {
+						if !first.OK || first.Delivery != DeliveryDelivered || got != 1 {
+							t.Fatalf("untouched draft: %+v, got %d manual Enters", first, got)
+						}
+					} else if first.OK || first.Delivery != DeliveryNotDelivered || first.Error == "" ||
+						strings.ContainsAny(first.Error, "\r\n") || got != 0 {
+						t.Fatalf("changed draft: %+v, got %d manual Enters", first, got)
+					}
+					if again.OK || again.Delivery != DeliveryNotDelivered {
+						t.Fatalf("second Enter: %+v", again)
+					}
+				})
+			})
+		}
+	}
 }
 
 func withheldKeyRig(t *testing.T, body string) (*Pane, *pkinFake, <-chan AgentEvent, string) {
