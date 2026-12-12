@@ -1,0 +1,22 @@
+  main sand… 1.3k / 256k │ [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+  ──────────────────────────────────1─
+    ❯ /help Browse commands and
+            keyboard shortcuts
+  ────────────────────────────────────
+  ╭──────────────────────────────────╮
+  │ ❯ /help                          │
+  ╰── Grok 4.7 (high) · auto-review ─╯
+
+  Enter:send  │  Opt+Enter:newline

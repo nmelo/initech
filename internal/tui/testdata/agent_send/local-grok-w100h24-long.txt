@@ -1,0 +1,22 @@
+  main sandbox:workspace /work/sample          ⠸ MCP (1/2) │ 1.3k / 256k │ [Dashboard]
+
+
+
+
+
+
+
+
+
+
+                                                                Tight on space? Try a new session
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ Reply only VIOLET. Use no tools. This is a sample message for a composer check. Part 2.    │
+  │   Check the visible text across the whole line and keep the reply short. Part 3. Check the   │
+  │   visible text across the whole line and keep the reply short. Part 4. Check the visible     │
+  │   text across the whole line and keep the reply short. Part 5. Check the visible text across │
+  │   the whole line and keep the reply short.                                                   │
+  ╰────────────────────────────────────────────────────────────── Grok 4.7 (high) · auto-review ─╯
+
+  Enter:send  │  Opt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts

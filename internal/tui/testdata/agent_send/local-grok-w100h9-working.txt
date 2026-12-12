@@ -1,0 +1,9 @@
+    Reply only VIOLET. Use no tools. This is a sample message for a composer check.       09:00 AM
+    Part 2. Check the visible text across the whole line and keep the reply short.
+    Part 3. Check the visible text across the whole line and keep the reply short. …
+
+
+
+   ⠴ Waiting for response… 0.6s                                                  1.3s ⇣1.30k [stop]
+ │─❯ ─────────────────────────────────────────────────────────────────────────────────────────────│
+ Ctrl+x:shortcuts

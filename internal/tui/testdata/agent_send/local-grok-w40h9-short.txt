@@ -1,0 +1,9 @@
+ main sandbox:workspace /work/sample
+
+
+
+
+ ╭────────────────────────────────────╮
+ │ ❯ 日本                             │
+ ╰──── Grok 4.7 (high) · auto-review ─╯
+ Ctrl+x:shortcuts

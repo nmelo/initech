@@ -1,0 +1,9 @@
+ main sandbox:workspace /work/sample
+    I'll run that command now.                                                            09:00 AM
+
+    ◆ Running print the exact string VIOLET
+
+
+   ◆ Print the exact string VIOLET… 0.9s                                      2.9s ⇣17.0k [↓][stop]
+ ┃  │ printf VIOLET
+ 1/5:select  │  Tab:next option  │  →:scope  │  e:edit pattern  │  Ctrl+c:cancel  │  Esc:scrollback

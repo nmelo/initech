@@ -1,0 +1,9 @@
+    Reply only VIOLET. Use    09:00 AM
+    no tools. This is a
+    sample message for a …
+
+
+
+   ⠹ Waiting for …   1.1s ⇣1.30k [stop]
+ │─❯ BLUE─────────────────────────────│
+ Ctrl+x:shortcuts

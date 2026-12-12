@@ -183,3 +183,23 @@ func TestRunClear_UpdateMenuReportsDeferral(t *testing.T) {
 		t.Fatalf("clear said %q, error %v", output.String(), err)
 	}
 }
+
+func TestGrokClearReportsRefusal(t *testing.T) {
+	skipWindows(t)
+	const reason = "not delivered: the message starts with /, which Grok reads as a command; put a word before it"
+	t.Setenv("INITECH_AGENT", "")
+	t.Setenv("INITECH_SOCKET", startClearIPC(t, func(req tui.IPCRequest) tui.IPCResponse {
+		if req.Action != "send" || req.Text != "/clear" || !req.Enter || req.Target != "builder" {
+			t.Errorf("clear request %+v", req)
+		}
+		return tui.IPCResponse{Delivery: tui.DeliveryNotDelivered, Error: reason}
+	}))
+	var out, errOut bytes.Buffer
+	clearCmd.SetOut(&out)
+	clearCmd.SetErr(&errOut)
+	t.Cleanup(func() { clearCmd.SetOut(nil); clearCmd.SetErr(nil) })
+	err := runClear(clearCmd, []string{"builder"})
+	if v69Exit(err) != 1 || err.Error() != "1 agent(s) could not be cleared" || out.Len() != 0 || errOut.String() != "builder: "+reason+"\n" {
+		t.Fatalf("clear stdout %q stderr %q error %v", out.String(), errOut.String(), err)
+	}
+}

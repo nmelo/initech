@@ -1,0 +1,9 @@
+ main sandbox╭───────────────────────────────────────────────────────────────────────╮
+             │Reply only VIOLET. Use no tools. This is a sample message for a compos…│
+             │Part 2. Check the visible text across the whole line and keep the repl…│
+             │Part 3. Check the visible text across the whole line and keep the repl…│
+             ╰─ paste again or double-click to expand ───────────────────────────────╯
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ ❯ [Pasted: 5 lines]                                                                            │
+ ╰──────────────────────────────────────────────────────────────── Grok 4.7 (high) · auto-review ─╯
+ Ctrl+x:shortcuts

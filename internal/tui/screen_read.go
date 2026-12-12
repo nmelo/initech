@@ -164,7 +164,7 @@ func tryScreenRows(p *Pane) ([]string, bool) {
 // Use the same text for the draft, the delivered turn and a later manual Enter.
 func tryMessageRows(p *Pane) ([]string, bool) {
 	r := p.agentReader()
-	return tryRows(p, r == agyReader || r == codexReader)
+	return tryRows(p, r.usesMessageRows())
 }
 
 func tryRows(p *Pane, message bool) ([]string, bool) {

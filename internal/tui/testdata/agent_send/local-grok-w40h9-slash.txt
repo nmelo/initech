@@ -1,0 +1,9 @@
+ main sandbox:workspace /work/sample
+ ────────────────────────────────────1─
+   ❯ /help Browse commands and
+           keyboard shortcuts
+ ──────────────────────────────────────
+ ╭────────────────────────────────────╮
+ │ ❯ /help                            │
+ ╰──── Grok 4.7 (high) · auto-review ─╯
+ Ctrl+x:shortcuts

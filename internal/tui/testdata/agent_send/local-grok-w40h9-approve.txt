@@ -1,0 +1,9 @@
+    I'll run that command    09:00 AM
+    now.
+
+    ◆ Running print the exact string…
+
+
+   ◆ Print the…   3.2s ⇣17.0k [↓][stop]
+ ┃  │ printf VIOLET
+ 1/5:select  │  Tab:next option

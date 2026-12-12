@@ -1,0 +1,22 @@
+  main sandbox:workspace /work/sample          ⠸ MCP (1/2) │ 1.3k / 256k │ [Dashboard]
+
+
+     ❯ Reply only VIOLET. Use no tools. This is a sample message for a composer check.   09:00 AM
+       Part 2. Check the visible text across the whole line and keep the reply short.
+       Part 3. Check the visible text across the whole line and keep the reply …
+
+
+
+
+
+
+
+   ⠹ Waiting for response… 0.0s                                                 0.0s ⇣1.30k [stop]
+
+                                                                Tight on space? Try a new session
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                            │
+  ╰────────────────────────────────────────────────────────────── Grok 4.7 (high) · auto-review ─╯
+
+  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts

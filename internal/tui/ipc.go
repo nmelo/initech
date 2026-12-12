@@ -442,7 +442,7 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 				preflightRefusal = openCodeEmptyReason
 				return
 			}
-			if preflightRefusal = slashPasteRefusal(lp.AgentType(), req.Text); preflightRefusal != "" {
+			if preflightRefusal = lp.slashPasteRefusal(req.Text); preflightRefusal != "" {
 				return
 			}
 			// A body of only control characters is refused here too, before

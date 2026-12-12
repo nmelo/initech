@@ -1,0 +1,22 @@
+  main sandbox:workspace /work/sample                   1.3k / 256k │ [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ Reply only OK6. No tools. a⚠️b❤️c✔️d✅e❌f🙂g                                              │
+  ╰────────────────────────────────────────────────────────────── Grok 4.7 (high) · auto-review ─╯
+
+  Enter:send  │  Opt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts

@@ -1,0 +1,22 @@
+  main sand… 1.3k / 256k │ [Dashboard]
+
+
+     ❯ Reply only VIOLET.    09:00 AM
+       Use no tools. This
+       is a sample …
+
+
+
+
+
+
+
+
+
+   ⠹ Waiting for…   1.0s ⇣1.30k [stop]
+
+  ╭──────────────────────────────────╮
+  │ ❯                                │
+  ╰── Grok 4.7 (high) · auto-review ─╯
+
+  Shift+Tab:mode  │  Ctrl+c:cancel

@@ -1,0 +1,19 @@
+ main sandbox… 17k / 256k │ [Dashboard]
+    I'll run that command     09:00 AM
+    now.
+
+    ◆ Running print the exact string…
+
+
+  ◆ Print the …   2.6s ⇣17.0k [↓][stop]
+ ┃  │ printf VIOLET
+ ┃  A permission rule asks before
+ ┃     this action.
+ ┃  1 (○) Always allow: printf
+ ┃  3 (●) Yes, proceed
+ ┃  4 (○) No, reject (type to add fee
+ ┃  5 (○) Never allow: printf
+ ┃    (○) Yes, and don't ask again
+ ┃        for anything
+ ┃        (always-approve mode)
+ 1/5:select  │  Tab:next option

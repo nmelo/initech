@@ -112,12 +112,12 @@ func TestGrokSend(t *testing.T) {
 		{"working", "draft", "busy", DeliveryDelivered, 1},
 		{"still in box", "draft", "draft", DeliveryNotDelivered, 1},
 		{"still in working box", "draft", "busy draft", DeliveryNotDelivered, 1},
-		{"missing echo", "idle", "idle", DeliveryUnconfirmed, 0},
-		{"wrong echo", "other", "idle", DeliveryUnconfirmed, 0},
-		{"started working before Enter", "busy draft", "idle", DeliveryUnconfirmed, 0},
+		{"missing echo", "idle", "idle", DeliveryNotDelivered, 0},
+		{"wrong echo", "other", "idle", DeliveryNotDelivered, 0},
+		{"started working before Enter", "busy draft", "idle", DeliveryNotDelivered, 0},
 		{"lost box", "draft", "", DeliveryUnconfirmed, 1},
 		{"changed draft", "draft", "other", DeliveryUnconfirmed, 1},
-		{"dialog before submit", "trust", "idle", DeliveryUnconfirmed, 0},
+		{"dialog before submit", "trust", "idle", DeliveryNotDelivered, 0},
 		{"dialog after submit", "draft", "trust", DeliveryUnconfirmed, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

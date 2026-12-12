@@ -1,0 +1,22 @@
+  main sand… 1.3k / 256k │ [Dashboard]
+
+
+
+
+
+
+      ╭─────────────────────────╮
+      │Reply only VIOLET. Use n…│
+      │Part 2. Check the visibl…│
+      │Part 3. Check the visibl…│
+      │Part 4. Check the visibl…│
+      │Part 5. Check the visibl…│
+      ╰─ paste again or doubl… ─╯
+
+    Tight on space? Try a new session
+
+  ╭──────────────────────────────────╮
+  │ ❯ [Pasted: 5 lines]              │
+  ╰── Grok 4.7 (high) · auto-review ─╯
+
+  Enter:send  │  Opt+Enter:newline

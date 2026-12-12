@@ -27,13 +27,20 @@ const claudeSlashMaxLines = 3
 // slashPasteWordsPrefix begins both refusals.
 const slashPasteWordsPrefix = "a slash command "
 
-// slashPasteRefusal is why a send of text to a pane of agentType must not be
-// typed: it is a slash command that Claude Code would collapse into a pasted
-// block and never run. "" when it may be typed: the pane is not Claude Code
-// (an unknown type included: its paste behaviour is unmeasured), the text
-// does not begin with "/", or it is short enough in characters and lines.
-func slashPasteRefusal(agentType, text string) string {
-	if config.NormalizeAgentType(agentType) != config.AgentTypeClaudeCode || !strings.HasPrefix(text, "/") {
+const grokSlashRefusal = "not delivered: the message starts with /, which Grok reads as a command; put a word before it"
+
+// Grok opens a command picker even on a short paste. Claude Code folds
+// long commands instead of running them. Refuse both before any hold.
+func (p *Pane) slashPasteRefusal(text string) string {
+	if p.agentReader() == grokReader {
+		// The suspended IPC path has not cleaned the message yet.
+		clean, _ := cleanMessage(text)
+		if strings.HasPrefix(strings.TrimSpace(clean), "/") {
+			return grokSlashRefusal
+		}
+		return ""
+	}
+	if config.NormalizeAgentType(p.AgentType()) != config.AgentTypeClaudeCode || !strings.HasPrefix(text, "/") {
 		return ""
 	}
 	if n := utf8.RuneCountInString(text); n > claudeSlashMaxRunes {

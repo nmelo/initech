@@ -11,6 +11,67 @@ import (
 // frame and prompt identify the box, even when the status line is gone.
 var grokTop = regexp.MustCompile(`^╭─+╮$`)
 
+const (
+	grokApproval = "command approval"
+	grokMenu     = "selection menu"
+)
+
+// A menu replaces the space just above the box with a list between
+// horizontal rules. The selected entry can wrap or change as we type.
+func grokMenuShown(rows []string) bool {
+	if len(rows) < 2 {
+		return false
+	}
+	rule := strings.TrimSpace(rows[len(rows)-1])
+	if !strings.HasPrefix(rule, "──") || strings.Trim(rule, "─") != "" {
+		return false
+	}
+	for i := len(rows) - 2; i >= 0; i-- {
+		line := strings.TrimSpace(rows[i])
+		if strings.HasPrefix(line, "❯ ") {
+			return true
+		}
+		if line == "" || strings.HasPrefix(line, "──") {
+			break
+		}
+	}
+	return false
+}
+
+// Only the framed choices identify an approval. At nine rows Grok
+// shows the command and selection hints without the choices.
+func grokApprovalShown(rows []string) bool {
+	proceed := false
+	for _, row := range rows {
+		line := strings.TrimSpace(row)
+		if !strings.HasPrefix(line, "┃") {
+			proceed = false
+			continue
+		}
+		if proceed && strings.Contains(line, ") No, reject") {
+			return true
+		}
+		proceed = strings.Contains(line, ") Yes, proceed")
+	}
+	return false
+}
+
+// At nine rows the working prompt shares a row with both borders.
+// Typing replaces the rule cells with text. Only a completely empty
+// compact row is evidence after Enter. It never permits a fresh send.
+func grokCompact(rows []string) agentFrame {
+	for i := len(rows) - 1; i >= 1 && i >= len(rows)-2; i-- {
+		line := strings.TrimSpace(rows[i])
+		if !strings.HasPrefix(line, "│─❯ ") || !strings.HasSuffix(line, "│") ||
+			!strings.HasSuffix(strings.TrimSpace(rows[i-1]), "[stop]") {
+			continue
+		}
+		inside := strings.TrimSuffix(strings.TrimPrefix(line, "│─❯ "), "│")
+		return agentFrame{busy: true, box: inside != "" && strings.Trim(inside, "─ ") == ""}
+	}
+	return agentFrame{}
+}
+
 func readGrokFrame(rows []string) agentFrame {
 	// At most one nonblank shortcut row, with an optional spacer.
 	end := len(rows) - 1
@@ -28,7 +89,16 @@ func readGrokFrame(rows []string) agentFrame {
 	if grokTrustShown(below) {
 		return agentFrame{dialog: true, dialogName: agentFolderTrust}
 	}
+	if grokApprovalShown(below) {
+		return agentFrame{dialog: true, dialogName: grokApproval}
+	}
 	if end < 0 {
+		if f := grokCompact(rows); f.busy {
+			return f
+		}
+		if len(rows) > 0 && strings.HasSuffix(strings.TrimSpace(rows[len(rows)-1]), "[↓][stop]") {
+			return agentFrame{} // A clipped permission panel can leave just this row.
+		}
 		// A short grid can lose the entire composer but keep [stop].
 		return agentFrame{busy: grokProgress(rows)}
 	}
@@ -39,7 +109,11 @@ func readGrokFrame(rows []string) agentFrame {
 	if top < 0 || top+1 >= end || !grokTop.MatchString(strings.TrimSpace(rows[top])) {
 		return agentFrame{}
 	}
+	if grokMenuShown(rows[:top]) {
+		return agentFrame{dialog: true, dialogName: grokMenu}
+	}
 	var draft []string
+	hidden := 0
 	for i, row := range rows[top+1 : end] {
 		prefix := "│   "
 		if i == 0 {
@@ -50,14 +124,22 @@ func readGrokFrame(rows []string) agentFrame {
 		if !left || !right {
 			return agentFrame{}
 		}
+		// The scroll thumb occupies the cell before the right margin.
+		if text, ok := strings.CutSuffix(content, "█ "); ok {
+			hidden = 1           // Grok shows that at least one row is hidden, not how many.
+			content = text + " " // preserve the margin for wide-glyph comparisons
+		}
 		draft = append(draft, content)
 	}
 	busy := grokProgress(rows[:top])
 	for _, line := range below {
 		busy = busy || strings.Contains(line, "Ctrl+c:cancel")
 	}
-	f := agentFrame{box: true, busy: busy}
+	f := agentFrame{box: true, busy: busy, draftHidden: hidden}
 	f.setDraft(draft)
+	if hidden != 0 && f.draft == "" {
+		return agentFrame{busy: busy}
+	}
 	return f
 }
 
@@ -91,11 +173,16 @@ func grokTrustShown(rows []string) bool {
 var grokRatio = regexp.MustCompile(`(?:^|\s)([0-9]{1,6})(?:\.([0-9]))?k / ([0-9]{1,6})k\s+│\s+\[Dashboard\]\s*$`)
 
 func grokStatus(rows []string, latched bool) (*int, string) {
-	if grokReader.read(rows).dialog {
-		return nil, bannerTrust
-	}
 	banner := bannerNone
-	if latched {
+	switch grokReader.read(rows).dialogName {
+	case agentFolderTrust:
+		return nil, bannerTrust
+	case grokApproval:
+		banner = bannerPermission
+	case grokMenu:
+		banner = bannerPicker
+	}
+	if latched && banner == bannerNone {
 		banner = bannerUnknown
 	}
 	if len(rows) == 0 {
