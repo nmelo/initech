@@ -372,6 +372,7 @@ These are the commands you'll use most. The full list is in the README.
 | Quit | Alt+q or `quit` (requires confirmation) |
 | Read what an agent said and ran, from its session | `initech last <agent>` in a shell |
 | See the mean context per model call | `initech ctx all --since 1h` in a shell |
+| See how busy the engineers were over the last hour | `initech util 'eng*' --since 1h` |
 | Add or remove another machine, no restart | `initech remote add <name> --addr <host:port>`, `initech remote remove <name>` (Cross-Machine Daemon) |
 | Set a pane's list strip | `initech strip '<item>' ...`, `--stdin`, `--clear` |
 | See what every agent waits for (main window) | Option+T (Alt+t) opens and closes it, or `watches` |
@@ -428,6 +429,42 @@ Each row counts a message ID once, at the time of its last usage record. Context
 Compactions count explicit transcript boundaries. When a marker is missing, a drop from above 10,000 tokens to 10,000 or fewer in the same session file counts as one compaction. A restart never counts as a drop. The command neither compacts agents nor reports cost, quota points or what the context contains.
 
 The first read scans complete lines in each matching file. Later reads resume at the last complete line after checking the file's identity and the bytes at that position. The disposable index under `initech/ctx` in the user cache holds transcript paths, file checks, offsets, timestamps, message ID digests, token counts and compaction markers. The directory is private (0700) and its files are private (0600). A missing, stale or damaged index is rebuilt. The next run removes indexes for deleted transcripts. A read or write failure stops the command with an error and no partial report.
+
+### initech util
+
+Use `initech util` to see how much of a period each local agent spent running. The **Group** row gives each selected agent equal weight. For example, if one of five agents ran the whole hour, one was idle and three were suspended, the group shows 20% running, 20% idle and 60% suspended.
+
+```sh
+initech util eng1,eng2 --since 1m
+initech util 'qa*' --since 09:00 --until 10:30
+initech util all --since 2h
+```
+
+Choose names from the current project's local roles. Quote a glob so the shell leaves it intact. An agent matched twice counts once. If any selector matches nobody, the command exits with an error and prints no table.
+
+The period ends now unless you give `--until`. A positive duration in `--since` counts back from that end. Either time can be today's local `HH:MM` or an RFC 3339 timestamp with a time zone. The start must precede the end, and the end cannot be in the future. The header gives the start, end and length.
+
+Without `--until`, **Now** gives the current reading from `initech status`, or `unknown` if there is no local session or no reading for the agent. A current reading alone cannot tell you how long an agent has been in that state. If the session query fails or `INITECH_SOCKET` points to another project, the command exits with an error. Use an explicit end time to read the logs offline.
+
+| Column | What counts |
+|---|---|
+| Running | The pane is working. |
+| Waiting | A dialog or prompt needs an answer from the operator. This time is excluded from running. |
+| Idle | The pane is ready for work. A quiet pane with background work or unsent text can show `background` or `pending` now. The activity log records the underlying idle state. |
+| Suspended | The agent is parked until it wakes. |
+| Dead | The process has stopped. The current state reads `stopped`. |
+| Unknown | No state is established for this part of the period. |
+| Covered | How much time has a known state, averaged per agent on the group row. |
+
+Each percentage uses the full requested period, including unknown time. The group average uses unrounded times. Rounding each percentage separately can put the total slightly above or below 100%.
+
+The command reads `.initech/initech.log.1` and `.initech/initech.log`. The last recorded state before the period sets the opening state, even if the agent never changes state during the period. If rotation removed earlier records, time before the first available state is unknown.
+
+Downtime and the time from restart to the next observation are unknown. If the log shows a new start without an exit, coverage of the previous session ends at its last record. With no local session and no explicit end time, coverage also stops at the last record.
+
+A manual suspension can leave no timestamp. A later suspension reading or resume can reveal that an agent parked after its last idle reading, even when that evidence comes after `--until`. The report marks the uncertain part of the requested period as unknown.
+
+This measures pane activity. It does not measure CPU use, tokens, completed beads or work on another machine.
 
 ### Choosing an agent
 
