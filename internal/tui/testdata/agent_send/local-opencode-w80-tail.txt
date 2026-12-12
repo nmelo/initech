@@ -1,0 +1,19 @@
+   ┃
+   ┃  blue orange apple pear walnut plum blue orange apple pear walnut plum
+   ┃  blue orange apple pear walnut plum blue orange apple pear walnut plum
+   ┃  blue orange apple pear walnut plum blue orange apple pear walnut plum
+   ┃  blue orange apple pear walnut plum blue orange apple pear walnut plum
+   ┃  blue orange apple pear walnut plum blue orange apple pear walnut plum
+   ┃  blue orange apple pear walnut plum blue orange apple pear walnut plum
+   ┃  blue orange apple pear walnut plum blue orange apple pear walnut plum
+   ┃  blue orange apple pear walnut plum blue orange apple pear walnut plum
+   ┃  blue orange apple pear walnut plum blue orange apple pear walnut plum
+   ┃  end
+   ┃
+   ┃  Build · Big Pickle OpenCode
+   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ~/xxx:xxxx                                shift+tab agents  ctrl+p commands
+
+
+
+                                                                         2.5.1

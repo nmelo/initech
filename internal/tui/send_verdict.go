@@ -59,12 +59,8 @@ const (
 	afterUnsupportedReason = "--after requires a Codex, agy or Grok Build pane"
 	withheldVerdictReason  = "submit withheld, awaiting composer repaint"
 	uncheckedVerdictReason = "no delivery check for this agent type"
-	// openCodeUncheckedReason is an OpenCode send's verdict until initech
-	// reads an OpenCode box (ini-rwci): unconfirmed, so the sender never
-	// reads a message that may sit unsent as delivered.
-	// The CLI adds "; peek the pane" to every could-not-confirm line, so the
-	// reason never says it (qa2, ini-rwci: it was printed twice).
-	openCodeUncheckedReason = "initech cannot read an OpenCode input box yet: the message may still be in it, unsent"
+	// The CLI adds the instruction to peek once, after this reason.
+	openCodeUncheckedReason = "could not verify the message leaving the OpenCode input box"
 	noPTYVerdictReason      = "pane has no PTY"
 	// StuckInputDeferral is the deferral of a message held behind a pane that
 	// is not reading: the CLI prints it in place of the dialog's words.

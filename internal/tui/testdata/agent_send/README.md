@@ -1,4 +1,4 @@
-# Codex and agy send fixtures
+# Agent send fixtures
 
 The local frames come from isolated terminal sessions. The original Codex idle and update screens use Codex CLI 0.169.0. Files marked 0170 use 0.170.0 with GPT-6.2-Sol high. Its branch-first status line showed the branch, model, context used and weekly quota. The local agy screens use Antigravity CLI 1.5.11 with Gemini 4 Carbon (High).
 
@@ -23,3 +23,7 @@ The local agy task-shelf captures show an active queue above the input box and a
 The six next-tool frames follow two sends to a 75-column Codex 0.170.0 pane. Each set shows the working pane before the paste, the literal draft before Enter, and the native item after Enter. Codex wrapped the heading onto two lines and clipped the long item after three lines of text. Its weekly-limit notice sits immediately below the item. The short send returned an unconfirmed receipt on the original run and appeared in the transcript five seconds later. The long send reached the transcript within the confirmation window. The scratch directory name is masked.
 
 The agy 1.5.30 captures show the composer at 100 and 48 columns. A single 1,500-character paste shows only a numbered label (`fold`). Two adjacent pastes of 1,000 and 500 characters show one draft (`long`). One Enter produces the full user turn at 100 columns (`turn`). At 48 columns and 24 rows only the end of the message and the reply remain above the empty composer (`tail`). The captures omit account and workspace details.
+
+The OpenCode 2.5.x fixtures at about 47 columns and 61 rows show a fresh session, a working turn, an answered turn and three unsubmitted drafts on Gemini 4 Neon. The 32-column rewrap uses the same long draft. The remaining 32×24 and 80×32 fixtures come from detached OpenCode 2.5.1 sessions on Big Pickle. They show a fresh session, literal input, a seven-line paste, a scrolled draft and a working turn. The box shows the last 8, 10 or 20 rows of a tall draft without a scroll marker. The fixtures keep the composer and footer, with names and paths masked and unrelated screen content removed.
+
+The `auto-opencode` set covers the common OpenCode 2.5.1 launch with `--standalone --auto` at 32×24, 47×12 and 80×32. At each size the frames show the empty home box, a short draft, wrapped and scrolling text, folded pastes of one and seven lines, the commands menu, the literal draft before Enter, the working turn and the answer. At 47×12 the bottom of the home box disappears under longer drafts. The command menu covers part of the box at all three sizes.

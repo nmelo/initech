@@ -1,0 +1,15 @@
+   ┃
+   ┃  Ask anything… "Fix broken tests"
+   ┃
+   ┃  Build · Big Pickle OpenCode
+   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ~/xxx:xxxx                                shift+tab agents  ctrl+p commands
+
+
+
+
+
+
+
+
+                                                                         2.5.1

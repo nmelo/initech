@@ -1312,6 +1312,9 @@ func (p *Pane) sendText(text string, enter, hold bool, o sendOrigin) SendVerdict
 	if clean == "" && removed > 0 {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: onlyControlsReason(removed), Removed: removed}
 	}
+	if openCodeEmpty(p.AgentType(), clean, enter) {
+		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: openCodeEmptyReason, Removed: removed}
+	}
 	v := p.deliverClean(clean, enter, hold, o)
 	if v.Outcome == DeliveryNotDelivered && v.Reason == codexUnreadable {
 		v = p.waitForCodexComposer(clean, enter, o)
@@ -1678,6 +1681,9 @@ func (p *Pane) isCodexReadyForSend() bool {
 	if !alive {
 		return false
 	}
+	if agentType == config.AgentTypeOpenCode && p.openCodeFrame().box {
+		return true
+	}
 	if paneUsesCodexScreenActivity(agentType) {
 		// Codex's idle prompt animates, so the byte-silence gate below never
 		// opens for it and every direct send would wait out codexReadyTimeout
@@ -1710,7 +1716,10 @@ func (p *Pane) waitForCodexReady(timeout time.Duration) bool {
 		p.renderMu.Lock()
 		text := emulatorBottomTextBlocking(p.emu, p.emu.Height())
 		p.renderMu.Unlock()
-		if isCodexTrustPrompt(text) && !trustAccepted && p.hasPTY() {
+		if !trustAccepted && isCodexTrustPrompt(text) && p.hasPTY() {
+			if p.AgentType() == config.AgentTypeOpenCode {
+				return false
+			}
 			p.writeInput([]byte("\r"))
 			trustAccepted = true
 		}

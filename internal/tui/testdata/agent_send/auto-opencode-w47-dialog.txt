@@ -1,0 +1,8 @@
+     Search commands                   esc
+
+
+  ┃  Ask anything… "Fix a TODO in the codeb
+  ┃
+  ┃  Build auto · Big Pickle OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  …/xxx:x…  shift+tab agents  ctrl+p commands

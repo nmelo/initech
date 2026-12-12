@@ -1,0 +1,16 @@
+              Search commands                                  esc
+
+              Suggested
+          ┃   Switch model                                ctrl+x m
+              Connect an integration
+              Open settings
+
+   ┃          VCS
+   ┃  Ask     Open diff viewer
+   ┃
+   ┃  Buil    System
+   ╹▀▀▀▀▀▀    Usage statistics                                        ▀▀▀▀▀▀▀▀
+   ~/xxx:m                                                            commands
+
+
+                                                                         2.5.1

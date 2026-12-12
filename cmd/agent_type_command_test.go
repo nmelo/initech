@@ -36,6 +36,8 @@ func TestCommandOnlyAgentUsesItsExecutable(t *testing.T) {
 	for _, tc := range []struct{ program, explicit, want string }{
 		{"codex", "", "codex"}, {"agy", "", "generic"}, {"custom", "", "claude-code"},
 		{"agy", "opencode", "opencode"},
+		{"opencode", "", "opencode"}, {"opencode.exe", "", "opencode"},
+		{"opencode", "generic", "generic"}, {"my-opencode", "", "claude-code"},
 	} {
 		root := t.TempDir()
 		if err := os.Mkdir(filepath.Join(root, "seat"), 0700); err != nil {

@@ -1,0 +1,14 @@
+     Search commands    esc
+
+     Suggested
+ ┃   Switch model  ctrl+x m
+     Connect an integration
+     Open settings
+
+     VCS
+
+ ┃ Ask anything… "Fix broken t
+ ┃
+ ┃ auto Big Pickle
+ ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ ~/xxx:xxxx

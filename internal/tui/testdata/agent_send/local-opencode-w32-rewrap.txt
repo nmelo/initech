@@ -1,0 +1,16 @@
+ ┃
+ ┃ [from agent] lorem ipsum
+ ┃ dolor sit amet consectetur
+ ┃ adipiscing elit sed do
+ ┃ eiusmod tempor incididunt
+ ┃ ut labore et dolore magna
+ ┃ aliqua lorem ipsum dolor
+ ┃ sit amet consectetur
+ ┃ adipiscing elit sed do
+ ┃ eiusmod tempor incididunt
+ ┃ ut labore et dolore magna
+ ┃ aliqua end of the long line
+ ┃
+ ┃ Big Pickle
+ ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ ~/xxx:xxxx

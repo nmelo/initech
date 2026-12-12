@@ -259,6 +259,28 @@ func TestAgentSendCapturedStates(t *testing.T) {
 	expected["draft"] = append(expected["draft"], "local-grok-w40-draft", "local-grok-w40-wrap", "local-grok-w100-draft")
 	expected["dialog"] = append(expected["dialog"], "local-grok-w39-trust", "local-grok-w40-trust", "local-grok-w100-trust")
 	expected["unreadable"] = append(expected["unreadable"], "local-grok-w39-idle")
+	// OpenCode sends only use the composer state. Working and answered
+	// frames both show an empty box below the previous user turn.
+	for _, width := range []string{"32", "47", "80"} {
+		auto := "auto-opencode-w" + width + "-"
+		expected["idle"] = append(expected["idle"], auto+"idle", auto+"working", auto+"answered")
+		expected["dialog"] = append(expected["dialog"], auto+"dialog")
+		expected["draft"] = append(expected["draft"], auto+"short", auto+"before", auto+"fold", auto+"one")
+		// On a short home screen the draft can push the lower rule off screen.
+		state := "draft"
+		if width == "47" {
+			state = "unreadable"
+		}
+		expected[state] = append(expected[state], auto+"wrap", auto+"tail")
+		base := "local-opencode-w" + width + "-"
+		expected["idle"] = append(expected["idle"], base+"idle", base+"working")
+		expected["draft"] = append(expected["draft"], base+"tail")
+		if width != "47" {
+			expected["draft"] = append(expected["draft"], base+"draft", base+"fold")
+		}
+	}
+	expected["idle"] = append(expected["idle"], "local-opencode-w47-answered")
+	expected["draft"] = append(expected["draft"], "local-opencode-w47-short", "local-opencode-w47-long", "local-opencode-w32-rewrap")
 	files, err := filepath.Glob("testdata/agent_send/*.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -268,13 +290,16 @@ func TestAgentSendCapturedStates(t *testing.T) {
 		for _, name := range names {
 			n++
 			t.Run(name, func(t *testing.T) {
-				r := codexReader
-				if strings.Contains(name, "-agy") {
-					r = agyReader
-				} else if strings.Contains(name, "-grok-") {
-					r = grokReader
+				read := codexReader.read
+				switch {
+				case strings.Contains(name, "-agy"):
+					read = agyReader.read
+				case strings.Contains(name, "-grok-"):
+					read = grokReader.read
+				case strings.Contains(name, "-opencode-"):
+					read = readOpenCodeFrame
 				}
-				state := r.read(strings.Split(agentCapture(t, name), "\n"))
+				state := read(strings.Split(agentCapture(t, name), "\n"))
 				got := "unreadable"
 				switch {
 				case state.dialog:
@@ -599,8 +624,8 @@ func TestAgentSendUnsupportedCommandsKeepTheirVerdict(t *testing.T) {
 				p.cfg.Command = []string{"other", "agy"}
 				v := v69Send(t, tu, p.name, "message text", true)
 				got, _, _ := f.stream()
-				// OpenCode answers unconfirmed until initech reads its box
-				// (ini-rwci); a generic pane stays unchecked. Both are typed.
+				// An agy screen is unreadable to OpenCode. A generic pane
+				// stays unchecked. Both still get the text.
 				want := DeliveryUnchecked
 				if family == "opencode" {
 					want = DeliveryUnconfirmed

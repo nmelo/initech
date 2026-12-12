@@ -1,0 +1,9 @@
+   ┃
+   ┃  A short draft.
+   ┃
+   ┃  Build auto · No provider selected Connect a provider
+   ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ~/xxx                                     shift+tab agents  ctrl+p commands
+
+
+                                                                         2.5.1

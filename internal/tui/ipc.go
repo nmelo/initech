@@ -434,6 +434,10 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 				preflightRefusal = afterUnsupportedReason
 				return
 			}
+			if openCodeEmpty(lp.AgentType(), req.Text, req.Enter) {
+				preflightRefusal = openCodeEmptyReason
+				return
+			}
 			if preflightRefusal = slashPasteRefusal(lp.AgentType(), req.Text); preflightRefusal != "" {
 				return
 			}
@@ -609,7 +613,8 @@ func resumedSendReply(agent string, ahead int) IPCResponse {
 // natively, collapsing large pastes (>800 chars) to references.
 //
 // Raw PTY write (noBracketedPaste=true, for OpenCode and generic agents):
-// writes the message body directly to the PTY without bracketed paste markers.
+// writes the message body directly to the PTY. For OpenCode, protect tabs
+// and newlines in a message with paste markers and check the submit.
 //
 // Codex uses typeAgentMessage: bracketed paste, visible echo, separate Enter.
 // Older versions could turn a fast Enter after raw text into a newline.
@@ -693,7 +698,9 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	// draws no row of a scrolled box, so a message taller than one box row
 	// could only be left typed and unsent. It is refused before anything is
 	// typed; one that fits a box row types as today.
-	if !pane.noBracketedPaste && enter {
+	openCode := pane.AgentType() == config.AgentTypeOpenCode && enter
+	claudeSubmit := !openCode && !pane.noBracketedPaste && enter
+	if claudeSubmit {
 		if refusal := shortPaneRefusal(pane.Name(), text, pane); refusal != "" {
 			LogInfo("inject", "send refused: pane too short to confirm a long message", "pane", pane.Name(), "reason", refusal)
 			pane.mu.Lock()
@@ -714,17 +721,30 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	pane.settlePendingSubmit()
 	pane.untakenText = ""
 
+	rawBody := pane.noBracketedPaste && !(openCode && strings.ContainsAny(text, "\n\t"))
 	mode := "bracketed"
-	if pane.noBracketedPaste {
+	if rawBody {
 		mode = "raw"
 	}
 	LogDebug("inject", "send start", "pane", pane.Name(), "agent_type", pane.AgentType(), "mode", mode, "bytes", len(text), "enter", enter)
 	// Hold before the edit snapshot. A key queued during this paste
 	// invalidates a later repaint only once the key reaches the pane.
 	defer pane.holdOperatorInput()()
+	var before agentFrame
+	var keys uint64
+	if openCode {
+		if openCodeEmpty(pane.AgentType(), text, enter) {
+			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: openCodeEmptyReason}
+		}
+		keys = pane.operatorKeys.Load()
+		before = pane.openCodeFrame()
+		if before.dialog || (before.box && !before.free()) {
+			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "OpenCode has a draft or dialog open, nothing was typed"}
+		}
+	}
 	var paste *pendingSubmit
 	var draft string
-	if !pane.noBracketedPaste && enter {
+	if claudeSubmit {
 		paste = newPendingSubmit(text, mode, "")
 		paste.keysBeforePaste.Store(pane.operatorKeys.Load())
 		rows := emuRowsBlocking(pane.emu)
@@ -764,15 +784,8 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	// this guards against is an option picker and therefore HAS a glyph, so a
 	// glyph-free screen is not the dangerous state.
 	//
-	// SCOPED TO THE MEASURED FAMILY, chosen out loud rather than inherited. The
-	// echo behaviour the belt depends on was measured on Claude Code's
-	// bracketed-paste path and nowhere else. Codex, OpenCode and generic raw
-	// panes were NOT measured, and a precondition on unmeasured rendering is
-	// how a safety check becomes a delivery regression -- the specific harm AC
-	// item 2 of ini-zjhg forbids. Those families keep layer 1 (which covers
-	// codex-native confirm dialogs via the "enter to confirm" pattern) until
-	// someone measures their composers and widens this deliberately.
-	beltApplies := !pane.noBracketedPaste
+	// This check covers Claude's bracketed paste. OpenCode verifies its
+	// own echo in submitOpenCode. A generic raw send has no reader.
 	var tailBefore string
 	var hasComposer bool
 	if paste != nil {
@@ -783,7 +796,7 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	}
 
 	var wrote childWrite
-	if pane.noBracketedPaste {
+	if rawBody {
 		// Direct PTY write for text bytes, but route Enter through the emulator.
 		// The raw text path avoids the emulator's key-to-byte translation for the
 		// message body, which Codex can misinterpret. For the final submit key we
@@ -831,25 +844,23 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 		pane.untakenOperatorKey = paste.keysBeforePaste.Load()
 		return withholdSubmit(pane, paste, tailBefore, last)
 	}
-	if beltApplies && hasComposer {
+	if hasComposer {
 		if accepted, lastTail := composerAcceptedBody(pane, tailBefore, paste); !accepted {
 			return withhold(lastTail)
 		}
 	}
 
-	if pane.noBracketedPaste {
+	if openCode || pane.noBracketedPaste {
 		// Keep the raw path's paste delay for readers that group a fast
 		// Enter with the preceding text. Codex uses the agent path above.
 		time.Sleep(rawSubmitDelay.Get())
-		LogDebug("inject", "submit", "pane", pane.Name(), "mode", mode, "method", "pty-enter", "delay_ms", rawSubmitDelay.Get().Milliseconds())
-		LogInfo("inject", "submit sent, unconfirmed", "pane", pane.Name(), "mode", mode, "why", "no composer check for this agent type")
-		if config.IsCodexLikeAgentType(pane.AgentType()) && pane.submitKey != "ctrl+enter" {
-			pane.writeInput([]byte("\r"))
-			return rawSubmitVerdict(pane)
+		if openCode {
+			return pane.submitOpenCode(text, before, keys)
 		}
+		LogInfo("inject", "submit sent, unconfirmed", "pane", pane.Name(), "mode", mode, "why", "no composer check for this agent type")
 		sendSubmitKey(pane.emu, pane.submitKey)
 		pane.awaitEncodedInput() // No confirmation wait to put Enter ahead of released bytes.
-		return rawSubmitVerdict(pane)
+		return SendVerdict{Outcome: DeliveryUnchecked, Reason: uncheckedVerdictReason}
 	}
 
 	// Bracketed paste mode: wait for Claude Code's paste completion
@@ -870,17 +881,6 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	paste.withheldAt = time.Now()
 	paste.seenInBox, paste.census = sighting.wait()
 	return confirmAndRetrySubmit(pane, paste)
-}
-
-// rawSubmitVerdict is the verdict of a raw send whose Enter nothing checks:
-// unchecked, except OpenCode, which answers unconfirmed until initech reads
-// an OpenCode box (ini-rwci). Its sends were left typed and unsent while the
-// sender, reading exit 0, took them as delivered.
-func rawSubmitVerdict(pane *Pane) SendVerdict {
-	if pane.AgentType() == config.AgentTypeOpenCode {
-		return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: openCodeUncheckedReason}
-	}
-	return SendVerdict{Outcome: DeliveryUnchecked, Reason: uncheckedVerdictReason}
 }
 
 // submitConfirmWindow is how long the send path watches the composer after

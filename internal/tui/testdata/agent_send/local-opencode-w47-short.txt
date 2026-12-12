@@ -1,0 +1,7 @@
+  ┃
+  ┃  [from agent] a short test line, typed
+  ┃  and not sent
+  ┃
+  ┃  Build · Gemini 4 Neon
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  …/xxxxx…  shift+tab agents  ctrl+p commands

@@ -13,6 +13,8 @@ func resolvePaneBehavior(ov config.RoleOverride) (agentType string, noBracketedP
 		switch {
 		case program == "codex" || program == "codex.exe":
 			agentType = config.AgentTypeCodex
+		case program == "opencode" || program == "opencode.exe":
+			agentType = config.AgentTypeOpenCode
 		case program == "agy" || program == "agy.exe" || config.IsGrokCommand(ov.Command):
 			agentType = config.AgentTypeGeneric
 		}

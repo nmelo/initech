@@ -1,0 +1,16 @@
+ ┃
+ ┃  Reply with OK only.
+ ┃
+
+    OK
+
+    Build · Big Pickle · 375.0
+    tok/s
+
+
+ ┃
+ ┃
+ ┃
+ ┃ auto Big Pickle
+ ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ ~/xxx:xxxx          18.7K (9%)

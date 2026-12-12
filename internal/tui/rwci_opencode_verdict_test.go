@@ -7,9 +7,8 @@ import (
 	"github.com/nmelo/initech/internal/config"
 )
 
-// ini-rwci, interim: initech cannot yet read an OpenCode box, so a send to an
-// OpenCode pane answers unconfirmed (exit 1 at the CLI), never unchecked
-// (exit 0, read as delivered). A generic pane with no reader stays unchecked.
+// A Claude screen is unreadable to OpenCode (exit 2). A generic pane
+// without a reader remains unchecked (exit 0).
 func TestRawSend_OpenCodeIsUnconfirmed_GenericStaysUnchecked(t *testing.T) {
 	for _, tc := range []struct {
 		agentType string
