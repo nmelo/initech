@@ -126,15 +126,25 @@ func (p *Pane) withScreenWrite(fn func(e *vt.Emulator)) bool {
 // readScreenRows copies every row of the screen as text, one string per row,
 // empty cells as spaces. For use inside a withScreen/withEmulator region.
 func readScreenRows(e *vt.Emulator) []string {
+	return copyScreenRows(e, false)
+}
+
+// In a message, the empty continuation of a wide cell contributes no text.
+// Other consumers (including peek) expect one position per screen column.
+func copyScreenRows(e *vt.Emulator, message bool) []string {
 	cols, height := e.Width(), e.Height()
 	rows := make([]string, height)
 	buf := make([]rune, 0, cols)
 	for y := 0; y < height; y++ {
 		buf = buf[:0]
+		wideEnd := 0
 		for col := 0; col < cols; col++ {
 			cell := e.CellAt(col, y)
 			if cell != nil && cell.Content != "" {
 				buf = append(buf, []rune(cell.Content)...)
+				wideEnd = col + cell.Width
+			} else if message && col < wideEnd && cell != nil && cell.Width == 0 {
+				continue
 			} else {
 				buf = append(buf, ' ')
 			}
@@ -148,11 +158,21 @@ func readScreenRows(e *vt.Emulator) []string {
 // the pane's locks stayed held. A pane with no emulator (suspended) reads as
 // an empty screen, as it always has.
 func tryScreenRows(p *Pane) ([]string, bool) {
+	return tryRows(p, false)
+}
+
+// Use the same text for the draft, the delivered turn and a later manual Enter.
+func tryMessageRows(p *Pane) ([]string, bool) {
+	r := p.agentReader()
+	return tryRows(p, r == agyReader || r == codexReader)
+}
+
+func tryRows(p *Pane, message bool) ([]string, bool) {
 	if p == nil || p.emu == nil {
 		return nil, true
 	}
 	var rows []string
-	ok := p.withScreen(func(e *vt.Emulator) { rows = readScreenRows(e) })
+	ok := p.withScreen(func(e *vt.Emulator) { rows = copyScreenRows(e, message) })
 	return rows, ok
 }
 

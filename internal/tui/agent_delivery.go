@@ -29,7 +29,7 @@ func (p *Pane) agentFrameFrom(rows []string) agentFrame {
 }
 
 func (p *Pane) readAgentFrame() agentFrame {
-	rows, _ := tryScreenRows(p)
+	rows, _ := tryMessageRows(p)
 	frame := p.agentFrameFrom(rows)
 	if !frame.box && screenShowsModal(rows) {
 		frame.dialog = true
@@ -216,14 +216,27 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	proofText := newMessageProof(want)
 	seenQueued := proofText.queueIndex(r, before.queued) != -1
 	seenAbove := seenQueued || proofText.userTurn(r, before.transcript)
+	wide := (r == agyReader || r == codexReader) && hasWideGlyph(want)
 	// A scrolled Codex echo hides the start of the paste. Only rely on
 	// the visible suffix when this paste alone could have filled the box.
 	ours := func(f agentFrame) bool {
-		if !f.codexScrolled {
-			return f.matchesDraft(want)
+		if f.codexScrolled && (!before.box || before.draft != "" || keys != p.operatorKeys.Load() ||
+			utf8.RuneCountInString(strings.Join(f.draftRows, "")) < 12) {
+			return false
 		}
-		return before.box && before.draft == "" && keys == p.operatorKeys.Load() &&
-			utf8.RuneCountInString(strings.Join(f.draftRows, "")) >= 12 && matchesDisplayTail(f.draftRows, want)
+		if wide {
+			if f.draft == "" {
+				return false
+			}
+			if f.codexScrolled || f.draftHidden > 0 {
+				return matchesRowTail(f.paddedRows, want, r.matchesUntakenDraft)
+			}
+			return r.matchesUntakenDraft(f.paddedRows, want)
+		}
+		if f.codexScrolled {
+			return matchesDisplayTail(f.draftRows, want)
+		}
+		return f.matchesDraft(want)
 	}
 	var beforeEnter agentFrame
 	deadline := time.Now().Add(submitConfirmWindow)
@@ -242,6 +255,13 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 			return p.leaveAgyMenu(text, want, start)
 		}
 		if (frame.box && frame.busy != before.busy) || frame.dialog || p.isClosing() || !time.Now().Before(deadline) {
+			// No Enter went out. Report a retained draft only while the
+			// same box still shows text and no operator key intervened.
+			if wide && frame.box && frame.draft != "" && !frame.dialog && frame.busy == before.busy &&
+				!p.dialogLatched() && !p.isClosing() && keys == p.operatorKeys.Load() &&
+				(joinedEmoji(want) || r.outsideMargin(frame.paddedRows)) {
+				return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text is in %s's box", p.name)}
+			}
 			return p.unknownAgentSend(start)
 		}
 		time.Sleep(composerEchoPoll)
@@ -367,6 +387,14 @@ func (p *Pane) awaitAgentFrame(want func(agentFrame) bool) (agentFrame, bool) {
 		}
 		time.Sleep(composerEchoPoll)
 	}
+}
+
+// Family sequences, regional indicator pairs and skin tones can render
+// differently across tools. Never guess at the missing parts of an echo.
+func joinedEmoji(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool {
+		return r == '\u200d' || (r >= '🇦' && r <= '🇿') || (r >= '🏻' && r <= '🏿')
+	})
 }
 
 // Wraps split words or replace inter-word space with a row boundary.

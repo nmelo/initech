@@ -46,6 +46,7 @@ needs a retry), prints one line and exits with:
      (one reason: a message to a Claude Code agent that begins with "/" and
      is longer than 800 characters, or more than 3 lines, would paste rather
      than run as a command, so it is refused before anything is typed)
+  1  not submitted: your text is in <agent>'s box
   1  not submitted: too short to prove it is ours; your text is in <agent>'s box, peek <agent>
   2  submit withheld, awaiting composer repaint: not confirmed; peek <agent>; receipt <id>
   2  could not confirm delivery to <agent>: <reason>; peek the pane

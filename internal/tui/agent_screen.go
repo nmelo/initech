@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/nmelo/initech/internal/config"
 )
 
@@ -49,6 +50,7 @@ type agentFrame struct {
 	draft         string
 	draftRows     []string
 	visibleRows   []string // draft without the prompt and padding, preserving indentation
+	paddedRows    []string // right padding distinguishes a wrap from a break in the draft
 	codexScrolled bool     // ↑ at the right edge of Codex’s prompt row
 	draftHidden   int      // rows of the draft agy scrolled above its box ("↑ N more lines")
 	queued        []string
@@ -64,9 +66,10 @@ type agentFrame struct {
 
 func (f agentFrame) free() bool { return f.box && !f.busy && !f.dialog && f.draft == "" }
 
-// A manual Enter needs the exact visible rows. Keep the send reader's
-// trimmed rows and flattened text for its echo, scroll and hint checks.
+// Preserve the original rows for exact comparisons. A blank in the last
+// column can only be judged once we know what starts the next row.
 func (f *agentFrame) setDraft(rows []string) {
+	f.paddedRows = slices.Clone(rows)
 	f.visibleRows = make([]string, len(rows))
 	for i, row := range rows {
 		f.visibleRows[i] = strings.TrimRight(row, " ")
@@ -253,6 +256,9 @@ func readCodexFrame(rows []string, bottomBlank bool) agentFrame {
 	}
 	row := strings.TrimPrefix(stripBraille(rows[i]), codexComposerPrefix)
 	row, scrolled := strings.CutSuffix(row, "↑")
+	if scrolled {
+		row += " " // the scroll marker occupies the right margin
+	}
 	box := []string{strings.TrimPrefix(row, " ")}
 	for _, line := range rows[i+1 : end] {
 		box = append(box, strings.TrimPrefix(stripBraille(line), "  "))
@@ -565,10 +571,14 @@ var agyScrolledMarker = regexp.MustCompile(`^↑ (\d+) more lines?$`)
 // start inside such a word, its first half on the hidden row above (qa2,
 // ini-rwci).
 func matchesDisplayTail(rows []string, body string) bool {
+	return matchesRowTail(rows, body, matchesDisplayRows)
+}
+
+func matchesRowTail(rows []string, body string, matches func([]string, string) bool) bool {
 	body = strings.TrimSpace(body)
 	first := ""
 	for _, row := range rows {
-		if t := strings.TrimSpace(row); t != "" {
+		if t := strings.TrimRight(row, " "); t != "" {
 			first = t
 			break
 		}
@@ -584,9 +594,57 @@ func matchesDisplayTail(rows []string, body string) bool {
 			return false
 		}
 		i += j
-		if matchesDisplayRows(rows, body[i:]) {
+		if matches(rows, body[i:]) {
 			return true
 		}
+	}
+	return false
+}
+
+// Measured at 32, 47, 80 and 100 columns. The two-column prompt is
+// already stripped. Both tools reserve one more column on the right.
+const (
+	agy1530RightMargin    = 1
+	codex01773RightMargin = 1
+)
+
+func (r agentReader) draftMargin() int {
+	switch r {
+	case agyReader:
+		return agy1530RightMargin
+	case codexReader:
+		return codex01773RightMargin
+	}
+	return 0
+}
+
+func (r agentReader) outsideMargin(rows []string) bool {
+	margin := r.draftMargin()
+	for _, row := range rows {
+		if len(row)-len(strings.TrimRight(row, " ")) < margin {
+			return true
+		}
+	}
+	return false
+}
+
+// Use the terminal's grapheme widths, including variation selectors.
+func startsWide(s string) bool {
+	_, width := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+	return width > 1
+}
+
+func hasWideGlyph(s string) bool {
+	for len(s) > 0 {
+		if s[0] < utf8.RuneSelf {
+			s = s[1:]
+			continue
+		}
+		cluster, width := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+		if width > 1 {
+			return true
+		}
+		s = s[len(cluster):]
 	}
 	return false
 }

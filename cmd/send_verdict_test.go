@@ -57,6 +57,8 @@ func TestSendVerdict_EachVerdictPrintsItsLineAndExitStatus(t *testing.T) {
 			"not delivered to eng1: Enter not taken twice; the text is still in the composer", 1},
 		{"withheld receipt", "eng1", tui.IPCResponse{OK: true, Delivery: tui.DeliveryUnconfirmed, Data: "submit withheld, awaiting composer repaint (receipt R7)"},
 			"submit withheld, awaiting composer repaint: not confirmed; peek eng1; receipt R7", 2},
+		{"joined emoji retained", "eng1", tui.IPCResponse{Error: "not submitted: your text is in eng1's box", Delivery: tui.DeliveryNotDelivered},
+			"not submitted: your text is in eng1's box", 1},
 		{"short withheld", "eng1", tui.IPCResponse{Error: "not submitted: too short to prove it is ours; your text is in eng1's box, peek eng1", Delivery: tui.DeliveryNotDelivered},
 			"not submitted: too short to prove it is ours; your text is in eng1's box, peek eng1", 1},
 		{"could not confirm", "eng1", tui.IPCResponse{OK: true, Delivery: tui.DeliveryUnconfirmed, Data: "no composer visible"},

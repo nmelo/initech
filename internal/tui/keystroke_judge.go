@@ -135,7 +135,7 @@ func keystrokeClassifyRows(p *Pane, rows []string) keystrokeScreenRead {
 			if f.draft == "" {
 				return keystrokeScreenRead{kind: kindComposer}
 			}
-			return keystrokeScreenRead{kind: kindComposer, draft: f.visibleRows}
+			return keystrokeScreenRead{kind: kindComposer, draft: f.paddedRows}
 		}
 		return keystrokeScreenRead{kind: kindUnknown}
 	}
@@ -247,20 +247,40 @@ func (s keystrokeScreenRead) ownsUntakenText(p *Pane) bool {
 	if p.agentReader() == noAgentReader && (s.held == nil || s.held.fromUnknown || !time.Now().Before(s.held.deadline)) {
 		return false
 	}
-	return matchesUntakenDraft(s.draft, p.untakenText)
+	return p.agentReader().matchesUntakenDraft(s.draft, p.untakenText)
 }
 
 // A display row may end mid-word or lose spaces in the terminal's padding.
 // A real newline must end a row, and an empty row needs a real newline.
 // The final row must exhaust the original body exactly.
-func matchesUntakenDraft(rows []string, body string) bool {
-	for i, row := range rows {
+func (r agentReader) matchesUntakenDraft(rows []string, body string) bool {
+	wide := (r == agyReader || r == codexReader) && hasWideGlyph(body)
+	if wide && r.outsideMargin(rows) {
+		return false
+	}
+	for i, padded := range rows {
+		row := strings.TrimRight(padded, " ")
 		rest, ok := strings.CutPrefix(body, row)
 		if !ok {
 			return false
 		}
 		if i == len(rows)-1 {
 			return rest == ""
+		}
+		if wide {
+			free := len(padded) - len(row) - r.draftMargin()
+			// Only a full row can split a word, unless the next glyph
+			// needs two cells and only one is available.
+			if free > 0 && !strings.HasPrefix(rest, " ") && !strings.HasPrefix(rest, "\n") &&
+				!(free == 1 && startsWide(rows[i+1])) {
+				return false
+			}
+			// Antigravity can carry a space onto the next row. If it is
+			// visible there, compare it with the body on that row.
+			if free == 0 && strings.HasPrefix(rest, " ") && strings.HasPrefix(rows[i+1], " ") {
+				body = rest
+				continue
+			}
 		}
 		rest = strings.TrimLeft(rest, " ")
 		rest, hardBreak := strings.CutPrefix(rest, "\n")

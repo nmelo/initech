@@ -161,7 +161,7 @@ func keystrokeTrustReason(rows []string, key string) string {
 func keystrokeScreen(p *Pane) ([]string, bool) {
 	deadline := time.Now().Add(keystrokeScreenBudget)
 	for {
-		if rows, ok := tryScreenRows(p); ok {
+		if rows, ok := tryMessageRows(p); ok {
 			return rows, true
 		}
 		if !time.Now().Before(deadline) {
