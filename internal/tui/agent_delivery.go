@@ -274,6 +274,9 @@ func (p *Pane) drainAgentQueue() {
 		if available && f.free() && !p.dialogLatched() && !p.inputWedged() {
 			v = p.typeAgentMessage(m.Text, m.Enter, f)
 		}
+		// Publish the verdict before waking withdrawals. A deferred write
+		// leaves the receipt held and restores the queue under mu below.
+		p.settleReceipt(m, v)
 		p.mu.Lock()
 		close(p.agentReleaseDone)
 		p.agentReleaseDone = nil
@@ -288,7 +291,6 @@ func (p *Pane) drainAgentQueue() {
 		p.mu.Unlock()
 		p.heldChanged()
 		p.sendMu.Unlock()
-		p.settleReceipt(m, v) // typed, or dropped when refused (ini-yjcy)
 		line := "delivered to " + p.name
 		if v.Outcome != DeliveryDelivered {
 			line = v.Reason
@@ -334,20 +336,32 @@ func (p *Pane) withdrawReceipt(id, from string) (string, error) {
 			return "", fmt.Errorf("receipt %s belongs to another sender", id)
 		}
 		p.messageQueue = append(p.messageQueue[:i], p.messageQueue[i+1:]...)
+		// A second withdrawal can run as soon as we release mu.
+		p.noteReceipt(m, ReceiptWithdrawn)
 		p.mu.Unlock()
 		p.heldChanged()
-		p.noteReceipt(m, ReceiptWithdrawn)
 		return "withdrawn: " + id, nil
 	}
 	p.mu.Unlock()
-	r := p.book().state(p.name, id)
-	if r.State == ReceiptTyped {
-		if owner := r.From; owner != "" && !sameSender(owner, from) {
-			return "", fmt.Errorf("receipt %s belongs to another sender", id)
-		}
-		return "", fmt.Errorf("receipt %s was already typed", id)
+	r, ok := p.book().lookup(p.name, id)
+	if !ok {
+		return "", fmt.Errorf("unknown receipt %s", id)
 	}
-	return "", fmt.Errorf("unknown receipt %s", id)
+	if r.From != "" && !sameSender(r.From, from) {
+		return "", fmt.Errorf("receipt %s belongs to another sender", id)
+	}
+	switch r.State {
+	case ReceiptTyped:
+		return "", fmt.Errorf("receipt %s was already typed, cannot withdraw", id)
+	case ReceiptWithdrawn:
+		return "", fmt.Errorf("receipt %s was already withdrawn", id)
+	case ReceiptDropped:
+		return "", fmt.Errorf("not delivered: the release was refused (%s), nothing to withdraw", r.Why)
+	case ReceiptHeld:
+		return "", fmt.Errorf("receipt %s is being released, cannot withdraw", id)
+	default:
+		return "", fmt.Errorf("receipt %s delivery is unconfirmed, cannot withdraw", id)
+	}
 }
 
 func newAgentReceipt() string { return rand.Text() }

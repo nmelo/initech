@@ -311,7 +311,7 @@ func TestAgentSendHeldReceiptAndRelease(t *testing.T) {
 				if v := call("withdraw", ids[1], "eng1"); !v.OK || v.Data != "withdrawn: "+ids[1] {
 					t.Fatalf("withdrawal: %+v", v)
 				}
-				if v := call("withdraw", ids[1], "eng1"); v.OK || !strings.Contains(v.Error, "unknown") {
+				if v := call("withdraw", ids[1], "eng1"); v.OK || !strings.Contains(v.Error, "already withdrawn") {
 					t.Fatalf("duplicate withdrawal: %+v", v)
 				}
 				if writes, _, _ := f.stream(); writes != "" {
@@ -418,9 +418,20 @@ func TestAgentSendRestoredReceiptAndMissingFile(t *testing.T) {
 // Pause the writer at the first byte after the drain has claimed the receipt.
 // A withdrawal during this interval must not report success.
 func TestAgentSendWithdrawDuringRelease(t *testing.T) {
+	t.Run("typed", func(t *testing.T) {
+		withdrawDuringRelease(t, true, "already typed, cannot withdraw")
+	})
+	t.Run("refused", func(t *testing.T) {
+		withdrawDuringRelease(t, false, "not delivered: the release was refused (Enter not taken; the text is still in the composer), nothing to withdraw")
+	})
+}
+
+func withdrawDuringRelease(t *testing.T, takesEnter bool, want string) {
+	t.Helper()
 	sendBubble(t, func(t *testing.T) {
 		idle := agentCapture(t, "local-agy-1511-idle")
 		_, p, f := agentCaptureRig(t, "generic", agentCapture(t, "local-agy-1511-busy"))
+		f.takes = func(int) bool { return takesEnter }
 		const msg = "Receipt release interleave"
 		v := p.SendTextVerdictFrom(msg, true, sendOrigin{From: "owner", After: true})
 		_, id, ok := strings.Cut(v.Reason, "(receipt ")
@@ -440,6 +451,16 @@ func TestAgentSendWithdrawDuringRelease(t *testing.T) {
 			}
 			return draw(frame)
 		}
+		// Hold the final queue save open until the waiter answers. This
+		// forces a withdrawal between announcing completion and any work
+		// the drain leaves until after the save.
+		empty, finish := make(chan struct{}), make(chan struct{})
+		p.heldHook = func(p *Pane) {
+			if len(p.heldSnapshot()) == 0 {
+				close(empty)
+				<-finish
+			}
+		}
 		go func() { defer close(done); p.drainAgentQueue() }()
 		<-seen
 		answer := make(chan error, 1)
@@ -447,15 +468,18 @@ func TestAgentSendWithdrawDuringRelease(t *testing.T) {
 		synctest.Wait()
 		select {
 		case err := <-answer:
+			close(finish)
 			close(resume)
 			<-done
 			t.Fatalf("withdrawal returned before the write completed: %v", err)
 		default:
 		}
 		close(resume)
-		<-done
+		<-empty
 		err := <-answer
-		if err == nil || !strings.Contains(err.Error(), "already typed") {
+		close(finish)
+		<-done
+		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("withdraw in flight: %v", err)
 		}
 		got, _, _ := f.stream()
@@ -463,6 +487,52 @@ func TestAgentSendWithdrawDuringRelease(t *testing.T) {
 			t.Fatalf("release typed %q", got)
 		}
 	})
+}
+
+func TestAgentSendDuplicateDuringWithdrawal(t *testing.T) {
+	p := &Pane{name: "seat", receipts: newReceiptBook()}
+	p.messageQueue = []QueuedMessage{{Receipt: "mine", From: "owner"}}
+	// A second call can arrive while the first is saving the empty queue.
+	var duplicate IPCResponse
+	p.heldHook = func(p *Pane) { duplicate = p.receiptReply("mine", "owner") }
+	if v := p.receiptReply("mine", "owner"); !v.OK || v.Data != "withdrawn: mine" {
+		t.Fatalf("first withdrawal: %+v", v)
+	}
+	if duplicate.OK || !strings.Contains(duplicate.Error, "already withdrawn") {
+		t.Fatalf("second withdrawal during save: %+v", duplicate)
+	}
+}
+
+func TestAgentSendWithdrawalAnswers(t *testing.T) {
+	p := &Pane{name: "seat"}
+	book, now := fakeBook(p, time.Unix(1000, 0))
+	for _, tc := range []struct{ state, want string }{
+		{ReceiptTyped, "already typed, cannot withdraw"},
+		{ReceiptDropped, "not delivered: the release was refused (Enter not taken), nothing to withdraw"},
+		{ReceiptWithdrawn, "already withdrawn"},
+		{ReceiptUnknown, "delivery is unconfirmed"},
+		{ReceiptHeld, "being released"},
+	} {
+		id := "id-" + tc.state
+		book.set(p.name, id, "owner", heldKindAgent, tc.state, "Enter not taken", *now)
+		if v := p.receiptReply(id, "other"); v.OK || v.Error != "receipt "+id+" belongs to another sender" {
+			t.Errorf("%s disclosed to another sender: %+v", tc.state, v)
+		}
+		if v := p.receiptReply(id, "owner"); v.OK || !strings.Contains(v.Error, tc.want) {
+			t.Errorf("%s: got %+v, want %q", tc.state, v, tc.want)
+		}
+	}
+	for i := range maxEndedReceipts {
+		book.set(p.name, fmt.Sprint(i), "owner", heldKindAgent, ReceiptTyped, "", *now)
+	}
+	for _, id := range []string{"never-issued", "id-typed"} {
+		if v := p.receiptReply(id, "owner"); v.OK || v.Error != "unknown receipt "+id {
+			t.Errorf("absent %q: %+v", id, v)
+		}
+	}
+	if v := p.receiptReply("", "owner"); v.OK || !strings.Contains(v.Error, "required") {
+		t.Errorf("empty id: %+v", v)
+	}
 }
 
 func TestAgentSendNativeQueueIsNotDelivery(t *testing.T) {

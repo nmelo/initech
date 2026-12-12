@@ -120,12 +120,19 @@ func (p *Pane) book() *receiptBook {
 // state returns a copy of the receipt's state, or unknown for an id the book
 // does not hold.
 func (b *receiptBook) state(pane, id string) ReceiptState {
+	r, _ := b.lookup(pane, id)
+	return r
+}
+
+// lookup distinguishes a receipt restored mid-write (known id, unknown
+// delivery) from a missing receipt. Watches treat both as unknown.
+func (b *receiptBook) lookup(pane, id string) (ReceiptState, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if r, ok := b.byID[id]; ok && (pane == "" || r.Pane == pane) {
-		return *r
+		return *r, true
 	}
-	return ReceiptState{Pane: pane, ID: id, State: ReceiptUnknown}
+	return ReceiptState{Pane: pane, ID: id, State: ReceiptUnknown}, false
 }
 
 // set records a receipt's state and returns the new value, and whether it
