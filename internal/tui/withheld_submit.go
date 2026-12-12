@@ -8,6 +8,29 @@ import (
 	"unicode/utf8"
 )
 
+// Claude puts its own hint in an otherwise empty composer. Only a
+// complete hint counts. Any additional text can be an operator draft.
+func submitHasDraft(text string) bool {
+	if text == "" || text == queuedMessagesHint {
+		return false
+	}
+	suggestion, ok := strings.CutPrefix(text, `Try "`)
+	return !ok || !strings.HasSuffix(suggestion, `"`) || strings.Count(suggestion, `"`) != 1
+}
+
+// With no borders the prompt can be followed immediately by a footer.
+// Require the entire changed prompt row, including anything before or
+// after the paste. A visible border means we must use the whole box.
+func (ps *pendingSubmit) unframedEcho(rows []string) bool {
+	top, span := composerSpan(rows)
+	if len(span) == 0 || !isComposerPromptRow(span[0]) || isRegionRule(span[len(span)-1]) ||
+		(top > 0 && strings.HasPrefix(strings.TrimSpace(rows[top-1]), "─")) {
+		return false
+	}
+	echo := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(span[0]), "❯"))
+	return echo != ps.tailAtWithhold && ps.bodyFlat != "" && stripSpace(echo) == ps.bodyFlat
+}
+
 // submitBox reads a single frame, excluding the transcript and footer.
 // Recent Claude versions mark internal scrolling explicitly.
 func submitBox(rows []string) (text string, scrolled bool) {
@@ -49,6 +72,10 @@ func (ps *pendingSubmit) provesSubmit(p *Pane, rows []string, first bool) bool {
 	run := stripSpace(text)
 	if run == "" {
 		return false
+	}
+	// Never use the prompt alone for a late Enter.
+	if first && !scrolled && run != ps.bodyFlat && ps.unframedEcho(rows) {
+		return true
 	}
 	if marker := collapsedPaste.FindStringSubmatch(text); marker != nil {
 		// The count belongs to one paste only. Dropping a prefix, a second

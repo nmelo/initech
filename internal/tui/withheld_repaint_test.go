@@ -181,6 +181,52 @@ func TestShortWithheldRefusesWithoutAWatch(t *testing.T) {
 	})
 }
 
+func TestWithheldVisibleProofFloor(t *testing.T) {
+	for _, invisible := range []string{"\u0301", "\u200b"} {
+		t.Run(fmt.Sprintf("%U", []rune(invisible)[0]), func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				p, f, _ := delayedComposer(t, "abcdefghijk"+invisible)
+				v := pkinSend(p, f.body)
+				if v.Outcome != DeliveryNotDelivered || v.Receipt != "" || !strings.Contains(v.Reason, "too short") ||
+					xl9Pending(p) != nil || f.enters.Load() != 0 {
+					t.Fatalf("11 visible letters started a watch: %+v", v)
+				}
+			})
+		})
+	}
+}
+
+func TestWithheldHintAndFrameGuards(t *testing.T) {
+	for _, draft := range []string{queuedMessagesHint + " draft", `Try "write a test" first`, "Try this"} {
+		t.Run(draft, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				f := &pkinFake{body: firstEnterBody, shows: firstEnterScroll(49), takes: func(int) bool { return true }}
+				p, _ := pkinSendRigSized(t, f, 49, 15)
+				f.paint("❯ " + draft)
+				checkFirstEnter(t, p, f, 0)
+				p.maybeRetryWithheldSubmit()
+				synctest.Wait()
+				if f.enters.Load() != 0 {
+					t.Fatalf("submitted over an earlier draft %q", draft)
+				}
+			})
+		})
+	}
+	sendBubble(t, func(t *testing.T) {
+		p, f, _ := delayedComposer(t, "Reply with just RAVEN.")
+		v := pkinSend(p, f.body)
+		if v.Receipt == "" {
+			t.Fatal("missing withheld receipt")
+		}
+		p.emu.Write([]byte("\x1b[2J\x1b[H❯ " + f.body + "\r\n  other text"))
+		p.maybeRetryWithheldSubmit()
+		synctest.Wait()
+		if f.enters.Load() != 0 {
+			t.Fatal("unframed prompt authorized a late Enter over other text")
+		}
+	})
+}
+
 func TestWithheldQuietDeadlineOutsideReceiptAndFailedSuper(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		logs := captureLogs(t)

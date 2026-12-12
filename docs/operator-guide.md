@@ -799,7 +799,11 @@ and is delivered. Nor is an agent still starting: the send answers `held for <ag
 - A held message that cannot be delivered (the agent's process exited, the agent was removed, or a dialog stayed open for 10 minutes) is reported as `NOT delivered (...)` in a toast and the event log, with how long it waited. Re-send it.
 - Restarting an agent (`initech restart <agent>`, or restart from the command bar or the `top` modal) carries the messages waiting for it to the new process, which receives them once it is ready; `initech restart` says how many it carried. If the new process cannot start, the messages stay where they were and are reported as stranded.
 
-A late Enter requires the message alone in the box and at least 12 non-space characters.
+Claude's `Press up to edit queued messages` and `Try "…"` hints count as an empty box before
+a paste. If the box borders disappear, the first Enter can use the message echoed on the
+prompt row alone. A late Enter requires the message alone in the box and at least 12 visible
+non-space characters. Initech ignores combining marks and zero-width spaces when matching
+screen text and counting these characters. The message itself keeps them.
 A scrolled box must show one continuous suffix through the last character, with at least 12
 non-space characters visible and no draft before the paste. A collapsed paste must be the
 only thing in the box, must be new, and must match the size rules below. Initech checks these

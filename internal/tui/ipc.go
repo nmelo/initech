@@ -704,7 +704,7 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 		paste = newPendingSubmit(text, mode, "")
 		paste.keysBeforePaste.Store(pane.operatorKeys.Load())
 		before, _ := submitBox(emuRowsBlocking(pane.emu))
-		paste.hadDraft = before != ""
+		paste.hadDraft = submitHasDraft(before)
 	}
 	// Stash any partially typed input before injecting so that the incoming
 	// message doesn't corrupt text the user was composing (ini-gd0). Codex/raw
@@ -746,7 +746,7 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	beltApplies := !pane.noBracketedPaste
 	tailBefore, hasComposer := composerTail(pane)
 	if paste != nil {
-		paste.hadDraft = paste.hadDraft || !hasComposer || tailBefore != ""
+		paste.hadDraft = paste.hadDraft || !hasComposer || submitHasDraft(tailBefore)
 	}
 
 	var wrote childWrite
@@ -2621,11 +2621,12 @@ func boxHoldsOnlyBody(rows []string, bodyFlat string) bool {
 	return text != "" && strings.Contains(bodyFlat, text)
 }
 
-// stripSpace removes every whitespace rune, so a comparison cannot depend on
-// where a terminal chose to wrap.
+// Compare only visible runes on both sides. Line wrapping consumes spaces,
+// and the emulator's cell text can omit combining marks and zero-width
+// spaces. None of these count toward the proof floor. The paste is unchanged.
 func stripSpace(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
+		if unicode.IsSpace(r) || r == '\u200b' || unicode.Is(unicode.Mn, r) {
 			return -1
 		}
 		return r
