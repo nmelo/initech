@@ -195,9 +195,8 @@ func (rp *RemotePane) SetVisible(v bool) {
 	rp.visible = v
 }
 
-// FleetIdx implements fleetNumbered: the position window 1 listed this agent
-// at in hello_ok, which is window 1's pane creation order -- the same sequence
-// window 1's own modal numbers by. -1 when the server predates the ordering.
+// FleetIdx is the position served by window 1, initially from hello_ok
+// and then from agent_order. A pane without a number returns -1.
 func (rp *RemotePane) FleetIdx() int { return rp.fleetNum - 1 }
 
 func (rp *RemotePane) IsAlive() bool {

@@ -52,8 +52,16 @@ type DaemonConfig struct {
 type Daemon struct {
 	// held writes the daemon's own held file (.initech/held-serve.yaml), so
 	// mail held for its agents survives its restart (ini-8rkg).
-	held       *heldWriter
-	strips     *stripBook // a serve daemon's list strips; nil in the window server
+	held   *heldWriter
+	strips *stripBook // a serve daemon's list strips; nil in the window server
+
+	// orderMu protects the last order, its sender and the control streams
+	// that finished replay. No writes to the network while holding orderMu.
+	orderMu      sync.Mutex
+	agentOrder   []string
+	orderKick    chan struct{}
+	orderClients map[net.Conn]*sync.Mutex
+
 	authority  *AuthorityIdentity
 	panes      []*Pane
 	panesMu    sync.Mutex            // Protects panes/ringBufs/multiSinks for hot-add/remove via control commands.
@@ -394,6 +402,7 @@ type ControlResp struct {
 	WaitingState
 	Name  string   `json:"name,omitempty"`  // Agent name for stream_added / agent_status / strip.
 	Items []string `json:"items,omitempty"` // strip: the agent's list strip, in order; none clears it.
+	Names []string `json:"names,omitempty"` // agent_order: window 1's agent names in its overlay order.
 	Beads []string `json:"beads,omitempty"` // All beads an agent holds (ini-9ka.11 agent_status).
 	// Suspended rides agent_status: a parked agent must read as parked in
 	// every window, not only the one that parked it (2026-08-15).
@@ -1093,6 +1102,7 @@ func (d *Daemon) handleConnection(conn net.Conn) {
 	stripMu := d.clientCtrlMu[hello.PeerName]
 	d.sessionsMu.Unlock()
 	d.sendStrips(ctrl, stripMu)
+	defer d.subscribeAgentOrder(ctrl, stripMu)()
 
 	// NOW tell the TUI a window attached -- after replay_done, i.e. after the
 	// whole positional preamble (hello_ok, stream_map, replay_start,

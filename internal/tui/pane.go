@@ -168,19 +168,9 @@ type PaneView interface {
 	Close()
 }
 
-// paneKey returns a unique identifier for a PaneView. Local panes use their
-// bare name ("eng1"). Remote panes include the host prefix ("workbench:eng1").
-// This prevents name collisions when a local pane and remote pane share an
-// agent name (e.g. both have "eng1").
-// fleetNumbered is implemented by panes that carry a fleet-canonical number
-// (ini-6m4). The agents modal displays THIS number, not the pane's position in
-// t.panes: positions are per-window state (each window applies its own saved
-// order), so numbering by position gave two windows two numberings for the
-// same fleet, and grab-by-number would have acted on different agents per
-// window. The canonical order is window 1's pane creation order -- which the
-// window server snapshots BEFORE layout reordering and serves to viewers as
-// the ordered hello_ok agent list, so both sides can number from the same
-// sequence without a wire change.
+// fleetNumbered carries the position in window 1's agents grid. A viewer
+// can arrange its panes differently, so it starts with the hello_ok numbers
+// and uses window 1's agent_order as soon as it arrives.
 type fleetNumbered interface {
 	FleetIdx() int
 }
@@ -199,8 +189,8 @@ func fleetIdxOf(p PaneView, localIdx int) int {
 // FleetIdx implements fleetNumbered. Negative means never stamped.
 func (p *Pane) FleetIdx() int { return p.fleetNum - 1 }
 
-// SetFleetIdx stamps the fleet-canonical number. Called once per pane, on the
-// main goroutine, at session start (creation order) or hot-add.
+// SetFleetIdx stamps an agent's number on the main goroutine at startup,
+// on hot-add and whenever the agents grid is reordered.
 func (p *Pane) SetFleetIdx(i int) { p.fleetNum = i + 1 }
 
 // agentKey is THE ONE NAMED TRANSLATION EDGE (ini-yc03): the single place a

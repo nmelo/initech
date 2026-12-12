@@ -39,6 +39,7 @@ func (t *TUI) overlayOrder() []int {
 // was on. Main goroutine.
 func (t *TUI) applyOverlayOrder() {
 	if len(t.panes) == 0 {
+		t.publishAgentOrder()
 		return
 	}
 	var selected string
@@ -61,6 +62,7 @@ func (t *TUI) applyOverlayOrder() {
 			n++
 		}
 	}
+	t.publishAgentOrder()
 }
 
 // paneNumber is the 0-based number of panes[idx]: its stamp, or for a pane
