@@ -1,0 +1,14 @@
+ /work/sample
+
+
+Do you trust the contents of this direct
+/work/sample
+
+     Yes, proceed                 y
+     No, quit                     n
+
+
+
+
+
+            Grok Build  1.0.92 [stable]

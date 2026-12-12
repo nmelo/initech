@@ -1,0 +1,20 @@
+ main… 27k / 256k │ [Dashboard]
+    Reply only AZURE. Use no tools.              09:00 AM
+
+    AZURE                                        09:00 AM
+
+    Worked for 2.8s
+
+    Reply with the word IVORY only. Use no       09:00 AM
+    tools.
+
+    IVORY                                        09:00 AM
+
+    Worked for 2.3s
+
+
+
+ ╭────────────────────────────────────────────────────────╮
+ │ ❯                                                      │
+ ╰──────────────────────── Grok 4.7 (high) · auto-review ─╯
+ Ctrl+x:shortcuts

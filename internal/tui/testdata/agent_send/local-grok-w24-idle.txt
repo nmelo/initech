@@ -1,0 +1,12 @@
+ main sand… [Dashboard]
+    Use no
+    tools.
+
+    IVORY    09:00 AM
+
+    Worked for 2.3s
+
+ ╭────────────────────╮
+ │ ❯                  │
+ ╰─ Grok 4.7 (high) …─╯
+ Ctrl+x:shortcuts

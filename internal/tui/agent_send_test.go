@@ -249,6 +249,14 @@ func TestAgentSendCapturedStates(t *testing.T) {
 		"codex-0177-scroll-1", "codex-0177-scroll-2", "codex-0177-scroll-3", "codex-0177-scroll-4",
 		"codex-0177-scroll-6", "codex-0177-scroll-7")
 	expected["draft"] = append(expected["draft"], "codex-0177-scroll-5")
+	// Grok Build 1.0.92. At 39x6 the progress row survives, but the idle
+	// capture has only fragments of the frame and cannot authorize typing.
+	expected["idle"] = append(expected["idle"], "local-grok-w24-idle", "local-grok-w32-idle", "local-grok-w40-idle",
+		"local-grok-w60-idle", "local-grok-w100-idle", "local-grok-w40-landed", "local-grok-w100-landed")
+	expected["busy"] = append(expected["busy"], "local-grok-w39-busy", "local-grok-w40-busy", "local-grok-w100-busy")
+	expected["draft"] = append(expected["draft"], "local-grok-w40-draft", "local-grok-w40-wrap", "local-grok-w100-draft")
+	expected["dialog"] = append(expected["dialog"], "local-grok-w39-trust", "local-grok-w40-trust", "local-grok-w100-trust")
+	expected["unreadable"] = append(expected["unreadable"], "local-grok-w39-idle")
 	files, err := filepath.Glob("testdata/agent_send/*.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -261,6 +269,8 @@ func TestAgentSendCapturedStates(t *testing.T) {
 				r := codexReader
 				if strings.Contains(name, "-agy") {
 					r = agyReader
+				} else if strings.Contains(name, "-grok-") {
+					r = grokReader
 				}
 				state := r.read(strings.Split(agentCapture(t, name), "\n"))
 				got := "unreadable"

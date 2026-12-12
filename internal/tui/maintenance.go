@@ -85,16 +85,25 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		cols := p.lastEmuCols
 		p.mu.Unlock()
 		starts, treeOK := tree.runningShells(p.pid)
-		foot := parseFooter(rows, cols)
+		var foot Footer
+		var ctx *int
+		var banner string
+		if p.agentReader() == grokReader {
+			ctx, banner = grokStatus(rows, false)
+		} else {
+			foot = parseFooter(rows, cols)
+			ctx = contextFigure(foot, p)
+			banner = bannerKind(rows, false)
+		}
 		p.observeBackgroundTree(now, p.IsAlive(), foot, starts, treeOK)
 		// The context figure for the compact-soon flag (ini-sf5.2).
-		p.noteContext(foot)
+		p.noteContext(ctx)
 		p.observePendingInput(rows, cols)
 		p.raiseSilentClaudeDialog(rows)
 		// A dialog or banner on screen lists the agent in the Agents overlay
 		// even while its state reads idle (ini-7w4); the overlay reads this
 		// note, never the screen.
-		p.noteAttentionScreen(screenShowsModal(rows) || bannerKind(rows, false) != bannerNone)
+		p.noteAttentionScreen(screenShowsModal(rows) || banner != bannerNone)
 		// A prompt the agent cannot pass alone, for super (ini-6if).
 		p.observeBlockingPrompt(rows, now)
 		if screenShowsModal(rows) {

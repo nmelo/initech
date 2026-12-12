@@ -1,0 +1,14 @@
+ /work/sample
+Resume session                    ctrl+r
+New worktree                      ctrl+w
+Changelog
+Quit                              ctrl+q
+
+ Update: v1.0.106 available, run `grok
+ update` to get the latest version
+  Folder trusted for this session onl…
+ ╭────────────────────────────────────╮
+ │ ❯                                  │
+ ╰──── Grok 4.7 (high) · auto-review ─╯
+
+            Grok Build  1.0.92 [stable]

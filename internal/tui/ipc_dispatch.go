@@ -144,8 +144,12 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 		return
 	}
 	rows := emuRowsBlocking(emu)
-	f := parseFooter(rows, emu.Width())
 	p, _ := pv.(*Pane)
+	if p != nil && p.agentReader() == grokReader {
+		info.ContextPercent, info.Banner = grokStatus(rows, info.ModalLatched)
+		return
+	}
+	f := parseFooter(rows, emu.Width())
 	ctx, user, model := paneContext(f, p)
 	info.ContextPercent = ctx
 	if f.Shells != nil || f.Monitors != nil || f.Tasks != nil {

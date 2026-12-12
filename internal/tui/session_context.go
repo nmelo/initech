@@ -225,8 +225,7 @@ func ContextFlagText(pct *int) string {
 }
 
 // noteContext records the context figure the maintenance tick read.
-func (p *Pane) noteContext(f Footer) {
-	ctx := contextFigure(f, p)
+func (p *Pane) noteContext(ctx *int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.ctxFigure = ctx

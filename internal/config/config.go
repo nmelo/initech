@@ -275,6 +275,24 @@ type RoleOverride struct {
 	SubmitKey        string   `yaml:"submit_key,omitempty"`         // "enter" (default) or "ctrl+enter".
 }
 
+var envAssignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// IsGrokCommand identifies Grok Build by its executable, also when launched
+// through env with leading assignments. Arguments never select a reader.
+func IsGrokCommand(argv []string) bool {
+	if len(argv) > 0 && filepath.Base(argv[0]) == "env" {
+		argv = argv[1:]
+	}
+	for len(argv) > 0 && envAssignment.MatchString(argv[0]) {
+		argv = argv[1:]
+	}
+	if len(argv) == 0 {
+		return false
+	}
+	base := filepath.Base(argv[0])
+	return base == "grok" || base == "grok.exe"
+}
+
 // NormalizeAgentType returns the effective agent type, defaulting to
 // claude-code when the config omits it.
 func NormalizeAgentType(agentType string) string {

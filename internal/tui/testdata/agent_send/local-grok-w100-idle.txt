@@ -1,0 +1,22 @@
+   main /work/sample
+   ╭────────────────────────────────────────────────────────────────────────────────────────────╮
+   │                                                                                            │
+   │  ⠀⠀⠀⠀⠀⠀⣀⣀⡀⠀⠀⠀⢀⠄   Grok Build  1.0.92                                                       │
+   │  ⠀⠀⠀⣠⣾⠿⠛⠛⠛⠛⢀⡴⠁⠀                                                                            │
+   │  ⠀⠀⣼⡟⠁⠀⠀⠀⢀⡴⠻⣿⡀⠀   Grok 4.7 is here!                                                        │
+   │  ⠀⠀⣿⡇⠀⠀⠀⠔⠁⠀⠀⣿⡇⠀   Select 'Grok 4.7' under /model.                                          │
+   │  ⠀⠀⢹⣷⠀⠀⠀⠀⠀⢀⣴⡿⠀⠀                                                                            │
+   │  ⠀⢀⠞⠁⠠⢶⣶⣶⣶⠿⠋⠀⠀⠀   Resume session                                                   ctrl+r  │
+   │  ⠐⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀   New worktree                                                     ctrl+w  │
+   │                   Changelog                                                                │
+   │                   Quit                                                             ctrl+q  │
+   │                                                                                            │
+   ╰────────────────────────────────────────────────────────────────────────────────────────────╯
+
+   Update: v1.0.106 available, run `grok update` to get the latest version
+           Folder trusted for this session only. Run `grok --trust` here to save it for next time.
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                            │
+  ╰────────────────────────────────────────────────────────────── Grok 4.7 (high) · auto-review ─╯
+
+                                                                                          [stable]

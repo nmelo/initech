@@ -45,8 +45,7 @@ const (
 	DeliveryNotDelivered = "not_delivered"
 	// DeliveryUnconfirmed: the send could not tell either way.
 	DeliveryUnconfirmed = "unconfirmed"
-	// DeliveryUnchecked: an agent type with no composer to check (OpenCode,
-	// generic other than agy). Not a failure: nothing can be checked there.
+	// DeliveryUnchecked is a generic command without a screen reader.
 	DeliveryUnchecked = "unchecked"
 	// DeliveryDeferred: held behind an open dialog, delivered when it closes, or
 	// behind a pane that is not reading its input, delivered when it does.
@@ -58,6 +57,7 @@ const (
 
 // Reasons the send path gives that are not the watcher's own.
 const (
+	afterUnsupportedReason = "--after requires a Codex, agy or Grok Build pane"
 	withheldVerdictReason  = "submit withheld, awaiting composer repaint; the TUI delivers it when the box repaints and reports"
 	uncheckedVerdictReason = "no delivery check for this agent type"
 	// openCodeUncheckedReason is an OpenCode send's verdict until initech

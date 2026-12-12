@@ -17,6 +17,7 @@ const (
 	noAgentReader agentReader = iota
 	codexReader
 	agyReader
+	grokReader
 )
 
 // Select the program from the launch configuration. Pane names and transcript
@@ -26,6 +27,9 @@ func (p *Pane) agentReader() agentReader {
 	case config.AgentTypeCodex:
 		return codexReader
 	case config.AgentTypeGeneric:
+		if config.IsGrokCommand(p.cfg.Command) {
+			return grokReader
+		}
 		if len(p.cfg.Command) > 0 {
 			switch filepath.Base(p.cfg.Command[0]) {
 			case "agy", "agy.exe":
@@ -63,6 +67,10 @@ func (r agentReader) read(rows []string) agentFrame {
 	height := len(rows)
 	for len(rows) > 0 && strings.TrimSpace(rows[len(rows)-1]) == "" {
 		rows = rows[:len(rows)-1]
+	}
+	// A cropped Grok trust question can be the only row.
+	if r == grokReader {
+		return readGrokFrame(rows)
 	}
 	if len(rows) < 2 {
 		return agentFrame{}

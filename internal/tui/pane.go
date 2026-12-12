@@ -1349,7 +1349,7 @@ func (p *Pane) deliverClean(text string, enter, hold bool, o sendOrigin) SendVer
 		}
 	}
 	if o.After && p.agentReader() == noAgentReader {
-		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "--after requires a Codex or agy pane"}
+		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: afterUnsupportedReason}
 	}
 	var broke bool
 	p.mu.Lock()

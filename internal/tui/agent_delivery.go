@@ -101,10 +101,13 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: codexStartupExpired}
 		}
 	}
-	if f.busy && !p.sendAfter && !f.dialog && !latched && (!f.box || f.draft != "") {
+	// An empty composer during a Grok turn cannot distinguish a queued
+	// message from a submission. Hold ordinary sends until idle too.
+	workingSend := f.busy && !p.sendAfter && p.agentReader() != grokReader
+	if workingSend && !f.dialog && !latched && (!f.box || f.draft != "") {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "cannot read an empty composer in the running task; use --after to hold the message"}
 	}
-	steer := f.busy && !p.sendAfter && f.box && f.draft == "" && !f.dialog
+	steer := workingSend && f.box && f.draft == "" && !f.dialog
 	if (!f.free() && !steer) || (backlog && !steer) || p.dialogLatched() || p.inputWedged() {
 		reason := "waiting for an empty input box"
 		switch {
@@ -136,7 +139,8 @@ func (p *Pane) unknownAgentSend(sent time.Time) SendVerdict {
 }
 
 // typeAgentMessage runs with sendMu held. A visible echo permits submission.
-// Only a new user turn above a cleared composer confirms that Enter.
+// Grok confirms by clearing that exact draft. Other readers also need
+// evidence of a new turn or a native queue entry.
 func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) SendVerdict {
 	text, _ = cleanMessage(text) // A suspended or restored queue can predate the send-side cleaner.
 	if text == "" {
@@ -222,7 +226,12 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 			}
 		}
 		nextToolLastSample = nextToolProof
-		proof := f.box && f.draft == "" && !seenAbove && proofText.userTurn(r, f.transcript)
+		proof := f.box && f.draft == ""
+		if r == grokReader {
+			proof = proof && !f.dialog && !p.dialogLatched()
+		} else {
+			proof = proof && !seenAbove && proofText.userTurn(r, f.transcript)
+		}
 		if proof && proofLastSample {
 			if before.busy {
 				if !f.busy || r == agyReader {
@@ -234,7 +243,9 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 		}
 		proofLastSample = proof
 		if !time.Now().Before(deadline) {
-			if f.box && f.busy == before.busy && !f.dialog && !p.dialogLatched() && ours(f) {
+			// Grok never retries. Its unchanged draft proves the submit
+			// failed even if the progress indicator appeared after Enter.
+			if f.box && (r == grokReader || f.busy == before.busy) && !f.dialog && !p.dialogLatched() && ours(f) {
 				// Retry only a positive sighting of the unsubmitted draft.
 				if r == codexReader && !retried {
 					if !pressEnter(f) {

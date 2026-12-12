@@ -1,0 +1,22 @@
+  main sandbox:workspace /work/sample                         26k / 256k │ [Dashboard]
+
+
+     ❯ Reply with the word IVORY only. Use no tools.                                    09:00 AM
+
+
+
+
+
+
+
+
+
+
+
+   ⠴ Waiting for response… 0.2s                                                 0.2s ⇣26.1k [stop]
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                            │
+  ╰────────────────────────────────────────────────────────────── Grok 4.7 (high) · auto-review ─╯
+
+  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts

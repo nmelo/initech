@@ -48,12 +48,12 @@ needs a retry), prints one line and exits with:
      than run as a command, so it is refused before anything is typed)
   2  could not confirm delivery to <agent>: <reason>; peek the pane
   0  sent to <agent>, unconfirmed: no delivery check for this agent type
-     (OpenCode and generic commands other than agy)
+     (generic commands other than agy and Grok Build)
   0  steered into <agent>'s running task
   0  queued by <agent> behind its running task, N ahead (Codex)
   0  queued by <agent>: runs at the next step of its running task, N ahead (Codex or agy)
   0  held for <agent>: queued behind a running task, N ahead (receipt <id>)
-     (--after waits for an idle Codex or agy pane)
+     (--after waits for idle on Codex and agy. Grok Build always waits for idle.)
   0  held: <agent> is at a dialog (<name>), N ahead (receipt <id>)
   0  withdrawn: <id> (send <agent> --withdraw <id> before typing starts)
   0  deferred to <agent> (a dialog is open, or the pane is not reading its input;

@@ -410,7 +410,7 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 		// (ini-hoy). sendText refuses it for every other path.
 		if lp, ok := pv.(*Pane); ok {
 			if req.origin().After && lp.agentReader() == noAgentReader {
-				preflightRefusal = "--after requires a Codex or agy pane"
+				preflightRefusal = afterUnsupportedReason
 				return
 			}
 			if preflightRefusal = slashPasteRefusal(lp.AgentType(), req.Text); preflightRefusal != "" {

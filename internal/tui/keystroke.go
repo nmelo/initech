@@ -44,12 +44,12 @@ func keystrokeDNDReason(name string, age time.Duration) string {
 // prompt above all) is the operator's, never another agent's.
 const keystrokeDialogReason = "a dialog is open; only the operator may answer it"
 
-// keystrokeAgentTrustReason is why an agent's key to a Codex or agy seat at
+// keystrokeAgentTrustReason is why an agent's key to a Codex, agy or Grok seat at
 // its folder trust prompt is not delivered: trusting a folder is the
 // operator's decision, as at Claude Code's.
 const keystrokeAgentTrustReason = "a folder trust prompt is up; only the operator may answer it"
 
-// keystrokeUnreadReason is why an agent's key to a Codex or agy seat whose
+// keystrokeUnreadReason is why an agent's key to a Codex, agy or Grok seat whose
 // screen could not be read is not delivered: unread, the screen could be its
 // folder trust prompt.
 func keystrokeUnreadReason(name string) string {
@@ -119,7 +119,7 @@ func keystrokeScreen(p *Pane) ([]string, bool) {
 	}
 }
 
-// keystrokeAgentTrust is why an agent's key to a Codex or agy seat is not
+// keystrokeAgentTrust is why an agent's key to a Codex, agy or Grok seat is not
 // delivered, or "" when the trust rule does not hold it: the seat's own frame
 // reader shows its folder trust prompt, or the screen could not be read
 // (unread, it could be that prompt). Only an agent's key is asked; seats
@@ -134,8 +134,12 @@ func keystrokeAgentTrust(p *Pane) string {
 	if !ok {
 		return keystrokeUnreadReason(p.name)
 	}
-	if f := r.read(rows); f.dialog && f.dialogName == agentFolderTrust {
+	f := r.read(rows)
+	if f.dialog && f.dialogName == agentFolderTrust {
 		return keystrokeAgentTrustReason
+	}
+	if r == grokReader && !f.box {
+		return keystrokeUnreadReason(p.name)
 	}
 	return ""
 }
@@ -148,7 +152,7 @@ func keystrokeAgentTrust(p *Pane) string {
 // the operator's key: a key is how a dialog is answered, so it goes into
 // whatever is on screen. The one exception is the folder trust prompt, where a
 // blind key would end the agent (keystrokeTrustReason). An agent's key to a
-// Codex or agy seat at its own folder trust prompt, or whose screen cannot be
+// Codex, agy or Grok seat at its own folder trust prompt, or whose screen cannot be
 // read, is not delivered (keystrokeAgentTrust). Any other sender's key
 // to a pane with a dialog open (the send guard's own test, paneHasModal) is not
 // delivered: one agent never answers another's permission prompt. Every agent

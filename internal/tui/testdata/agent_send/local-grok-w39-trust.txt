@@ -1,0 +1,6 @@
+ /work/sample
+Do you trust the contents of this direc
+
+
+
+           Grok Build  1.0.92 [stable]

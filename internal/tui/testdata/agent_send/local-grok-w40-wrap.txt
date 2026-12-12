@@ -1,0 +1,16 @@
+ main sandbox… 26k / 256k │ [Dashboard]
+    Reply only AZURE. Use    09:00 AM
+    no tools.
+
+    AZURE                    09:00 AM
+
+    Worked for 2.8s
+
+
+
+
+ ╭────────────────────────────────────╮
+ │ ❯ Reply with the word IVORY only.  │
+ │   Use no tools.                    │
+ ╰──── Grok 4.7 (high) · auto-review ─╯
+ Ctrl+x:shortcuts

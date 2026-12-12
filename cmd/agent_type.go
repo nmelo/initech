@@ -9,10 +9,11 @@ import (
 func resolvePaneBehavior(ov config.RoleOverride) (agentType string, noBracketedPaste bool, submitKey string) {
 	agentType = config.NormalizeAgentType(ov.AgentType)
 	if ov.AgentType == "" && len(ov.Command) > 0 {
-		switch filepath.Base(ov.Command[0]) {
-		case "codex", "codex.exe":
+		program := filepath.Base(ov.Command[0])
+		switch {
+		case program == "codex" || program == "codex.exe":
 			agentType = config.AgentTypeCodex
-		case "agy", "agy.exe":
+		case program == "agy" || program == "agy.exe" || config.IsGrokCommand(ov.Command):
 			agentType = config.AgentTypeGeneric
 		}
 	}
