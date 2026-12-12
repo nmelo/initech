@@ -188,7 +188,7 @@ func TestPaceRead_KeepsACommitAsTheMover(t *testing.T) {
 	}
 	tui.project = &config.Project{Name: "demo", Root: root, Roles: []string{"eng1"},
 		Repos: []config.Repo{{URL: "https://github.com/acme/product", Name: "src"}}}
-	tui.readPaceCrossings([]paceCandidate{{bead: progress.Bead{ID: "ini-m", UpdatedAt: k0}, known: k0}})
+	tui.readPaceCrossings([]paceCandidate{{bead: progress.Bead{ID: "ini-m", UpdatedAt: k0}, pollAt: k0}})
 	if r := tui.paceReads["ini-m"]; r.by != "commit" || !r.at.Equal(k0.Add(time.Hour)) {
 		t.Fatalf("paceRead = %+v, want a commit at %v", r, k0.Add(time.Hour))
 	}

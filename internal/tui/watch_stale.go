@@ -27,7 +27,10 @@ func (w *passWorld) StaleBeads() []staleBead {
 	}
 	w.stale = []staleBead{}
 	window := w.t.staleWindow()
-	family := w.t.paceFamily(w.now)
+	// Set can run between polls. Only the last answered poll has checked
+	// the comments and commits for a crossing up to that time.
+	read := w.BeadsReadAt()
+	family := w.t.paceFamily(read)
 	pending := map[string]bool{}
 	for id := range w.t.paceUnread {
 		for id != "" && !pending[id] {
@@ -42,7 +45,7 @@ func (w *passWorld) StaleBeads() []staleBead {
 			continue
 		}
 		row := panelBead{ID: b.ID, Status: b.Status, LastMoved: family[b.ID]}
-		if at := row.staleAt(w.now, window); !at.IsZero() {
+		if at := row.staleAt(read, window); !at.IsZero() {
 			icon, _ := beadStateIcon(b.Status)
 			name := fmt.Sprintf("%s (%c %s)", progress.Clean(b.Title), icon, progress.Clean(b.ID))
 			w.stale = append(w.stale, staleBead{id: b.ID, owner: b.Assignee, name: strings.TrimSpace(name), at: at, window: window})

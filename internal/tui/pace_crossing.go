@@ -3,9 +3,9 @@ package tui
 // pace_crossing.go is the pace's one read beyond the bead poll. The poll knows
 // a bead's updated_at and when its comment count rose; it does not know a
 // comment made before this window started, or a commit. So when what the poll
-// knows says a bead has crossed the rig's stuck-after value, the bead gets one
-// read of its comments and the commits that name it, once per crossing and
-// cached until the bead moves again. Every other tick is the one bd list.
+// knows says a bead could be stuck, waiting or stale, check its comments
+// and the commits that name it. The panel and watches also need the moves
+// of every descendant. Each lookup serves all crossings through this poll.
 
 import (
 	"context"
@@ -20,18 +20,18 @@ import (
 	"github.com/nmelo/initech/internal/rignumbers"
 )
 
-// paceRead is what one crossing read found: the last move the poll knew when
-// the read ran, and the true last move it found.
+// paceRead records which poll checked for moves and the newest move it
+// found. A single read can cover several crossings in the same family.
 type paceRead struct {
-	known time.Time
-	at    time.Time
-	by    string // who made that move: "status", a comment's author, or "commit"
+	checkedAt time.Time
+	at        time.Time
+	by        string // who made that move: "status", a comment's author, or "commit"
 }
 
 // paceCandidate is a bead due a crossing read.
 type paceCandidate struct {
-	bead  progress.Bead
-	known time.Time
+	bead   progress.Bead
+	pollAt time.Time
 }
 
 // paceReadBudget bounds the crossing reads of one poll; what it does not reach
@@ -131,30 +131,66 @@ func (t *TUI) panePaceStates() map[string]string {
 	return panes
 }
 
-// paceCrossings marks and returns the beads due a read: those that read stuck
-// or waiting by what the poll knows, and whose last known move has not been
-// read yet. A bead read at this known move is not read again until it moves or
-// its read's own last move crosses the value. Marked beads are not counted
-// until their read lands. Main loop only.
-func (t *TUI) paceCrossings(beads []bdBead, now time.Time) []paceCandidate {
+// staleCrossings gives each bead the latest stale crossing it can affect.
+// A child can move by commit alone, even when the child is closed. Walk
+// only candidate families, stopping at a cycle or an already covered edge.
+func (t *TUI) staleCrossings(now time.Time) map[string]time.Time {
+	family, window := t.paceFamily(now), t.staleWindow()
+	children := make(map[string][]string)
+	for _, b := range t.paceBeads {
+		if b.Parent != "" {
+			children[b.Parent] = append(children[b.Parent], b.ID)
+		}
+	}
+	crossed := make(map[string]time.Time)
+	var mark func(string, time.Time)
+	mark = func(id string, at time.Time) {
+		if !at.After(crossed[id]) {
+			return
+		}
+		crossed[id] = at
+		for _, child := range children[id] {
+			mark(child, at)
+		}
+	}
+	for _, b := range t.paceBeads {
+		row := panelBead{ID: b.ID, Status: b.Status, LastMoved: family[b.ID]}
+		if at := row.staleAt(now, window); !at.IsZero() {
+			mark(b.ID, at)
+		}
+	}
+	return crossed
+}
+
+// paceCrossings combines the independent panel and pace thresholds. A
+// lookup before the latest crossing cannot rule out an intervening move.
+// Marked beads stay out of the counts until the read lands. Main loop only.
+func (t *TUI) paceCrossings(now time.Time) []paceCandidate {
 	t.paceUnread = map[string]bool{}
 	if !projectHasBeads(t.projectRoot) {
 		return nil
 	}
 	rule := t.paceRule()
 	panes := t.panePaceStates()
+	crossed := t.staleCrossings(now)
 	var due []paceCandidate
-	for _, b := range beads {
+	for _, b := range t.paceBeads {
 		pb := t.paceBead(b, now)
-		if !progress.Stuck(pb, panes[pb.Assignee], rule, now) && !progress.Waiting(pb, panes[pb.Assignee], rule, now) {
-			continue
+		at := crossed[b.ID]
+		if progress.Stuck(pb, panes[pb.Assignee], rule, now) || progress.Waiting(pb, panes[pb.Assignee], rule, now) {
+			paceAt := pb.LastMoved().Add(rule.After)
+			if paceAt.After(now) { // an explicitly ended wait can count sooner
+				paceAt = pb.LastMoved()
+			}
+			if paceAt.After(at) {
+				at = paceAt
+			}
 		}
-		known := pb.LastMoved()
-		if r, ok := t.paceReads[b.ID]; ok && r.known.Equal(known) {
+		if !at.After(t.paceReads[b.ID].checkedAt) {
 			continue
 		}
 		t.paceUnread[b.ID] = true
-		due = append(due, paceCandidate{bead: pb, known: known})
+		due = append(due, paceCandidate{bead: pb, pollAt: now})
 	}
 	return due
 }
@@ -186,7 +222,7 @@ func (t *TUI) readPaceCrossings(due []paceCandidate) {
 		}
 		cancel()
 		at, by := progress.LastMove(c.bead, comments, commits)
-		reads[c.bead.ID] = paceRead{known: c.known, at: at, by: by}
+		reads[c.bead.ID] = paceRead{checkedAt: c.pollAt, at: at, by: by}
 	}
 	t.runOnMain(func() {
 		if t.paceReads == nil {

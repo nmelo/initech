@@ -173,11 +173,11 @@ func (t *TUI) pollBeadsOnce(now time.Time) {
 	var due []paceCandidate
 	var afterMoves bool
 	t.runOnMain(func() {
+		t.notePaceAnswer(beads, answered)
 		if answered {
 			t.notePaceComments(beads, now)
-			due = t.paceCrossings(beads, now)
+			due = t.paceCrossings(now)
 		}
-		t.notePaceAnswer(beads, answered)
 		for _, pv := range t.panes {
 			if p, ok := pv.(*Pane); ok {
 				p.applyDerivedBeads(beads, answered, now)

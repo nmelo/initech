@@ -312,3 +312,134 @@ func TestWatchStaleSharedCheckUsesEachDeadline(t *testing.T) {
 		t.Fatalf("same crossing, two deadlines: %+v", s.ends)
 	}
 }
+
+// The first poll after a restart has no comment-count delta. Only the
+// crossing read can see a pre-start comment or a git-only move.
+func TestWatchStaleRestartReadsFamilyBeforeEnding(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		state         ActivityState
+		age           time.Duration
+		commit, child bool
+	}{
+		{"running owner", StateRunning, time.Hour, false, false},
+		{"default window", StateIdle, 25 * time.Minute, true, false},
+		{"grandchild", StateRunning, time.Hour, true, true},
+	} {
+		for _, moved := range []bool{false, true} {
+			twin := "quiet"
+			if moved {
+				twin = "recent move"
+			}
+			t.Run(tc.name+"/"+twin, func(t *testing.T) {
+				stubAfter(t)
+				now := wcT0.Add(tc.age)
+				recent := now.Add(-5 * time.Minute)
+				b := bdBead{ID: "work", Status: "in_progress", Title: "Build", Assignee: "worker", UpdatedAt: wcT0, CommentCount: 4}
+				r := &crossingRig{beads: []bdBead{b}}
+				target := b.ID
+				if tc.child {
+					r.beads = append(r.beads, bdBead{ID: "part", Parent: b.ID, Status: "open", UpdatedAt: wcT0},
+						bdBead{ID: "leaf", Parent: "part", Status: "closed", UpdatedAt: wcT0})
+					target = "leaf"
+				}
+				if moved && tc.commit {
+					r.commits = map[string][]progress.Commit{target: {{Subject: "fix (" + target + ")", When: recent}}}
+				} else if moved {
+					r.comments = map[string][]progress.Comment{target: {{CreatedAt: recent, Author: "worker"}}}
+				}
+				prev, path := wiredTUI(t, wcT0)
+				if _, err := watchAdd(prev.watches, "worker", staleRequest("", now.Add(time.Hour)), wcT0); err != nil {
+					t.Fatal(err)
+				}
+				tu := crossingTUI(t, r)
+				tu.panes = []PaneView{&mockPaneView{name: "worker", activity: tc.state}}
+				tu.project.Beads = config.BeadsConfig{}
+				var note string
+				tu.watches, note = watch.Open(path, now)
+				if note != "" {
+					t.Fatal(note)
+				}
+				tu.pollBeadsOnce(now)
+				tu.refreshPaceLines(now)
+				if tu.paceStuck["worker"] || len(tu.paceIdle["worker"]) != 0 {
+					t.Fatalf("a stale lookup changed pace: stuck %v, idle %v", tu.paceStuck, tu.paceIdle)
+				}
+				w := tu.watches.Snapshot(now)[0]
+				want := watch.Fired
+				if moved {
+					want = watch.Waiting
+				}
+				if w.State != want {
+					t.Errorf("first poll: %s %q, want %s", w.State, w.Detail, want)
+				}
+				err := tu.validateWatch(watch.KindBeadStale, map[string]string{"bead": b.ID}, "other", now)
+				mine := alreadyStale("worker", tu.watchWorld(now))
+				if moved && (err != nil || mine != "") || !moved && (err == nil || !strings.Contains(mine, "Build (▶ work)")) {
+					t.Errorf("set after restart: named %v, mine %q", err, mine)
+				}
+				if got := tu.paceFamily(now)[b.ID]; moved && !got.Equal(recent) {
+					t.Errorf("panel used %v, want %v", got, recent)
+				}
+				tu.pollBeadsOnce(now.Add(beadPollInterval))
+				for _, member := range r.beads {
+					if r.bdCalls[member.ID] != 1 || r.gitCalls[member.ID] != 1 {
+						t.Errorf("%s reads: bd %v, git %v", member.ID, r.bdCalls, r.gitCalls)
+					}
+				}
+				if moved {
+					tu.pollBeadsOnce(recent.Add(20 * time.Minute))
+					if got := tu.watches.Snapshot(now)[0]; got.State != watch.Fired || got.Late {
+						t.Errorf("true crossing: %+v", got)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestWatchStaleSetWaitsForTheCrossingPoll(t *testing.T) {
+	tu := newTestTUI()
+	at := wcT0.Add(20 * time.Minute)
+	b := bdBead{ID: "work", Title: "Build", Assignee: "worker", Status: "in_progress", UpdatedAt: wcT0}
+	stalePoll(tu, at.Add(-time.Second), b)
+	p := map[string]string{"bead": b.ID}
+	if err := tu.validateWatch(watch.KindBeadStale, p, "worker", at); err != nil || alreadyStale("worker", tu.watchWorld(at)) != "" {
+		t.Fatalf("called a bead stale from a poll before the crossing: %v", err)
+	}
+	stalePoll(tu, at, b)
+	if err := tu.validateWatch(watch.KindBeadStale, p, "worker", at); err == nil || alreadyStale("worker", tu.watchWorld(at)) == "" {
+		t.Fatal("quiet crossing on an answered poll was not reported")
+	}
+}
+
+// An old lookup on a quiet child cannot settle a later crossing of its
+// parent. The child can gain a commit without any change in bd.
+func TestWatchStaleParentRechecksChildOnNextCrossing(t *testing.T) {
+	stubAfter(t)
+	r := &crossingRig{beads: []bdBead{
+		{ID: "parent", Status: "in_progress", Assignee: "worker", UpdatedAt: wcT0},
+		{ID: "child", Parent: "parent", Status: "closed", UpdatedAt: wcT0},
+		{ID: "unrelated", Status: "closed", UpdatedAt: wcT0},
+	}}
+	tu := crossingTUI(t, r)
+	now := wcT0.Add(15 * time.Minute)
+	tu.pollBeadsOnce(now)
+	move := now.Add(time.Minute)
+	r.beads[0].UpdatedAt = move
+	tu.pollBeadsOnce(move)
+	if got := r.bdCalls["child"]; got != 1 {
+		t.Errorf("child reads before second crossing: %d, want one", got)
+	}
+	tu.watches = opsStore(t)
+	end := move.Add(time.Hour)
+	if _, err := watchAdd(tu.watches, "worker", staleRequest("parent", end), move); err != nil {
+		t.Fatal(err)
+	}
+	r.commits = map[string][]progress.Commit{"child": {{Subject: "update child", When: move.Add(10 * time.Minute)}}}
+	tu.pollBeadsOnce(move.Add(15 * time.Minute))
+	tu.pollBeadsOnce(move.Add(16 * time.Minute))
+	if w := tu.watches.Snapshot(end)[0]; w.State != watch.Waiting || r.gitCalls["child"] != 2 || r.gitCalls["unrelated"] != 0 {
+		t.Fatalf("expected a fresh child commit and no unrelated read: %s, calls %v", w.State, r.gitCalls)
+	}
+}
