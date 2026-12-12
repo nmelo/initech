@@ -133,6 +133,7 @@ func TestFooterCorpus_EveryCapturedShapeReadsWhatItShows(t *testing.T) {
 	for _, c := range cases {
 		rows, width := corpusFooter(t, c.name)
 		l6omSame(t, c.name, parseFooter(rows, width), c.want)
+		checkDraftFooter(t, c.name, rows, width)
 	}
 }
 
@@ -168,7 +169,9 @@ func TestFooterCorpus_TheEarlierScreensStillRead(t *testing.T) {
 		{"haiku310_compacted.txt", 160, Footer{i(0), zero, zero, zero, h, sec}},
 	}
 	for _, c := range cases {
-		l6omSame(t, c.file, parseFooter(lvxwFixture(t, c.file), c.width), c.want)
+		rows := lvxwFixture(t, c.file)
+		l6omSame(t, c.file, parseFooter(rows, c.width), c.want)
+		checkDraftFooter(t, c.file, rows, c.width)
 	}
 }
 

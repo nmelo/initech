@@ -25,7 +25,7 @@ var statusCmd = &cobra.Command{
 var statusJSON bool
 
 func init() {
-	statusCmd.Flags().BoolVar(&statusJSON, "json", false, "print one JSON object per agent (state, beads, context, background work, dialog, account); a value not read is null")
+	statusCmd.Flags().BoolVar(&statusJSON, "json", false, "print one JSON object per agent (state, beads, context, background work, dialog, account, draft); a value not read is null")
 	rootCmd.AddCommand(statusCmd)
 }
 
@@ -95,6 +95,7 @@ type paneInfo struct {
 	Background     *tui.PaneBackground `json:"background"`
 	Banner         string              `json:"banner"`
 	Account        *tui.PaneAccount    `json:"account"`
+	Draft          *string             `json:"draft"`
 
 	// Busy is the background work the TUI's tick last saw (ini-b4l0).
 	Busy *tui.PaneBusy `json:"busy"`
@@ -171,6 +172,8 @@ type agentJSON struct {
 	// read it (an older window, or an agent no window answered for). Drawing
 	// it (marks, wrapping, "+N more") is the reader's.
 	Strip *[]string `json:"strip"`
+	// Draft is the displayed input, "" for an empty box, nil if unread.
+	Draft *string `json:"draft"`
 }
 
 type backgroundJSON struct {
@@ -247,6 +250,7 @@ func toAgentJSON(pi paneInfo, fromBD map[string][]beadInfo) agentJSON {
 		DND:            pi.DND,
 		DNDAgeSec:      pi.DNDAgeSec, // the TUI sends it only while on
 		Strip:          pi.Strip,
+		Draft:          pi.Draft,
 	}
 	if fromBD != nil {
 		ids := []string{}

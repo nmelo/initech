@@ -74,6 +74,7 @@ type PaneInfo struct {
 	Background     *PaneBackground `json:"background,omitempty"`
 	Banner         string          `json:"banner,omitempty"`
 	Account        *PaneAccount    `json:"account,omitempty"`
+	Draft          *string         `json:"draft,omitempty"`
 
 	// Busy is the background work the pane's footer showed at the last tick,
 	// sent only while there is some (ini-b4l0).
@@ -125,12 +126,11 @@ type PaneAccount struct {
 	Model *string `json:"model,omitempty"`
 }
 
-// fillPaneDetail reads a live pane's screen into its list entry: footer
-// values and the dialog kind, and any pane's newest transcript file. Context and account the footer could not read
-// come from the pane's transcript and cla's active account (paneContext). It
-// waits on the emulator's lock, so it runs on the IPC goroutine, never the
-// main loop. A pane that is not alive shows a screen from before it stopped,
-// so it is not read.
+// fillPaneDetail reads a live pane's screen into its list entry, including
+// the footer, dialog kind and draft, and names its newest transcript file.
+// Missing footer values come from the transcript and cla's active account
+// (paneContext). This waits on the emulator lock and runs on the IPC
+// goroutine. A stopped pane's screen is stale, so it is not read.
 func fillPaneDetail(info *PaneInfo, pv PaneView) {
 	if p, ok := pv.(*Pane); ok && p != nil && p.jsonlDir != "" {
 		// A stopped pane's transcript is still its conversation.
@@ -149,7 +149,8 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 		info.ContextPercent, info.Banner = grokStatus(rows, info.ModalLatched)
 		return
 	}
-	f := parseFooter(rows, emu.Width())
+	width := emu.Width()
+	f := parseFooter(rows, width)
 	ctx, user, model := paneContext(f, p)
 	info.ContextPercent = ctx
 	if f.Shells != nil || f.Monitors != nil || f.Tasks != nil {
@@ -159,6 +160,9 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 		info.Account = &PaneAccount{User: user, Model: model}
 	}
 	info.Banner = bannerKind(rows, info.ModalLatched)
+	if p != nil && info.Banner == bannerNone {
+		info.Draft = p.statusDraft(rows, width)
+	}
 }
 
 // beadStaleOf reports pv's stale-bead mark; false for a pane without one.

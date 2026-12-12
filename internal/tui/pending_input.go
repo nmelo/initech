@@ -21,12 +21,12 @@ const queuedMessagesHint = "Press up to edit queued messages"
 // by composerFrame, the frame the footer, the dialog guard and the send
 // verdict share: any pane width, a plain or a named border. A dialog draws
 // no input box, so it fails here before any word is read. A numbered option
-// (numberedOption) and Claude's queued-messages hint are excluded on top.
+// (numberedOption) and Claude's own hints are excluded on top.
 //
 // MEASURED (Claude Code 2.1.312, Haiku, 32 and 80 columns): an empty box is
 // a bare "❯"; a box holding text reads "❯", a no-break space, then the text,
 // for a typed line and a pasted block alike. Only the box's first row is
-// read: a multi-line paste starts there.
+// returned. Check the whole box for a hint, which can wrap or be clipped.
 //
 // The caller rules out a dialog on screen or latched; this reads the box
 // only.
@@ -38,7 +38,7 @@ func pendingInputText(rows []string, width int) (string, bool) {
 	row := strings.TrimLeft(rows[top+1], " ")
 	// TrimSpace takes the no-break space too (unicode.IsSpace).
 	text := strings.TrimSpace(strings.TrimPrefix(row, "❯"))
-	if text == "" || numberedOption(row) || text == queuedMessagesHint {
+	if text == "" || numberedOption(row) || !submitHasDraft(rows, width) {
 		return "", false
 	}
 	return text, true

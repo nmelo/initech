@@ -80,7 +80,7 @@ func l6omObjects(t *testing.T, stdout string) []map[string]any {
 
 var l6omKeys = []string{"role", "host", "state", "alive", "visible", "beads", "bead_note",
 	"context_percent", "background", "banner", "banner_age_sec", "queued_count", "account",
-	"background_age_sec", "dnd", "dnd_age_sec", "strip"}
+	"background_age_sec", "dnd", "dnd_age_sec", "strip", "draft"}
 
 func l6omByRole(t *testing.T, objs []map[string]any) map[string]map[string]any {
 	t.Helper()
@@ -102,7 +102,7 @@ func l6omByRole(t *testing.T, objs []map[string]any) map[string]map[string]any {
 // Criterion 1 and 3: a new TUI's reply, every field carried through.
 func TestStatusJSON_ANewReplyCarriesEveryField(t *testing.T) {
 	panes := `[
-	 {"name":"eng1","activity":"running","alive":true,"visible":true,"beads":["ini-a","ini-b"],
+	 {"name":"eng1","activity":"running","alive":true,"visible":true,"beads":["ini-a","ini-b"],"draft":"hello",
 	  "context_percent":42,"background":{"shells":1,"monitors":0,"tasks":2},"banner":"none",
 	  "account":{"user":"Personal","model":"Haiku 5.5"}},
 	 {"name":"eng2","activity":"waiting","alive":true,"visible":false,"beads":[],"no_bead":"look at the logs",
@@ -122,13 +122,13 @@ func TestStatusJSON_ANewReplyCarriesEveryField(t *testing.T) {
 			"background": map[string]any{"shells": 1.0, "monitors": 0.0, "tasks": 2.0},
 			"banner":     "none", "banner_age_sec": nil, "queued_count": 0.0,
 			"account": map[string]any{"user": "Personal", "model": "Haiku 5.5"}, "background_age_sec": nil,
-			"dnd": nil, "dnd_age_sec": nil, "strip": nil},
+			"dnd": nil, "dnd_age_sec": nil, "strip": nil, "draft": "hello"},
 		"eng2": {"role": "eng2", "host": "", "state": "waiting", "alive": true, "visible": false,
 			"beads": []any{}, "bead_note": "look at the logs", "context_percent": nil,
 			"background": map[string]any{"shells": nil, "monitors": nil, "tasks": nil},
 			"banner":     "permission_prompt", "banner_age_sec": 75.0, "queued_count": 3.0,
 			"account": map[string]any{"user": nil, "model": nil}, "background_age_sec": nil,
-			"dnd": nil, "dnd_age_sec": nil, "strip": nil},
+			"dnd": nil, "dnd_age_sec": nil, "strip": nil, "draft": nil},
 	}
 	for role, w := range want {
 		if !reflect.DeepEqual(got[role], w) {
@@ -166,7 +166,7 @@ func TestStatusJSON_StateMapsEveryLabel(t *testing.T) {
 func TestStatusJSON_AnOlderTUIReadsNull(t *testing.T) {
 	stdout, _, _ := l6omStatus(t, `[{"name":"eng1","activity":"idle","alive":true,"visible":true}]`)
 	o := l6omByRole(t, l6omObjects(t, stdout))["eng1"]
-	for _, k := range []string{"beads", "context_percent", "banner", "banner_age_sec"} {
+	for _, k := range []string{"beads", "context_percent", "banner", "banner_age_sec", "draft"} {
 		if o[k] != nil {
 			t.Errorf("%s = %v, want null", k, o[k])
 		}
