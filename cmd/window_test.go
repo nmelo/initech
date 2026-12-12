@@ -164,12 +164,17 @@ func TestViewerProject_PointsAtWindowOneAndServesNothing(t *testing.T) {
 // bead's validator relaxation legalized. If these two ever drift, window N
 // stops starting.
 func TestViewerProject_ValidatesAsARolesLessViewer(t *testing.T) {
-	viewer, err := viewerProject(roleBearingProject(), 2)
+	proj := roleBearingProject()
+	proj.Leads = map[string]string{"eng1": "super"}
+	viewer, err := viewerProject(proj, 2)
 	if err != nil {
 		t.Fatalf("viewerProject: %v", err)
 	}
 	if err := config.Validate(viewer); err != nil {
 		t.Errorf("the constructed viewer Project fails validation: %v -- ini-9ka.1's relaxation and this constructor must agree", err)
+	}
+	if proj.Leads["eng1"] != "super" {
+		t.Error("the viewer changed the original project's lead")
 	}
 }
 

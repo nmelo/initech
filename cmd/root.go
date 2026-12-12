@@ -203,6 +203,8 @@ func runTUI(cmd *cobra.Command, args []string) error {
 
 	proj, err := config.Load(cfgPath)
 	if err != nil {
+		// Execute prints the config error once. Command usage cannot fix it.
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
 		return fmt.Errorf("load config: %w", err)
 	}
 

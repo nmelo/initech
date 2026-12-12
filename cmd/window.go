@@ -90,6 +90,7 @@ func viewerProject(proj *config.Project, n int) (*config.Project, error) {
 	viewer := *proj
 	viewer.Roles = nil
 	viewer.RoleOverrides = nil
+	viewer.Leads = nil
 	viewer.PeerName = windowPeerName(n)
 
 	// Window 1 is this viewer's only peer. Its address is the same

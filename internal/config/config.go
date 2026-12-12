@@ -58,6 +58,9 @@ type Project struct {
 	// inside a block with its own parser (numbers:) would fail its load.
 	ProductRepo string   `yaml:"product_repo,omitempty"`
 	Roles       []string `yaml:"roles"`
+	// Leads maps a local agent to its direct lead. An absent entry leaves
+	// the agent reporting to super. Older readers ignore this top-level key.
+	Leads map[string]string `yaml:"leads,omitempty"`
 
 	// TechStack, BuildCmd and TestCmd fill the {{tech_stack}}, {{build_cmd}}
 	// and {{test_cmd}} placeholders in every role's CLAUDE.md. Before ini-rg12
@@ -505,6 +508,15 @@ func Validate(p *Project) error {
 			return fmt.Errorf("duplicate role: %s", r)
 		}
 		roleSet[r] = true
+	}
+
+	for agent, lead := range p.Leads {
+		if !roleSet[agent] || !roleSet[lead] {
+			return fmt.Errorf("leads[%q] = %q: use two names from local roles or remove the entry", agent, lead)
+		}
+		if agent == lead {
+			return fmt.Errorf("leads[%q] = %q: an agent cannot lead itself. Choose another lead or remove the entry", agent, lead)
+		}
 	}
 
 	for name, ov := range p.RoleOverrides {

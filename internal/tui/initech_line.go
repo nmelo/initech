@@ -1,6 +1,6 @@
 package tui
 
-// initech_line.go is initech's own line to super: one message, through the
+// initech_line.go is initech's own line to an agent: one message, through the
 // send path every agent's message takes, from the sender "initech". It is how
 // a judgment initech makes on its own (a wait that is over, a prompt an agent
 // cannot pass alone, a scheduled job) reaches the one agent who can act.
@@ -18,19 +18,22 @@ var initechSend = func(p *Pane, text string, o sendOrigin) {
 	p.SendTextFrom(text, true, o)
 }
 
-// superPane is the one local pane named super. ok is false when there is
-// none or more than one: a line meant for the dispatcher never goes to a
-// guess. Main loop only.
-func (t *TUI) superPane() (*Pane, bool) {
+// singleLocalPane returns one local recipient or the reason it cannot.
+// Main loop only.
+func (t *TUI) singleLocalPane(name string) (*Pane, string) {
 	var found *Pane
-	n := 0
 	for _, pv := range t.panes {
-		if p, ok := pv.(*Pane); ok && p.name == superPaneName {
+		if p, ok := pv.(*Pane); ok && p.name == name {
+			if found != nil {
+				return nil, "ambiguous"
+			}
 			found = p
-			n++
 		}
 	}
-	return found, n == 1
+	if found == nil {
+		return nil, "missing"
+	}
+	return found, ""
 }
 
 // superPaneName is the dispatcher's pane.
@@ -40,18 +43,46 @@ const superPaneName = "super"
 // goroutine, so it never blocks its caller, the main loop included. With no
 // local super pane, or two, it logs one line and sends nothing.
 func (t *TUI) sendInitechLine(text string) {
+	t.sendInitechLineToLead("", text)
+}
+
+// leadOrSuper resolves a single hop and explains any fallback on the same
+// line. Suspended panes may also have no live process. Main loop only.
+func (t *TUI) leadOrSuper(lead string) (*Pane, string) {
+	var reason string
+	if lead != "" {
+		p, why := t.singleLocalPane(lead)
+		if p != nil {
+			switch {
+			case p.IsSuspended():
+				why = "suspended"
+			case !p.IsAlive():
+				why = "stopped"
+			default:
+				return p, ""
+			}
+		}
+		reason = " (" + lead + " is " + why + ")"
+	}
+	super, _ := t.singleLocalPane(superPaneName)
+	return super, reason
+}
+
+// sendInitechLineToLead resolves the recipient just before sending, so a
+// lead removed since the pace refresh cannot swallow the alert.
+func (t *TUI) sendInitechLineToLead(lead, text string) {
 	line := fmt.Sprintf("[from %s] %s", initechSender, text)
 	t.safeGo(func() {
 		var p *Pane
-		var ok bool
-		if !t.runOnMain(func() { p, ok = t.superPane() }) {
+		var reason string
+		if !t.runOnMain(func() { p, reason = t.leadOrSuper(lead) }) {
 			return // shutting down
 		}
-		if !ok {
+		if p == nil {
 			LogWarn("initech-line", "no single local super pane; line not sent", "line", line)
 			return
 		}
-		initechSend(p, line, sendOrigin{From: initechSender})
+		initechSend(p, line+reason, sendOrigin{From: initechSender})
 	})
 }
 

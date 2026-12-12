@@ -30,11 +30,10 @@ func (t *TUI) paneIdleSpells() map[string]time.Time {
 	return spells
 }
 
-// notePaceIdle records the idle-owner beads for the pane rows and sends super
-// one line per bead per idle spell: the key is the owner and the bead, the
-// spell is when the owner's pane went idle. While that spell lasts nothing
-// more is sent; after the pane was active and went idle again the spell is
-// new, and so is the line. Called from refreshPaceLines. Main loop only.
+// notePaceIdle records the idle-owner beads for the pane rows and alerts the
+// owner's lead or super once per bead per idle spell. The key is the owner
+// and the bead. The spell starts when the owner's pane goes idle and changes
+// only after it was active and went idle again. Main loop only.
 func (t *TUI) notePaceIdle(beads []progress.Bead, panes map[string]string, rule progress.Rule, spells map[string]time.Time) {
 	t.paceIdle = map[string][]paceIdleMark{}
 	if t.paceIdleSent == nil {
@@ -58,7 +57,11 @@ func (t *TUI) notePaceIdle(beads []progress.Bead, panes map[string]string, rule 
 			continue
 		}
 		t.paceIdleSent[key] = spell
-		t.sendInitechLine(fmt.Sprintf("%s idle %s on ▶ %s; check on it",
+		var lead string
+		if t.project != nil {
+			lead = t.project.Leads[b.Assignee]
+		}
+		t.sendInitechLineToLead(lead, fmt.Sprintf("%s idle %s on ▶ %s; check on it",
 			progress.Clean(b.Assignee), progress.Minutes(b.OwnerIdle), progress.Clean(b.ID)))
 	}
 	// A bead its owner no longer holds in progress forgets its spell, so the

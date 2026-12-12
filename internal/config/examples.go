@@ -68,7 +68,7 @@ var configExamples = []configExample{
 `},
 	{key: "stuck_after", nested: true, text: `
 # Under the beads: key, how long a bead may sit before it reads stuck (one hour when absent),
-# and how long an in_progress bead's owner may sit idle before the board and super hear of it (20 minutes when absent):
+# and how long an in_progress bead's owner may sit idle before the board and the owner's lead or super hear of it (20 minutes when absent):
 # beads:
 #   stuck_after: 20m
 #   idle_after: 30m

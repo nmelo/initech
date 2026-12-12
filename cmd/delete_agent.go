@@ -77,6 +77,11 @@ func runDeleteAgent(cmd *cobra.Command, args []string) error {
 		}
 		cur.Roles = kept
 		delete(cur.RoleOverrides, roleName)
+		for agent, lead := range cur.Leads {
+			if agent == roleName || lead == roleName {
+				delete(cur.Leads, agent)
+			}
+		}
 		p = cur
 		return nil
 	}); err != nil {
