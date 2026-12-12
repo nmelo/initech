@@ -3,10 +3,8 @@ package cmd
 // suspend_resume.go is the command surface for ini-zffi: parking an agent on
 // purpose and waking one on purpose, both preserving queued messages.
 //
-// `restart` already woke a suspended agent, but it DISCARDS the queue
-// (ini-9imx measured that). These are the queue-preserving verbs, which is the
-// whole reason they exist as their own commands rather than folding into
-// start/stop.
+// An explicit restart uses the configured command. Resume also restores
+// a plain Codex seat's conversation.
 
 import (
 	"errors"
@@ -37,16 +35,18 @@ var resumeCmd = &cobra.Command{
 pressure or by 'initech suspend'.
 
 Any messages that arrived while it was suspended are delivered in order, so
-nothing sent to a parked agent is lost. The wake is synchronous and takes
-about a second.
+nothing sent to a parked agent is lost. A plain Codex seat resumes its latest
+interactive CLI conversation in its folder. If lookup or continuation fails,
+the seat starts fresh and resume exits 1 with a re-dispatch notice.
+If a live seat has not confirmed its conversation after 30 seconds, resume
+leaves it running and exits 2. Check it with initech peek.
 
 Other ways to wake a suspended agent:
   - send it a message ('initech send <agent> "..."') — wakes and delivers
   - press any key in its pane in the TUI — the keystroke wakes it and is not
     passed through to the agent
 
-'initech restart' also wakes a suspended agent, but DISCARDS queued messages.
-Use resume when you want them delivered.
+'initech restart' starts a plain Codex seat with a fresh conversation.
 
 Requires a running initech TUI (connects via INITECH_SOCKET).`,
 	Args: cobra.ExactArgs(1),
@@ -87,6 +87,8 @@ func splitHostAgent(target string) (host, agent string) {
 }
 
 func runResume(cmd *cobra.Command, args []string) error {
+	// Execute prints the outcome once, including a degraded Codex wake.
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
 	host, agent := splitHostAgent(args[0])
 
 	resp, err := ipcCall(tui.IPCRequest{Action: "resume", Target: agent, Host: host})
@@ -94,9 +96,8 @@ func runResume(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if !resp.OK {
-		// "Not suspended" is a truthful no-op, not a failure: the operator
-		// asked for a state the agent is already in.
-		if strings.Contains(resp.Error, "is not suspended") {
+		// In both cases the seat is awake and retrying would be wrong.
+		if strings.Contains(resp.Error, "is not suspended") || resp.Error == tui.ResumeUnconfirmed(agent) {
 			return &noOpError{msg: resp.Error}
 		}
 		return errors.New(resp.Error)

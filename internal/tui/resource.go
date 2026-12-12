@@ -10,8 +10,10 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -803,10 +805,14 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 	}()
 
 	var current *Pane
+	var wasSuspended bool
 	if !t.runOnMain(func() {
 		for _, pv := range t.panes {
 			if lp, ok := pv.(*Pane); ok && lp.name == agentName {
 				current = lp
+				// A deferred first boot also uses a parked pane. Only a
+				// previous process or a recorded suspension has a past.
+				wasSuspended = !lp.startedAt.IsZero() || (t.fleet != nil && t.fleet.IsSuspended(agentKey(lp)))
 				break
 			}
 		}
@@ -890,10 +896,47 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 	// Create new pane process off-main (may fork/exec).
 	LogInfo("resource", "resume spawn size", "agent", agentName,
 		"rows", rows, "cols", cols, "emu_h", rawRows, "emu_w", rawCols)
-	np, err := t.spawnPane(cfg, rows, cols)
-	if err != nil {
-		LogError("resource", "resume failed", "agent", pane.name, "err", err)
-		return fmt.Errorf("resume %s: %w", pane.name, err)
+	codex := wasSuspended && plainCodex(cfg)
+	var deadline time.Time
+	var thread, reason, notice string
+	wake := cfg
+	if codex {
+		deadline = time.Now().Add(resumeTimeout)
+		thread, reason = codexWakeThread(cfg, t.codexLookup)
+		if thread != "" {
+			wake.Command = append(slices.Clone(cfg.Command), "resume", thread)
+		}
+	}
+	var np *Pane
+	for {
+		var err error
+		np, err = t.spawnPane(wake, rows, cols)
+		if err != nil {
+			LogError("resource", "resume failed", "agent", pane.name, "err", err)
+			return fmt.Errorf("resume %s: %w", pane.name, err)
+		}
+		if !codex {
+			break
+		}
+
+		// Keep the old pane parked with its mail until we know which
+		// child lives. Never save the one-shot selector for restart.
+		np.cfg.Command = cfg.Command
+		np.safeGo = t.safeGo
+		np.startTerminal()
+		ready := np.codexResumeReady(t.quitCh, deadline)
+		if thread != "" && !np.IsAlive() {
+			np.Close()
+			thread, reason = "", "Codex exited while resuming"
+			wake = cfg
+			continue // One ordinary start, using only the remaining time.
+		}
+		if !ready {
+			notice = ResumeUnconfirmed(agentName)
+		} else if reason != "" {
+			notice = fmt.Sprintf("%s is awake with a new session: its earlier conversation could not be continued (%s); re-dispatch its bead", agentName, reason)
+		}
+		break
 	}
 
 	// Replace the old pane in t.panes on the main goroutine.
@@ -905,7 +948,6 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 				np.inheritViewport(pane)
 				np.eventCh = t.agentEvents
 				t.wireSuspendResume(np)
-				np.safeGo = t.safeGo
 				np.protected = pane.protected
 				if len(pane.beadIDs) > 0 {
 					np.beadIDs = make([]string, len(pane.beadIDs))
@@ -939,7 +981,12 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 				if err := t.fleetState().SetSuspended(agentKey(np), false); err != nil {
 					LogWarn("resource", "failed to clear persisted suspension", "agent", np.name, "err", err)
 				}
-				np.Start()
+				if codex {
+					np.startJournal()
+				} else {
+					np.safeGo = t.safeGo
+					np.Start()
+				}
 				// The window server serves pane OBJECTS; replacePane hands it
 				// the successor, or every attached window loses this agent's
 				// stream and input on the first wake.
@@ -973,13 +1020,13 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 	// Set resume grace on the NEW pane to prevent immediate re-suspension.
 	np.SetResumeGrace(time.Now().Add(resumeGraceDuration))
 
-	// Wait for the agent to initialize: poll for PTY output activity.
+	// Codex has used its startup wait already, including any fallback.
 	sawOutput := true
-	if err := t.waitForInit(np); err != nil {
-		sawOutput = false
-		LogWarn("resource", "resume init timeout", "agent", np.name, "err", err)
-		// Agent started but may be slow. Continue with queue drain anyway
-		// since the process is alive even if Claude hasn't fully initialized.
+	if !codex {
+		if err := t.waitForInit(np); err != nil {
+			sawOutput = false
+			LogWarn("resource", "resume init timeout", "agent", np.name, "err", err)
+		}
 	}
 
 	// DRAIN ONLY INTO A LIVING PROCESS (ini-g7fl edge, caught by its own
@@ -1012,6 +1059,10 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 		LogError("resource", "resume produced a dead process; messages re-queued",
 			"agent", agentName, "queued", len(msgs))
 		return fmt.Errorf("resume %s: process died during startup; %d message(s) remain queued", agentName, len(msgs))
+	}
+
+	if notice != "" && senderName != resumeCommand {
+		t.sendInitechLine(notice)
 	}
 
 	// DELIVER ONLY INTO A LISTENING PROCESS (ini-hbj4, the timing half of
@@ -1069,6 +1120,9 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 			detail += fmt.Sprintf(", delivered %d queued", len(msgs))
 		}
 
+		if notice != "" {
+			detail = notice
+		}
 		LogInfo("resource", "agent resumed",
 			"agent", agentName,
 			"trigger", senderName,
@@ -1089,7 +1143,9 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 		return nil
 	}
 	deliver()
-
+	if notice != "" && senderName == resumeCommand {
+		return errors.New(notice)
+	}
 	return nil
 }
 

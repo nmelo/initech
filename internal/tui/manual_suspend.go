@@ -40,6 +40,8 @@ func (e *ErrNotSuspendable) Error() string {
 	return fmt.Sprintf("%s cannot be suspended (%s)", e.Agent, e.State)
 }
 
+const resumeCommand = "resume command"
+
 // resumeAgent wakes a suspended agent on operator command and reports what was
 // delivered. Returns *ErrNotSuspended when the agent was not suspended, so the
 // caller can report the real state rather than claiming a wake that never
@@ -57,9 +59,9 @@ func (t *TUI) resumeAgent(name string) (delivered int, err error) {
 		return 0, &ErrNotSuspended{Agent: name, State: describePaneState(pane)}
 	}
 	delivered = pane.QueuedMessageCount()
-	if err := t.resumePane(pane, "resume command"); err != nil {
-		// g7fl semantics inherited: the queue survives a failed wake, so the
-		// operator can retry rather than losing what was waiting.
+	if err := t.resumePane(pane, resumeCommand); err != nil {
+		// Hard failures preserve mail. A degraded Codex wake instead
+		// reports that it is awake so the caller does not retry.
 		return 0, err
 	}
 	return delivered, nil

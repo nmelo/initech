@@ -337,6 +337,18 @@ These are the commands you'll use most. The full list is in the README.
 | See what every agent waits for (main window) | Option+T (Alt+t) opens and closes it, or `watches` |
 | Hand a wait to initech, with a reason and a deadline (agents) | `initech watch set ... --why '<line>' --until <time>`, `initech watch list [--all]`, `initech watch cancel <id>` |
 
+### Suspend and resume
+
+`initech suspend <agent>` parks an idle agent and frees its process. Wake it with `initech resume <agent>`, a message or a keystroke in its pane. The keystroke only wakes the agent. Queued messages stay with the agent. The `resume` command waits up to 45 seconds for the wake response.
+
+Give each Codex seat its own folder. On wake, Initech asks Codex for the most recently updated interactive CLI conversation in that exact folder and resumes it by ID. It keeps the role’s model, effort, sandbox and approval settings. A newer `codex exec` run, review or subagent does not take over. Codex may ask you to confirm folder access. Initech leaves that question for you.
+
+- If the conversation continues, or Codex reports no conversation in that folder, `resume` exits 0. An empty folder starts a new session.
+- If the lookup fails, takes more than five seconds, or Codex exits while resuming, Initech starts a new session and `resume` exits 1. The message reads `<agent> is awake with a new session: its earlier conversation could not be continued (<reason>); re-dispatch its bead`. The seat is already awake. Send it its assignment again. On an automatic wake, super gets the same notice once and the waking message still goes to the seat.
+- If Codex stays alive but shows neither a prompt nor a dialog within the 30-second startup wait, Initech leaves it running. The lookup, launch and any fallback share those 30 seconds. The command exits 2 and says `<agent> is awake, but initech could not confirm its conversation came back; peek <agent>`. Use `initech peek <agent>` to check it.
+
+This applies to a direct interactive `codex` command. Wrappers, explicit subcommands and commands that select another working directory keep their own behavior. Restart and whole-rig startup run the configured command, so a plain Codex seat starts fresh. An agent already suspended at shutdown stays parked until it wakes. Claude Code still follows its configured `--continue` setting.
+
 ### initech last
 
 `initech last <agent> [-n N]` prints the agent's newest N entries (20 by default, at most 200) from its newest Claude Code session transcript, oldest first, as plain text: each entry is its time, its kind (`agent`, `nelson`, `message from <agent>`, `tool`) and its text; a reply keeps its footer lines, and a tool run is its one line and its input and result, cut to 4 KB. It reads the transcript through the reader the app's conversation route uses, so it prints exactly what the app shows: the same entries left out, and a malformed line skipped and counted in a last line `skipped <n> malformed line`. The transcript is the one the pane list names for the agent, also under a rig reached through a symlink. An agent with no transcript prints `no transcript for <agent>` and exits 1; an agent on another machine (`host:agent`, or a pane the list shows as remote) is refused, since only this machine's agents are read; `-n` outside 1 to 200 is refused. A tool result can carry whatever the agent saw, secrets included, so treat the output as you would the agent's pane.

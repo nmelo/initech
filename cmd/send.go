@@ -513,27 +513,10 @@ func discoverProjectBestEffort() *config.Project {
 // not a const, so tests can shrink it instead of waiting out the real value.
 var ipcCallTimeout = 10 * time.Second
 
-// sendActionTimeout is the deadline used specifically for the "send" action
-// (ini-ousx qa7). handleIPCSend waits for a suspended target to start before
-// it answers, and the client has no way to know in advance whether a given
-// send will hit that path, so every send must budget for the worst case.
-// Enumerated every other delivery-effect action's server-side handler
-// (internal/tui/ipc.go, ipc_lifecycle.go): none has a comparable long
-// synchronous wait, so this deadline applies ONLY to "send" (which "clear"
-// also uses, since it sends literal "/clear" via the same action) -- every
-// other action keeps the shorter ipcCallTimeout, preserving fast-stall
-// detection where no legitimate long wait exists.
-//
-// Justified maximum, not a convention: the longest reply is a send that
-// wakes a suspended agent, which waits up to resumeTimeout (internal/tui/
-// resource.go) = 30s for the agent to start, plus ~3s margin for NewPane
-// (fork/exec) and runOnMain pane replacement (safety margin, not a measured
-// figure): 33s. The mail queued ahead is typed after the reply, on its own
-// goroutine (ini-pt3j), so no term grows with the queue (up to 500 held
-// messages, which at queueDrainInterval apart would take minutes). A send to
-// a running agent is bounded by the startup gate or the typing hold (15s
-// each by default) plus one typed message (~3s). Rounded up to 45s, and
-// pinned by TestSendActionTimeout_StaysFortyFiveSeconds.
+// A send or explicit resume can wake a suspended seat. A Codex lookup
+// takes up to five seconds before the shared 30-second startup wait.
+// The remaining margin covers process creation, the swap and the reply.
+// A send drains queued mail off the reply path.
 var sendActionTimeout = 45 * time.Second
 
 // sendReadyActionTimeout is the deadline for "send_ready" (ini-i35w). Its
@@ -571,6 +554,8 @@ var typingHoldMaxBestEffort = func() int {
 // ipcDeadlineFor is how long a call waits for its response, by action.
 func ipcDeadlineFor(action string) time.Duration {
 	switch action {
+	case "resume":
+		return sendActionTimeout
 	case "send", "send_after":
 		return sendDeadline(typingHoldMaxBestEffort())
 	case "send_ready":
@@ -635,13 +620,6 @@ func ipcCallSocket(sockPath string, req tui.IPCRequest) (*tui.IPCResponse, error
 	// SIGSTOPped or wedged TUI hangs the CLI forever (ini-ousx) — the
 	// server already protects itself this way (ipc.go's 5s read deadline)
 	// but the client never did.
-	//
-	// "send" gets the longer, resume-aware budget (ini-ousx qa7): the client
-	// can't know in advance whether this send will hit a suspended pane and
-	// block server-side on resumePane for up to resumeTimeout. Every other
-	// action keeps the short ipcCallTimeout, since none has a comparable
-	// legitimate long wait (enumerated on the bead) -- except send_ready,
-	// which waits on a booting agent's settle by design (ini-i35w).
 	deadline := ipcDeadlineFor(req.Action)
 	conn.SetDeadline(time.Now().Add(deadline))
 

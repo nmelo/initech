@@ -702,22 +702,31 @@ func NewParkedPane(cfg PaneConfig, rows, cols int) *Pane {
 // JSONL watcher). Must be called after safeGo and eventCh are wired. If safeGo
 // is nil, falls back to bare goroutine launches.
 func (p *Pane) Start() {
-	p.startedAt = time.Now()
+	p.startTerminal()
+	p.startJournal()
+}
 
+// A Codex resume can exit before it opens the conversation. Run just the
+// terminal until the wake knows which process will own the pane and mail.
+func (p *Pane) startTerminal() {
+	p.startedAt = time.Now()
+	p.startLoop(p.readLoop)
+	p.startLoop(p.responseLoop)
+}
+
+func (p *Pane) startJournal() {
+	if p.jsonlDir != "" {
+		p.startLoop(p.watchJSONL)
+	}
+}
+
+func (p *Pane) startLoop(fn func()) {
 	launch := p.safeGo
 	if launch == nil {
 		launch = func(fn func()) { go fn() }
 	}
-	count := 2 // readLoop + responseLoop.
-	if p.jsonlDir != "" {
-		count++
-	}
-	p.goWg.Add(count)
-	launch(func() { defer p.goWg.Done(); p.readLoop() })
-	launch(func() { defer p.goWg.Done(); p.responseLoop() })
-	if p.jsonlDir != "" {
-		launch(func() { defer p.goWg.Done(); p.watchJSONL() })
-	}
+	p.goWg.Add(1)
+	launch(func() { defer p.goWg.Done(); fn() })
 }
 
 func (p *Pane) readLoop() {

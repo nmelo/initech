@@ -368,6 +368,9 @@ type TUI struct {
 	// starting a process. Read through spawnPane.
 	paneSpawner func(cfg PaneConfig, rows, cols int) (*Pane, error)
 
+	// Tests can substitute a Codex metadata server on the same clock as the pane.
+	codexLookup codexLookupFunc
+
 	// resumeLocks serializes resumePane per pane IDENTITY (name), not per
 	// object (ini-x23q): a resume replaces the *Pane in t.panes, so callers
 	// holding the old pointer -- the IPC lookup, the window pump, a SendText
