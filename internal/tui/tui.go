@@ -1645,6 +1645,7 @@ func Run(cfg Config) error {
 		t.loadHeldMail(time.Now())
 		heldUnkept = t.held.unkept
 		t.loadWatches(cfg.ProjectRoot, time.Now())
+		t.sendStartupNotice(cfg.Agents, plan)
 	}
 	ticker := time.NewTicker(maintenanceFrameInterval)
 	defer ticker.Stop()

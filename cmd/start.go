@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"fmt"
+	"slices"
 
+	"github.com/nmelo/initech/internal/config"
 	"github.com/nmelo/initech/internal/tui"
 	"github.com/spf13/cobra"
 )
@@ -30,9 +32,15 @@ func runStart(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--bead can only be used when starting a single agent")
 	}
 
-	sockPath, _, err := resolveSocket()
+	sockPath, proj, err := resolveSocket()
 	if err != nil {
 		return err
+	}
+
+	if proj != nil && !socketIsAnotherProject(sockPath, proj) {
+		if note := startNotice(proj, args); note != "" {
+			fmt.Fprintln(cmd.ErrOrStderr(), note)
+		}
 	}
 
 	out := cmd.OutOrStdout()
@@ -63,4 +71,20 @@ func runStart(cmd *cobra.Command, args []string) error {
 		}
 	}
 	return nil
+}
+
+// startNotice checks only roles the local project can resolve, before the
+// first request even when the relevant role comes later in the batch.
+func startNotice(proj *config.Project, targets []string) string {
+	for _, role := range targets {
+		if !slices.Contains(proj.Roles, role) {
+			continue
+		}
+		agentType, _, _ := resolvePaneBehavior(proj.RoleOverrides[role])
+		argv, _ := agentCommand(role, proj)
+		if note := tui.BackgroundSessionNotice(agentType, argv); note != "" {
+			return note
+		}
+	}
+	return ""
 }

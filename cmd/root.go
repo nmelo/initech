@@ -10,6 +10,7 @@ import (
 	_ "net/http/pprof"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/nmelo/initech/internal/appserve"
 	"github.com/nmelo/initech/internal/color"
@@ -311,44 +312,34 @@ func usagePingHook(proj *config.Project, window int, getenv func(string) string)
 	}
 }
 
+// agentCommand resolves the launch arguments without reading the workspace
+// or Claude settings. Only the default command path accepts extra Claude
+// settings. A role's command override already supplies the entire command.
+func agentCommand(roleName string, proj *config.Project) (argv []string, addClaudeSettings bool) {
+	if mock := os.Getenv("INITECH_MOCK_AGENT"); mock != "" {
+		return []string{mock}, false
+	}
+	ov := proj.RoleOverrides[roleName]
+	if len(ov.Command) > 0 {
+		return slices.Clone(ov.Command), false
+	}
+	argv = slices.Clone(proj.ClaudeCommand)
+	if len(argv) == 0 {
+		argv = []string{"claude"}
+	}
+	return append(argv, roles.ResolveClaudeArgs(roleName, proj.ClaudeArgs, ov.ClaudeArgs)...), true
+}
+
 // buildAgentPaneConfig constructs a PaneConfig for the given role from the
 // project config. Returns an error if the workspace directory does not exist.
 // INITECH_SOCKET and INITECH_AGENT are NOT set here; the TUI injects them
 // at pane-creation time so they reflect the live socket path.
 func buildAgentPaneConfig(roleName string, proj *config.Project) (tui.PaneConfig, error) {
-	ov, hasOverride := proj.RoleOverrides[roleName]
-
-	var argv []string
-	// isClaude gates the notification-channel injection below: a --settings
-	// flag is Claude's, and appending it to codex or a mock agent would be a
-	// syntax error rather than a fix (ini-2fd).
-	isClaude := false
-	if mock := os.Getenv("INITECH_MOCK_AGENT"); mock != "" {
-		argv = []string{mock}
-	} else {
-		// Per-role command override takes priority (e.g. ["codex"] for non-Claude agents).
-		// When Command is set, it is the complete command; claude_args are NOT appended.
-		if hasOverride && len(ov.Command) > 0 {
-			argv = append(argv, ov.Command...)
-		} else {
-			isClaude = true
-			if len(proj.ClaudeCommand) > 0 {
-				argv = append(argv, proj.ClaudeCommand...)
-			} else {
-				argv = []string{"claude"}
-			}
-			var roleArgs []string
-			if hasOverride {
-				roleArgs = ov.ClaudeArgs
-			}
-			if resolved := roles.ResolveClaudeArgs(roleName, proj.ClaudeArgs, roleArgs); len(resolved) > 0 {
-				argv = append(argv, resolved...)
-			}
-		}
-	}
+	ov := proj.RoleOverrides[roleName]
+	argv, addClaudeSettings := agentCommand(roleName, proj)
 
 	dir := filepath.Join(proj.Root, roleName)
-	if hasOverride && ov.Dir != "" {
+	if ov.Dir != "" {
 		dir = ov.Dir
 	}
 
@@ -362,7 +353,7 @@ func buildAgentPaneConfig(roleName string, proj *config.Project) (tui.PaneConfig
 	// their own --settings or has already chosen a channel, so this is
 	// unconditional-when-absent, not a silent override. It goes after the
 	// role's claude_args so the arguments it inspects are the final ones.
-	if isClaude {
+	if addClaudeSettings {
 		argv = append(argv, tui.NotifChannelArgs(dir, argv)...)
 	}
 
