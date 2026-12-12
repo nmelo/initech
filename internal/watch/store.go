@@ -141,6 +141,11 @@ func (s *Store) End(id string, state State, detail string, evidenceAt, now time.
 		return fmt.Errorf("%s has already ended (%s)", id, w.State)
 	}
 	w.State, w.Ended, w.Detail = state, now, detail
+	// No alert is owed for an unchecked send. Save that decision with
+	// the ending so even an older reader stays quiet after a restart.
+	if w.UncertainSend() == "unchecked" {
+		w.Delivery.SuperToldMissed = true
+	}
 	// Late: it ended while window 1 was down, which only a watch set before
 	// this start can have done.
 	w.Late = w.Set.Before(s.loaded) && evidenceAt.Before(s.loaded)
@@ -206,6 +211,11 @@ func (s *Store) MarkDelivered(id string, at time.Time) error {
 	if w == nil || w.Delivery.Handed.IsZero() {
 		return fmt.Errorf("%s was not handed to delivery", id)
 	}
+	// Late proof supersedes an uncertain send, never a real drop.
+	if w.Delivery.Dropped != "" && w.Delivery.UncertainLine() == "" {
+		return fmt.Errorf("%s was dropped", id)
+	}
+	w.Delivery.Dropped = ""
 	w.Delivery.Delivered = at
 	if err := s.flush(); err != nil {
 		s.noteFailure(at)

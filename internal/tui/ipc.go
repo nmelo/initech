@@ -1371,6 +1371,11 @@ func keepUnknownSubmit(pane *Pane, ps *pendingSubmit) {
 	pane.mu.Lock()
 	kept := pane.pendingSubmit == nil
 	if kept {
+		// A drain settles this receipt as unconfirmed on return. A later
+		// proven Enter must update the same receipt and report to its owner.
+		if pane.sendReceipt != "" {
+			ps.receipt, ps.from = pane.sendReceipt, pane.sendFrom
+		}
 		pane.pendingSubmit = ps
 	}
 	pane.mu.Unlock()

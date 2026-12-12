@@ -22,7 +22,7 @@ type deliverRig struct {
 	tu     *TUI
 	owner  *Pane
 	typed  func() string
-	events chan AgentEvent
+	events <-chan AgentEvent
 	root   string
 	lines  *lineRecorder
 }
@@ -37,7 +37,7 @@ func newDeliverRig(t *testing.T, root string) *deliverRig {
 // (held.yaml loads first), then the watch store.
 func newDeliverRigWith(t *testing.T, root string, lines *lineRecorder, before func(owner *Pane)) *deliverRig {
 	t.Helper()
-	owner, events, typed := dndPane(t, "eng4")
+	owner, events, typed := confirmingPane(t, "eng4")
 	owner.receipts = newReceiptBook()
 	sup, _, _ := dndPane(t, "super")
 	// The panes close with the test, so a startup-gate watcher stops.

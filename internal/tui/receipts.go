@@ -22,14 +22,14 @@ import (
 
 // The states and ReceiptState are declared with the watch checks that read
 // them (watch_check.go): Since is when the send was held, At when it ended
-// (typed, withdrawn or dropped), Why the reason initech dropped it.
+// and Why explains a drop or a send without confirmation.
 
 // ReceiptKindCeiling is the kind of a hold for a suspended pane that the
 // machine ceiling kept asleep. The other kinds are the held file's.
 const ReceiptKindCeiling = "ceiling"
 
-// maxEndedReceipts bounds the receipts kept after they end (typed, withdrawn
-// or dropped). Held receipts are all kept: held mail has its own limit.
+// maxEndedReceipts bounds the receipts kept after they end.
+// Held receipts are all kept: held mail has its own limit.
 const maxEndedReceipts = 1000
 
 // receiptDropLogEvery is the most often a dropped change event is logged.
@@ -137,8 +137,8 @@ func (b *receiptBook) lookup(pane, id string) (ReceiptState, bool) {
 
 // set records a receipt's state and returns the new value, and whether it
 // changed. heldAt is when the send was held (Since); an ending stamps At with
-// the book's clock, and why for a drop. A receipt that ended stays ended: a
-// late held never revives it.
+// the book's clock. Late proof may confirm an uncertain send, even if the
+// drain has not returned yet. Its original verdict cannot undo that proof.
 func (b *receiptBook) set(pane, id, from, kind, state, why string, heldAt time.Time) (ReceiptState, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -154,7 +154,8 @@ func (b *receiptBook) set(pane, id, from, kind, state, why string, heldAt time.T
 	if ok && r.State == state && r.Pane == pane && (kind == "" || kind == r.Kind) {
 		return *r, false
 	}
-	if ok && ended(r.State) && state == ReceiptHeld {
+	wasEnded := ended(r.State)
+	if wasEnded && !(r.uncertain() && state == ReceiptTyped) {
 		return *r, false
 	}
 	r.Pane, r.State = pane, state
@@ -167,10 +168,8 @@ func (b *receiptBook) set(pane, id, from, kind, state, why string, heldAt time.T
 	if ended(state) || state == ReceiptUnknown {
 		r.At = now
 	}
-	if state == ReceiptDropped {
-		r.Why = why
-	}
-	if ended(state) {
+	r.Why = why
+	if !wasEnded && ended(state) {
 		b.ended = append(b.ended, id)
 		b.pruneLocked()
 	}
@@ -178,7 +177,11 @@ func (b *receiptBook) set(pane, id, from, kind, state, why string, heldAt time.T
 }
 
 func ended(state string) bool {
-	return state == ReceiptTyped || state == ReceiptWithdrawn || state == ReceiptDropped
+	switch state {
+	case ReceiptTyped, ReceiptWithdrawn, ReceiptDropped, ReceiptUnconfirmed, ReceiptUnchecked:
+		return true
+	}
+	return false
 }
 
 // pruneLocked drops the oldest ended receipts past maxEndedReceipts, never
@@ -228,7 +231,7 @@ func (p *Pane) dropReceipt(m QueuedMessage, why string) {
 	p.noteReceiptKind(m, heldKindOf(m), ReceiptDropped, why)
 }
 
-// noteReceiptKind is noteReceipt with the kind named, and why for a drop.
+// noteReceiptKind records the kind and any reason the send path gave.
 func (p *Pane) noteReceiptKind(m QueuedMessage, kind, state, why string) {
 	if m.Receipt == "" {
 		return
@@ -242,16 +245,26 @@ func (p *Pane) noteReceiptKind(m QueuedMessage, kind, state, why string) {
 }
 
 // settleReceipt ends the receipt of a message a drain has handed to the send
-// path, by the send's verdict: refused is dropped; held or deferred again
-// keeps it held (the re-hold kept the receipt); anything else was typed.
+// path. Only explicit proof counts as typed. The caller leaves a pending
+// withheld Enter to its own resolver.
 func (p *Pane) settleReceipt(m QueuedMessage, v SendVerdict) {
 	switch v.Outcome {
 	case DeliveryHeld, DeliveryDeferred:
 		return
 	case DeliveryNotDelivered:
 		p.dropReceipt(m, v.Reason)
-	default:
+	case DeliveryDelivered, DeliverySteered, DeliveryQueued:
 		p.noteReceipt(m, ReceiptTyped)
+	case DeliveryUnchecked:
+		if v.Reason == "" {
+			v.Reason = uncheckedVerdictReason
+		}
+		p.noteReceiptKind(m, heldKindOf(m), ReceiptUnchecked, v.Reason)
+	default:
+		if v.Reason == "" {
+			v.Reason = "no delivery confirmation"
+		}
+		p.noteReceiptKind(m, heldKindOf(m), ReceiptUnconfirmed, v.Reason)
 	}
 }
 

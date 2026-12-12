@@ -108,7 +108,7 @@ func buildWatchesView(ws []watch.Watch, world World, starting func(owner string)
 			if w.NothingStale() {
 				r.mark, r.deadline = '✓', w.StateLabel()
 			} else {
-				r.mark, r.deadline = '!', "missed "+watchDur(now.Sub(w.Ended))+" ago"
+				r.mark, r.deadline = '!', w.StateLabel()+" "+watchDur(now.Sub(w.Ended))+" ago"
 			}
 		case watch.Cancelled:
 			r.mark, r.deadline = '×', "cancelled "+watchDur(now.Sub(w.Ended))+" ago"
@@ -158,6 +158,9 @@ func watchLine(w watch.Watch, world World, starting bool) (mark, where string) {
 	case d.ToSuper:
 		return lineToSuper, "sent to super: the owner was gone"
 	case d.Dropped != "":
+		if state := d.UncertainLine(); state != "" {
+			return state, d.Dropped
+		}
 		// initech dropped the handed line (its held mail ended undelivered):
 		// it is not held, and it will not arrive.
 		return lineDropped, "dropped: " + d.Dropped
@@ -207,6 +210,9 @@ func watchWaitsFor(w watch.Watch, world World) []watchSeg {
 	case watch.KindDeadline:
 		return []watchSeg{{text: "a time only"}}
 	case watch.KindSendDelivered:
+		if w.State == watch.Missed {
+			return []watchSeg{{text: "my send to " + p["pane"]}}
+		}
 		return []watchSeg{{text: "my send to " + p["pane"] + " is delivered"}}
 	case watch.KindSendHeld:
 		return []watchSeg{{text: "my send to " + p["pane"] + " still held after " + p["for"]}}

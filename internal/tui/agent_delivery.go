@@ -439,7 +439,13 @@ func (p *Pane) drainAgentQueue() {
 				line = "not delivered to " + p.name + ": " + v.Reason
 			}
 		}
-		p.reportEvent(AgentEvent{Type: EventMessageSent, Pane: p.name, Detail: line, From: m.From, ToSender: line, Time: time.Now()})
+		event := AgentEvent{Type: EventMessageSent, Pane: p.name, Detail: line, From: m.From, ToSender: line, Time: time.Now()}
+		if len(m.WatchIDs) > 0 && (v.Outcome == DeliveryUnconfirmed || v.Outcome == DeliveryUnchecked) {
+			// The notification has its own receipt. A sender report to
+			// "initech" would send an extra alert to super.
+			event.ToSender = ""
+		}
+		p.reportEvent(event)
 		if v.Outcome != DeliveryDelivered || p.QueueLen() == 0 {
 			return
 		}
@@ -492,6 +498,8 @@ func (p *Pane) withdrawReceipt(id, from string) (string, error) {
 		return "", fmt.Errorf("receipt %s belongs to another sender", id)
 	}
 	switch r.State {
+	case ReceiptUnconfirmed, ReceiptUnchecked:
+		return "", fmt.Errorf("receipt %s ended %s: %s; peek %s, cannot withdraw", id, r.State, r.Why, p.name)
 	case ReceiptTyped:
 		return "", fmt.Errorf("receipt %s was already typed, cannot withdraw", id)
 	case ReceiptWithdrawn:

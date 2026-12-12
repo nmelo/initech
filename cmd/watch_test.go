@@ -417,3 +417,22 @@ func TestWatchStaleList(t *testing.T) {
 		t.Fatalf("list: %s", out.String())
 	}
 }
+
+func TestWatchReceiptList(t *testing.T) {
+	for _, state := range []string{"unconfirmed", "unchecked"} {
+		w := watch.Watch{ID: "w8", Owner: "owner", Kind: watch.KindSendDelivered, State: watch.Missed, Deadline: watchClock,
+			Params: map[string]string{"pane": "seat", "receipt": "r1"}, Detail: "your send to seat ended " + state + ": no proof; peek seat"}
+		var out bytes.Buffer
+		printWatchList(&out, []tui.WatchListing{{Watch: w}}, false, watchClock)
+		if !strings.Contains(out.String(), "missed, "+state) || !strings.Contains(out.String(), "seat (r1)") || strings.Contains(out.String(), "delivered") {
+			t.Errorf("send outcome: %q", out.String())
+		}
+		w.Kind, w.State, w.Detail = watch.KindDeadline, watch.Fired, "its deadline came"
+		w.Delivery.Dropped = state + ": no proof"
+		out.Reset()
+		printWatchList(&out, []tui.WatchListing{{Watch: w}}, false, watchClock)
+		if !strings.Contains(out.String(), "line "+state) || strings.Contains(out.String(), "dropped") {
+			t.Errorf("notification: %q", out.String())
+		}
+	}
+}

@@ -29,22 +29,32 @@ import (
 
 // The states a send's receipt can be in (Watches 2E's ReceiptState).
 const (
-	ReceiptHeld      = "held"
-	ReceiptTyped     = "typed"
-	ReceiptWithdrawn = "withdrawn"
-	ReceiptDropped   = "dropped"
-	ReceiptUnknown   = "unknown"
+	ReceiptHeld        = "held"
+	ReceiptTyped       = "typed"
+	ReceiptUnconfirmed = DeliveryUnconfirmed
+	ReceiptUnchecked   = DeliveryUnchecked
+	ReceiptWithdrawn   = "withdrawn"
+	ReceiptDropped     = "dropped"
+	ReceiptUnknown     = "unknown"
 )
 
 // ReceiptState is one held send's receipt as Watches 2E records it: the
 // agent it went to, its id, who sent it, why it was held, its state, since
-// when it was held and when it ended (typed, withdrawn or dropped). Why is
-// the reason initech dropped it.
+// when it was held and when it ended. Why explains a drop or a send whose
+// delivery was unconfirmed or unchecked.
 type ReceiptState struct {
 	Pane, ID, From, Kind string
 	State                string
 	Why                  string
 	Since, At            time.Time
+}
+
+func (r ReceiptState) uncertain() bool {
+	return r.State == ReceiptUnconfirmed || r.State == ReceiptUnchecked
+}
+
+func (r ReceiptState) outcomeLine() string {
+	return fmt.Sprintf("your send to %s ended %s: %s; peek %s", r.Pane, r.State, r.Why, r.Pane)
 }
 
 // watchReceipt reads a receipt for the pass and for set: the receipt book
@@ -290,16 +300,19 @@ func (c sendCheck) Validate(p map[string]string, owner string, w World) error {
 		}
 	}
 	r := w.Receipt(p["pane"], p["receipt"])
-	switch r.State {
-	case ReceiptUnknown, "":
+	if r.State == ReceiptUnknown || r.State == "" {
 		return fmt.Errorf("no held send %s to %s", p["receipt"], p["pane"])
+	}
+	if r.From != owner {
+		return fmt.Errorf("send %s to %s is not yours", p["receipt"], p["pane"])
+	}
+	switch r.State {
+	case ReceiptUnconfirmed, ReceiptUnchecked:
+		return fmt.Errorf("%s", r.outcomeLine())
 	case ReceiptTyped:
 		return fmt.Errorf("your send to %s was already delivered", p["pane"])
 	case ReceiptWithdrawn, ReceiptDropped:
 		return fmt.Errorf("your send to %s was already %s", p["pane"], r.State)
-	}
-	if r.From != owner {
-		return fmt.Errorf("send %s to %s is not yours", p["receipt"], p["pane"])
 	}
 	return nil
 }
@@ -324,6 +337,8 @@ func (c sendCheck) judge(p map[string]string, w World) Verdict {
 	r := w.Receipt(p["pane"], p["receipt"])
 	to := p["pane"]
 	switch r.State {
+	case ReceiptUnconfirmed, ReceiptUnchecked:
+		return Verdict{Never: true, TellSuper: r.State == ReceiptUnconfirmed, Detail: r.outcomeLine()}
 	case ReceiptWithdrawn:
 		// pm, ini-20r2 gap 3: it can never fire; the owner did it, so no super.
 		return Verdict{Never: true, Detail: "your send to " + to + " was withdrawn"}
@@ -335,7 +350,11 @@ func (c sendCheck) judge(p map[string]string, w World) Verdict {
 		return Verdict{Never: true, TellSuper: true, Detail: d}
 	case ReceiptTyped:
 		if c.kind == watch.KindSendDelivered {
-			return Verdict{True: true, At: r.At, Detail: "your send to " + to + " was delivered"}
+			detail := "your send to " + to + " was delivered"
+			if r.Kind == "withheld" {
+				detail += " after the box repainted"
+			}
+			return Verdict{True: true, At: r.At, Detail: detail}
 		}
 		// Delivered before it was held for long enough: it can never be
 		// still held, so it ends now, by gap 3's rule.
@@ -350,7 +369,7 @@ func (c sendCheck) judge(p map[string]string, w World) Verdict {
 		}
 		return Verdict{}
 	}
-	return Verdict{Unknown: true, Detail: "the delivery is unknown since the restart"}
+	return Verdict{Unknown: true, Detail: "the delivery is unknown since the restart; peek " + to}
 }
 
 // watchUnreadBound is how long past its deadline a watch waits for a fresh

@@ -254,7 +254,7 @@ func TestWatchCheck_AnUnknownReceiptMissesAtItsDeadlineOnly(t *testing.T) {
 	w.now = wcT0.Add(11 * time.Minute)
 	judgeWatches(s, w, nil)
 	e, _ := wcEndOf(t, s, "w1")
-	if e.state != watch.Missed || !strings.Contains(e.detail, "unknown since the restart") {
+	if e.state != watch.Missed || !strings.Contains(e.detail, "unknown since the restart") || !strings.Contains(e.detail, "peek eng2") {
 		t.Fatalf("end %+v, want missed naming the unknown delivery", e)
 	}
 }

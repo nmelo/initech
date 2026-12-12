@@ -545,3 +545,64 @@ func TestStore_ABadFileThatCannotBeSetAsideRefusesWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestStore_ReceiptProof(t *testing.T) {
+	for _, why := range []string{"unconfirmed: no box", "unchecked: no reader", "removed"} {
+		s, path := openAt(t, t0)
+		id, err := s.Add(aWatch("owner", "job"), t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.End(id, Fired, "done", t0, t0); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MarkHanded(id, "r1", t0); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MarkDropped(id, why, t0); err != nil {
+			t.Fatal(err)
+		}
+		at := t0.Add(time.Minute)
+		err = s.MarkDelivered(id, at)
+		back, note := Open(path, at)
+		if note != "" {
+			t.Fatal(note)
+		}
+		d := get(t, back, id).Delivery
+		if why == "removed" {
+			if err == nil || d.Dropped != why || !d.Delivered.IsZero() {
+				t.Errorf("revived a dropped line: %+v, %v", d, err)
+			}
+		} else if err != nil || d.Dropped != "" || !d.Delivered.Equal(at) {
+			t.Errorf("late proof for %s: %+v, %v", why, d, err)
+		}
+	}
+}
+
+// An older reader only consults the persisted alert mark. A stop between
+// saving the ending and handing out its line must not create a new alarm.
+func TestStore_ReceiptProofAlertOnRestart(t *testing.T) {
+	for _, tc := range []struct{ detail, state string }{
+		{"your send to target ended unchecked: no reader; peek target", "unchecked"},
+		{"your send to target ended unconfirmed: no box; peek target", "unconfirmed"},
+		{"your send to target was dropped: unchecked: no reader", ""},
+		{"", ""},
+	} {
+		s, path := openAt(t, t0)
+		id, err := s.Add(Watch{Kind: KindSendDelivered, Owner: "owner", Why: "read reply", Params: map[string]string{"pane": "target", "receipt": "r1"}, Deadline: t0.Add(time.Hour)}, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.End(id, Missed, tc.detail, t0, t0); err != nil {
+			t.Fatal(err)
+		}
+		back, note := Open(path, t0)
+		if note != "" {
+			t.Fatal(note)
+		}
+		w := get(t, back, id)
+		if w.UncertainSend() != tc.state || w.Delivery.SuperToldMissed != (tc.state == "unchecked") || len(back.Owed()) != 1 {
+			t.Errorf("saved outcome %q: %+v", tc.state, w)
+		}
+	}
+}

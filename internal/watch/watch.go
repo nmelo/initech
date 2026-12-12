@@ -5,7 +5,10 @@
 // API here (see docs/design/watches.md).
 package watch
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Kind names a condition from a fixed list. A kind this build does not know is
 // kept and listed, and never judged.
@@ -35,7 +38,31 @@ func (w Watch) StateLabel() string {
 	if w.NothingStale() {
 		return "ended, nothing stale"
 	}
+	if outcome := w.UncertainSend(); outcome != "" {
+		return string(w.State) + ", " + outcome
+	}
 	return string(w.State)
+}
+
+// UncertainSend reads the outcome of the watched send from its saved
+// detail. Match only the generated prefix, never a word in a drop reason.
+func (w Watch) UncertainSend() string {
+	if w.State != Missed || (w.Kind != KindSendDelivered && w.Kind != KindSendHeld) {
+		return ""
+	}
+	detail, ok := strings.CutPrefix(w.Detail, "your send to "+w.Params["pane"]+" ended ")
+	if !ok {
+		return ""
+	}
+	return uncertainOutcome(detail)
+}
+
+func uncertainOutcome(detail string) string {
+	state, _, ok := strings.Cut(detail, ": ")
+	if ok && (state == "unconfirmed" || state == "unchecked") {
+		return state
+	}
+	return ""
 }
 
 // State is where a watch is: waiting, or one of its three endings.
@@ -94,13 +121,17 @@ type Delivery struct {
 	Delivered     time.Time `yaml:"delivered,omitempty"`
 	ToSuper       bool      `yaml:"to_super,omitempty"`
 	SuperToldHeld bool      `yaml:"super_told_held,omitempty"`
-	// SuperToldMissed is written before the owner's super is told of a
-	// MISSED ending, so a restart never tells it twice.
+	// SuperToldMissed closes the alert before sending it, or when an
+	// unchecked send needs no alert. A restart must not send it again.
 	SuperToldMissed bool `yaml:"super_told_missed,omitempty"`
-	// Dropped is why initech dropped the handed line (its held mail ended
-	// undelivered); a dropped line never reads delivered.
+	// Dropped also holds "unconfirmed: ..." or "unchecked: ..." so an
+	// older reader won't infer delivery when the line leaves held mail.
 	Dropped string `yaml:"dropped,omitempty"`
 }
+
+// UncertainLine is the outcome of the notification itself, independently
+// of any send that the watch was waiting for.
+func (d Delivery) UncertainLine() string { return uncertainOutcome(d.Dropped) }
 
 // IsZero lets the file leave out an empty delivery.
 func (d Delivery) IsZero() bool { return d == Delivery{} }

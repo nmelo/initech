@@ -130,7 +130,7 @@ func TestReceipts_ADeliveredSendHasNone(t *testing.T) {
 // do-not-disturb ends and it is typed; onReceipt is told of each change.
 func TestReceipts_HeldThenTypedAndEachChangeIsTold(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
-		p, events, typed := dndPane(t, "a")
+		p, events, typed := confirmingPane(t, "a")
 		t0 := time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)
 		b, now := fakeBook(p, t0)
 		tu := newTestTUI(p)
@@ -398,7 +398,7 @@ func TestReceipts_AReSentMessageKeepsItsReceipt(t *testing.T) {
 }
 
 // Y6: a re-send the send path refuses is dropped, with its reason; a held
-// or deferred one stays held; any other verdict is typed.
+// or deferred one stays held; an unconfirmed one keeps that outcome.
 func TestReceipts_ARefusedReSendIsDropped(t *testing.T) {
 	p, _, _ := dndPane(t, "a")
 	b, _ := fakeBook(p, time.Now())
@@ -409,7 +409,7 @@ func TestReceipts_ARefusedReSendIsDropped(t *testing.T) {
 		{SendVerdict{Outcome: DeliveryNotDelivered, Reason: "the agent is gone"}, ReceiptDropped},
 		{SendVerdict{Outcome: DeliveryHeld}, ReceiptHeld},
 		{SendVerdict{Outcome: DeliveryDeferred}, ReceiptHeld},
-		{SendVerdict{Outcome: DeliveryUnconfirmed}, ReceiptTyped},
+		{SendVerdict{Outcome: DeliveryUnconfirmed}, ReceiptUnconfirmed},
 	} {
 		m := QueuedMessage{Receipt: "S-" + c.v.Outcome, From: "eng1", DND: true, Time: time.Now()}
 		p.noteReceipt(m, ReceiptHeld)

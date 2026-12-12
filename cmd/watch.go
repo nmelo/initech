@@ -309,6 +309,9 @@ func watchCondition(w watch.Watch) string {
 	case watch.KindDeadline:
 		return "the deadline"
 	case watch.KindSendDelivered:
+		if w.State == watch.Missed {
+			return fmt.Sprintf("my send to %s (%s)", p["pane"], p["receipt"])
+		}
 		return fmt.Sprintf("my send to %s (%s) delivered", p["pane"], p["receipt"])
 	case watch.KindSendHeld:
 		return fmt.Sprintf("my send to %s (%s) still held after %s", p["pane"], p["receipt"], p["for"])
@@ -336,6 +339,9 @@ func printWatchList(w io.Writer, rows []tui.WatchListing, all bool, now time.Tim
 		}
 		cols = append(cols, r.StateLabel(), "until "+deadline, watchCondition(r.Watch), r.Why)
 		var notes []string
+		if state := r.Delivery.UncertainLine(); state != "" {
+			notes = append(notes, "line "+state)
+		}
 		if len(r.Sharers) > 0 {
 			notes = append(notes, "shared with "+strings.Join(r.Sharers, ", "))
 		}

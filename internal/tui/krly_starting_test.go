@@ -17,7 +17,7 @@ import (
 // seen quiet.
 func startingPane(t *testing.T, name string) (*Pane, func() string) {
 	t.Helper()
-	p, _, typed := dndPane(t, name)
+	p, _, typed := confirmingPane(t, name)
 	p.receipts = newReceiptBook()
 	p.mu.Lock()
 	p.startedAt, p.startupSettled = time.Now(), false
@@ -126,8 +126,7 @@ func TestStartingSend_IsTypedOnceReadyInOrder(t *testing.T) {
 		if a < 0 || b < a || strings.Count(out, "later") != 1 {
 			t.Fatalf("typed %q, want earlier then later, once each", out)
 		}
-		// The verdict waits out the submit window (the fixture draws no
-		// composer): wait on the receipt, on the bubble's clock.
+		// Wait for the child to empty its composer on the bubble's clock.
 		if !dndWait(30*time.Second, func() bool { return p.book().state("a", v.Receipt).State == ReceiptTyped }) {
 			t.Fatalf("receipt %+v, want typed", p.book().state("a", v.Receipt))
 		}

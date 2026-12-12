@@ -724,9 +724,9 @@ func (p *Pane) drainModalQueue() {
 			return // re-held at the front: the dialog is back; wait for it.
 		}
 		if v.Receipt == "" {
-			p.settleReceipt(m, v) // typed, or dropped when refused; a re-hold kept it held
+			p.settleReceipt(m, v)
 		}
-		if (m.HeldForDialog || m.DND) && !p.IsSuspended() && (v.Outcome == DeliveryDelivered || v.Outcome == DeliveryUnchecked) {
+		if (m.HeldForDialog || m.DND) && !p.IsSuspended() && v.Outcome == DeliveryDelivered {
 			LogInfo("inject", "held message delivered", "pane", p.name, "dnd", m.DND,
 				"waited", time.Since(m.Time).Round(time.Second))
 		}

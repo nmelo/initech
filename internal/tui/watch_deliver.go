@@ -45,6 +45,9 @@ func watchLineText(w watch.Watch) string {
 	if w.Late {
 		late = "late: "
 	}
+	if w.UncertainSend() != "" {
+		return fmt.Sprintf("[from initech, watch %s] MISSED: %s%s (%s)", w.ID, late, w.Detail, w.Why)
+	}
 	detail := ""
 	if w.Detail != "" {
 		detail = " (" + w.Detail + ")"
@@ -72,6 +75,7 @@ func (t *TUI) deliverWatches(now time.Time) {
 		t.deliverOwner(owner, byOwner[owner], now)
 	}
 	t.tellSuperOfMisses(now)
+	t.resolveWatchLines(now, nil)
 	t.tellSuperOfHeld(now)
 	t.publishWatchedReceipts(now)
 }
@@ -219,7 +223,7 @@ func (t *TUI) markHandedAndRelease(p *Pane, ids []string, receipt string, now ti
 }
 
 // tellSuperOfMisses tells the owner's super once of each MISSED ending, but
-// not of a quiet stale watch or a withdrawn send, nor when the owner is super or
+// not of a quiet stale watch, unchecked or withdrawn send, nor when the owner is super or
 // the line already went to super. The mark is written before the line, so a
 // restart never tells it twice.
 func (t *TUI) tellSuperOfMisses(now time.Time) {
@@ -252,34 +256,55 @@ func (t *TUI) tellSuperOfHeld(now time.Time) {
 	}
 }
 
-// watchReceiptChanged is onReceipt for window 1 (main goroutine): a handed
-// line's receipt typed marks its watches delivered at the typed time;
-// dropped marks them dropped, and super is told once.
+// watchReceiptChanged handles the notification's own receipt on window 1.
 func (t *TUI) watchReceiptChanged(r ReceiptState) {
-	if t.watches == nil || (r.State != ReceiptTyped && r.State != ReceiptDropped) {
+	if t.watches == nil || (r.State != ReceiptTyped && r.State != ReceiptDropped && !r.uncertain()) {
 		return
 	}
 	now := watchNow()
-	told := false
+	t.resolveWatchLines(now, &r)
+	t.publishWatchedReceipts(now)
+}
+
+// An event may be lost. Each pass also reads the book for outstanding
+// lines. A single message may carry more than one watch's ending.
+func (t *TUI) resolveWatchLines(now time.Time, event *ReceiptState) {
+	told := make(map[string]bool)
 	for _, w := range t.watches.Snapshot(now) {
-		if w.Delivery.Receipt != r.ID || w.Delivery.Handed.IsZero() || !w.Delivery.Delivered.IsZero() || w.Delivery.Dropped != "" {
+		d := w.Delivery
+		if d.Handed.IsZero() || d.Receipt == "" || !d.Delivered.IsZero() || d.ToSuper {
 			continue
 		}
-		if r.State == ReceiptTyped {
+		var r ReceiptState
+		if event == nil {
+			r = t.receiptState(w.Owner, d.Receipt)
+		} else if event.ID == d.Receipt {
+			r = *event
+		} else {
+			continue
+		}
+		if d.Dropped != "" && (r.State != ReceiptTyped || d.UncertainLine() == "") {
+			continue
+		}
+		switch r.State {
+		case ReceiptTyped:
 			at := r.At
 			if at.IsZero() {
 				at = now
 			}
 			_ = t.watches.MarkDelivered(w.ID, at)
-			continue
-		}
-		_ = t.watches.MarkDropped(w.ID, r.Why, now)
-		if !told {
-			told = true
-			t.sendInitechLine(fmt.Sprintf("%s's watch line was dropped (%s): %s", w.Owner, r.Why, watchLineText(w)))
+		case ReceiptUnconfirmed, ReceiptUnchecked:
+			// Old readers skip a line with a recorded drop on restart.
+			// It may have arrived, so do not resend or alert super.
+			_ = t.watches.MarkDropped(w.ID, r.State+": "+r.Why, now)
+		case ReceiptDropped:
+			_ = t.watches.MarkDropped(w.ID, r.Why, now)
+			if !told[r.ID] {
+				told[r.ID] = true
+				t.sendInitechLine(fmt.Sprintf("%s's watch line was dropped (%s): %s", w.Owner, r.Why, watchLineText(w)))
+			}
 		}
 	}
-	t.publishWatchedReceipts(now)
 }
 
 // resolveHandedAtStart is the start's read of each handed, undelivered line
