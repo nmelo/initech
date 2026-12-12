@@ -1,0 +1,40 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+    1.  Default (recommended)  Opus 5.5 · For complex work and everyday tasks
+    2.  Opus 5.5               For complex work and everyday tasks
+    3.  Fable 5.2              For your toughest challenges
+    4.  Sonnet 5.5             Most efficient for simpler tasks
+    5.  Haiku 5.5 ✔            Fastest for quick answers
+  ❯ ▾   More models
+    6.  Fable 5.1              For your toughest challenges
+    7.  Haiku 4.5              Fastest for quick answers
+    8.  Sonnet 5               Most efficient for simpler tasks
+    9.  Opus 5                 For complex work and everyday tasks
+    10. Fable 5                For your toughest challenges
+    11. Opus 4.8               For complex work and everyday tasks
+    12. Opus 4.7               For complex work and everyday tasks
+    13. Opus 4.6               For complex work and everyday tasks
+    14. Sonnet 4.6             Most efficient for simpler tasks
+
+
+
+  ↑/↓ to navigate · enter to collapse · esc to cancel

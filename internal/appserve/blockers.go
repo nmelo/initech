@@ -36,7 +36,7 @@ type RigSnapshot struct {
 type PaneSnapshot struct {
 	Name    string
 	State   string  // running, idle, waiting, background, pending, stopped, suspended
-	Banner  string  // none, permission_prompt, trust_prompt, picker, login, unknown
+	Banner  string  // none, permission_prompt, trust_prompt, picker, model picker, unreadable, login, unknown
 	Replies []Reply // the super pane only: its agent replies, oldest first
 }
 
@@ -92,6 +92,8 @@ var bannerReasons = map[string]string{
 	"permission_prompt": "permission prompt open",
 	"trust_prompt":      "trust prompt open",
 	"picker":            "picker open",
+	"model picker":      "model picker open",
+	"unreadable":        "dialog unreadable",
 	"login":             "login screen open",
 }
 

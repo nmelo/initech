@@ -196,8 +196,8 @@ var silentClaudeDialogs = []struct {
 // silentClaudeDialogPreview returns the preview of a listed silent dialog
 // open on screen, or "". Only the rows where a live dialog can be drawn are
 // read (liveDialogRows: never transcript above a composer frame, so an agent
-// quoting the dialog is not it), and only with an option row carrying the
-// cursor, the answer the dialog waits for.
+// quoting the dialog is not it). A named dialog needs a selected option.
+// A picker frame cut off before its options is unreadable.
 func silentClaudeDialogPreview(rows []string) string {
 	preview, _ := listedClaudeDialog(rows)
 	return preview
@@ -207,6 +207,9 @@ func silentClaudeDialogPreview(rows []string) string {
 // dialog sends its own (late) notice.
 func listedClaudeDialog(rows []string) (preview string, noticed bool) {
 	live := liveDialogRows(rows)
+	if name := claudeModelPicker(live); name != "" {
+		return name, false
+	}
 	hasCursor := false
 	for _, r := range live {
 		if cursorOptionRow.MatchString(r) {
@@ -320,9 +323,15 @@ func (p *Pane) refreshWaitingState() {
 	}
 	// A listed silent dialog counts as on screen too: its own words are
 	// what raised the row, so they are what keeps it (ini-x7f3).
-	onScreen := screenShowsDialogText(rows) || silentClaudeDialogPreview(rows) != ""
+	silent := silentClaudeDialogPreview(rows)
+	onScreen := silent != "" || screenShowsDialogText(rows)
 	if onScreen {
 		p.markModalSeen()
+		// Resizing can reveal or clip the picker's name while it stays open.
+		if silent != "" && p.WaitingTierOf() == WaitingTierListOnly {
+			p.SetWaitingInputTier(silent, WaitingTierListOnly)
+			return
+		}
 		// Upgrade the row's text now that the dialog is actually rendered. Costs
 		// nothing when the text has not changed and does not disturb the clock.
 		// The tier is the row's own (ini-82c.1): a notice raised it to chime,

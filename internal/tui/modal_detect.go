@@ -195,7 +195,58 @@ func paneShowsModalOnScreen(p *Pane) bool {
 // screenShowsModal is paneShowsModalOnScreen over an already-read screen. It
 // reads only the live dialog region (liveDialogRows), never the transcript.
 func screenShowsModal(rows []string) bool {
-	return screenShowsLiveDialog(bottomTextFromRows(liveDialogRows(rows), modalScanWholePane))
+	live := liveDialogRows(rows)
+	return claudeModelPicker(live) != "" || screenShowsLiveDialog(bottomTextFromRows(live, modalScanWholePane))
+}
+
+// Claude Code can put the cursor on the expandable More models row.
+// In a narrow pane the arrow remains but the label can be just an ellipsis.
+var moreModelsRow = regexp.MustCompile(`^\s*❯\s+[▸▾]\s+\S`)
+
+// claudeModelPicker reads the last dialog frame in the live region. Claude
+// Code 2.1.346 drops the navigation hint on a short tile. At 12 columns the
+// heading wraps, and at three rows only the top border fits. When the bottom
+// edge cuts off the choices, keep mail held without claiming to see a choice.
+func claudeModelPicker(live []string) string {
+	for i := len(live) - 1; i >= 0; i-- {
+		if live[i] == "" || strings.Trim(live[i], "▔") != "" {
+			continue
+		}
+		// liveDialogRows also admits older prompts above a composer. This
+		// picker replaces it, so even a quoted option touching the box is history.
+		if _, _, ok := lowestComposerFrame(live[i:]); ok {
+			return ""
+		}
+		body := live[i+1:]
+		if len(body) == 0 {
+			return bannerUnreadable
+		}
+		heading := strings.TrimSpace(body[0])
+		if heading == "Select" && len(body) > 1 {
+			body = body[1:]
+			heading += " " + strings.TrimSpace(body[0])
+		}
+		// At four or five rows the cut marker is on the heading itself.
+		if strings.HasSuffix(heading, "↓") {
+			title := strings.TrimSpace(strings.TrimSuffix(heading, "↓"))
+			if title == "Select" || title == "Select model" {
+				return bannerUnreadable
+			}
+		}
+		if heading != "Select model" {
+			return ""
+		}
+		for _, row := range body[1:] {
+			if cursorOptionRow.MatchString(row) || moreModelsRow.MatchString(row) {
+				return bannerModelPicker
+			}
+		}
+		if strings.HasSuffix(strings.TrimSpace(body[len(body)-1]), "↓") {
+			return bannerUnreadable
+		}
+		return ""
+	}
+	return ""
 }
 
 // composerFrameMaxRows bounds how tall a composer (prompt plus wrapped lines)
@@ -294,8 +345,16 @@ func composerFrame(rows []string, width int) (top, bottom int, ok bool) {
 // frameTop offers an answer: the shape of a dialog drawn above the input box.
 func answerRowJustAbove(rows []string, frameTop int) bool {
 	for i := frameTop - 1; i >= 0; i-- {
-		if strings.TrimSpace(rows[i]) == "" {
+		switch strings.TrimSpace(rows[i]) {
+		case "":
 			continue
+		case "↑/↓ to navigate · s to use this session only · enter to save · esc to cancel",
+			"↑/↓ to navigate · enter to expand · esc to cancel",
+			"↑/↓ to navigate · enter to collapse · esc to cancel":
+			// A live model picker replaces the box. Its complete frame
+			// immediately above one is a quotation, even though the hint
+			// alone would trigger the generic picker guard.
+			return claudeModelPicker(rows[:i]) != bannerModelPicker
 		}
 		return screenOffersAnswer(rows[i])
 	}

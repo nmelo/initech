@@ -246,12 +246,14 @@ func backgroundAgents(rows []string) *int {
 // no recogniser: no specimen could be produced on demand, so a limit banner
 // that latches reads unknown.
 const (
-	bannerNone       = "none"
-	bannerPermission = "permission_prompt"
-	bannerTrust      = "trust_prompt"
-	bannerPicker     = "picker"
-	bannerLogin      = "login"
-	bannerUnknown    = "unknown"
+	bannerNone        = "none"
+	bannerPermission  = "permission_prompt"
+	bannerTrust       = "trust_prompt"
+	bannerPicker      = "picker"
+	bannerModelPicker = "model picker"
+	bannerUnreadable  = "unreadable"
+	bannerLogin       = "login"
+	bannerUnknown     = "unknown"
 )
 
 // trustCursor is where Claude Code's folder trust prompt has its cursor, or
@@ -291,7 +293,11 @@ func trustPromptCursor(text string) trustCursor {
 // input box are not a dialog. A latched dialog no recogniser knows is
 // unknown; nothing open is none.
 func bannerKind(rows []string, latched bool) string {
-	text := strings.Join(liveDialogRows(rows), "\n")
+	live := liveDialogRows(rows)
+	if name := claudeModelPicker(live); name != "" {
+		return name
+	}
+	text := strings.Join(live, "\n")
 	low := strings.ToLower(text)
 	switch {
 	// MEASURED: Claude Code 2.1.310 with an empty config folder, after the

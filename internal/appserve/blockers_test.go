@@ -141,6 +141,8 @@ func TestBlockers_StuckPanesCarryTheirReason(t *testing.T) {
 		pane("eng5", "running", "unknown"),
 		pane("eng6", "running", "none"),
 		pane("eng7", "idle", ""),
+		pane("eng8", "waiting", "model picker"),
+		pane("eng9", "waiting", "unreadable"),
 	}))
 	want := []StuckPane{
 		{Pane: "eng1", Reason: "permission prompt open"},
@@ -148,6 +150,8 @@ func TestBlockers_StuckPanesCarryTheirReason(t *testing.T) {
 		{Pane: "eng3", Reason: "text left unsent in the input box"},
 		{Pane: "eng4", Reason: "login screen open"},
 		{Pane: "eng5", Reason: "a dialog is open"},
+		{Pane: "eng8", Reason: "model picker open"},
+		{Pane: "eng9", Reason: "dialog unreadable"},
 	}
 	if !reflect.DeepEqual(r.Stuck, want) {
 		t.Errorf("stuck = %+v\nwant %+v", r.Stuck, want)
