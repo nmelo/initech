@@ -36,6 +36,9 @@ const (
 	// inputChunkSize splits a large write, so one huge paste does not hold a
 	// single write(2) for its whole length.
 	inputChunkSize = 64 * 1024
+	// Claude interprets ESC plus the next byte as Alt. At 120 ms a
+	// separately pressed Esc followed by b leaves the b in the draft.
+	replayEscapeGap = 120 * time.Millisecond
 )
 
 // stoppedReadingVerdictReason is the sender's verdict for a body partly handed
@@ -60,6 +63,7 @@ type inputItem struct {
 	current  func() bool    // An agent key expires if its screen or operator input changed in the queue.
 	withheld *pendingSubmit // A manual Enter must claim this send just before writing.
 	data     []byte
+	escEnds  []int         // Byte offsets just after standalone Esc keys in a replay.
 	done     chan struct{} // Closed when the write ended; nil when nobody waits.
 	n        int           // Bytes written. Read after done is closed.
 	err      error         // Read after done is closed.
@@ -175,13 +179,25 @@ func (p *Pane) pushInput(it *inputItem) bool {
 		in.mu.Unlock()
 		return false
 	}
-	if in.replayTail != nil && it.done == nil {
-		if n := len(in.q); n > 0 && in.q[n-1] == in.replayTail {
-			in.replayTail.data = append(in.replayTail.data, it.data...)
+	if in.replayTail != nil {
+		// Preserve the event boundary before merging. An Alt chord or a
+		// terminal sequence starts with ESC but is not a standalone Esc.
+		esc := len(it.data) == 1 && it.data[0] == 0x1b
+		if n := len(in.q); it.done == nil && n > 0 && in.q[n-1] == in.replayTail {
+			tail := in.replayTail
+			tail.data = append(tail.data, it.data...)
+			if esc {
+				tail.escEnds = append(tail.escEnds, len(tail.data))
+			}
 			in.mu.Unlock()
 			return true
 		}
-		in.replayTail = it
+		if esc {
+			it.escEnds = []int{1}
+		}
+		if it.done == nil {
+			in.replayTail = it
+		}
 	}
 	if len(in.q) >= inputQueueCap {
 		begin := in.markWedgedLocked()
@@ -244,7 +260,7 @@ func (p *Pane) drainInput() {
 		} else if ps != nil && (!time.Now().Before(ps.deadline) || !p.takePendingSubmit(ps)) {
 			it.err = errors.New("the send is no longer waiting for Enter")
 		} else {
-			it.n, it.err = p.writeChild(it.data)
+			it.n, it.err = p.writeInputItem(it)
 			// Only the drain knows the outcome if the caller stopped waiting.
 			if ps != nil {
 				if it.err != nil {
@@ -272,6 +288,32 @@ func (p *Pane) drainInput() {
 			p.maybeDrainModalQueue() // Held mail goes in now.
 		}
 	}
+}
+
+// Wait in the single writer, after the PTY took Esc. Waiting while
+// queueing would lose the gap if the child was slow to read. The pause
+// also covers a key that arrives just after the replay ends.
+func (p *Pane) writeInputItem(it *inputItem) (int, error) {
+	written := 0
+	for _, end := range it.escEnds {
+		n, err := p.writeChild(it.data[written:end])
+		written += n
+		if err != nil {
+			return written, err
+		}
+		select {
+		case <-p.closingC():
+			if written < len(it.data) {
+				return written, errInputClosed
+			}
+		case <-time.After(replayEscapeGap):
+		}
+	}
+	if written == len(it.data) {
+		return written, nil
+	}
+	n, err := p.writeChild(it.data[written:])
+	return written + n, err
 }
 
 // writeChild writes data to the child's terminal, in chunks.

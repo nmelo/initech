@@ -611,11 +611,9 @@ func resumedSendReply(agent string, ahead int) IPCResponse {
 // Raw PTY write (noBracketedPaste=true, for OpenCode and generic agents):
 // writes the message body directly to the PTY without bracketed paste markers.
 //
-// Codex is handled specially: current Codex enables bracketed paste in the TUI,
-// while its non-bracketed paste-burst detector intentionally turns fast
-// Enter-after-text sequences into a newline instead of submit. For Codex-like
-// panes we therefore inject the body as direct bracketed paste bytes on the PTY
-// and then submit separately.
+// Codex uses typeAgentMessage: bracketed paste, visible echo, separate Enter.
+// Older versions could turn a fast Enter after raw text into a newline.
+// Codex 0.177.3 submitted both 3 and 19 characters plus Enter in one write.
 //
 // Safe to call from any goroutine.
 //
@@ -840,9 +838,8 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	}
 
 	if pane.noBracketedPaste {
-		// Let Codex's non-bracketed paste-burst detection expire before sending
-		// Enter. The 8ms parser window observed in source was not enough in the
-		// full PTY/TUI pipeline; use a larger margin here.
+		// Keep the raw path's paste delay for readers that group a fast
+		// Enter with the preceding text. Codex uses the agent path above.
 		time.Sleep(rawSubmitDelay.Get())
 		LogDebug("inject", "submit", "pane", pane.Name(), "mode", mode, "method", "pty-enter", "delay_ms", rawSubmitDelay.Get().Milliseconds())
 		LogInfo("inject", "submit sent, unconfirmed", "pane", pane.Name(), "mode", mode, "why", "no composer check for this agent type")
@@ -2931,14 +2928,21 @@ func (p *Pane) deliverWithheldSubmit(ps *pendingSubmit, how string) bool {
 	// So layer 1 is consulted here, at the one place a withheld submit is
 	// sent: with a dialog up we keep waiting, and the deadline sweep still
 	// bounds the wait.
-	if paneHasModal(p) || !time.Now().Before(ps.deadline) ||
-		(!ps.fromUnknown && p.operatorKeys.Load() != ps.keysBeforePaste.Load()) {
+	if paneHasModal(p) {
 		return false
 	}
-	if !p.takePendingSubmit(ps) {
+	// An operator paste or stream key must not slip between the last
+	// edit check and responseLoop queueing the encoded Enter.
+	release := p.holdOperatorInput()
+	if !time.Now().Before(ps.deadline) ||
+		(!ps.fromUnknown && p.operatorKeys.Load() != ps.keysBeforePaste.Load()) ||
+		!p.takePendingSubmit(ps) {
+		release()
 		return false
 	}
 	sendSubmitKey(p.emu, p.submitKey)
+	p.awaitEncodedInput()
+	release()
 	LogInfo("inject", "withheld submit DELIVERED: "+how, "receipt", ps.receipt,
 		"pane", p.name, "mode", ps.mode, "waited", time.Since(ps.withheldAt).Round(time.Second), "text", ps.preview)
 	p.reportWithheldDelivery(ps)

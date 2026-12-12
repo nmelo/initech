@@ -517,15 +517,22 @@ including failure, your input follows in the order it arrived. This includes Esc
 Enter, Shift+Enter, clicks, wheel events and focus reports. Other panes stay responsive.
 Keys and pastes count as typing as soon as they arrive, so the next message waits for your
 next pause. Mouse and focus events do not count as typing. Even with `typing_hold_quiet_s`
-set to zero, your input waits during the send itself.
+set to zero, your input waits during the send itself. When replaying a standalone Esc,
+Initech waits 120 ms before the next key so the two keys stay separate. For example,
+Esc followed by `b` would otherwise become Alt+B. An intentional Alt+B stays one shortcut.
 
 In Claude Code, if the message never appears in the box, Initech withholds Enter and releases
 your input after waiting 1.5 seconds for the text, up to 4.5 seconds under load. Once your
 keys reach the pane, a later redraw of that message cannot trigger the withheld Enter.
 If the text appears in time, Initech allows 0.5 seconds for the paste to finish, then up to
 1 second to confirm each Enter (at most two attempts). The first 0.2 seconds after Enter
-allow a stashed draft to return before your keys follow it. A stalled write has its own
-2-second limit.
+allow a stashed draft to return before your keys follow it.
+
+For Codex, Antigravity and Grok Build, Initech waits up to 1 second for the pasted text
+to appear, then up to 1 second to confirm Enter. Codex can retry Enter once, with another
+1 second to confirm it. If an Antigravity paste opens its slash menu, Initech allows up
+to 1 second for the menu to close and another second to confirm removal of the draft.
+Each stalled send write has its own 2-second limit.
 
 For a send to an agent on another machine, the sending machine sizes its wait from its own
 `typing_hold_max_s`, so give both machines the same value.

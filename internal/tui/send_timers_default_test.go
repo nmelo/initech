@@ -20,6 +20,7 @@ func TestSendTimers_ConfirmEchoAndDrainKeepTheirValues(t *testing.T) {
 		{"submitConfirmWindow", submitConfirmWindow, 1000 * time.Millisecond},
 		{"composerEchoWindow", composerEchoWindow, 1500 * time.Millisecond},
 		{"queueDrainInterval", queueDrainInterval, 500 * time.Millisecond},
+		{"replayEscapeGap", replayEscapeGap, 120 * time.Millisecond},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s = %s, want %s", c.name, c.got, c.want)

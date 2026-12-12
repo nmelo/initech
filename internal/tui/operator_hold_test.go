@@ -87,6 +87,156 @@ func TestOperatorHoldRawEnterPrecedesStreamKey(t *testing.T) {
 	})
 }
 
+// Read the Enter as responseLoop does, with a stream key and a paste
+// arriving after the watch was claimed but before Enter was queued.
+func TestOperatorHoldLateEnterPrecedesKeyAndPaste(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, r := paneWithMemPipe(t)
+		p.emu = vt.NewSafeEmulator(80, 24)
+		p.receipts = newReceiptBook()
+		rec := recordPipe(t, r)
+		ps := newPendingSubmit(holdBody, "bracketed", "")
+		ps.deadline = time.Now().Add(withheldSubmitWindow)
+		p.pendingSubmit = ps
+		done := make(chan bool, 1)
+		go func() {
+			p.sendMu.Lock()
+			defer p.sendMu.Unlock()
+			done <- p.deliverWithheldSubmit(ps, "repaint")
+		}()
+		synctest.Wait()
+		if xl9Pending(p) != nil {
+			t.Fatal("the submit was not claimed")
+		}
+		p.streamInput([]byte("k"))
+		p.FlushPaste([]byte("paste"))
+		// Pause between the two halves of responseLoop. Without the
+		// encoder handoff the replay overtakes this already-read Enter.
+		var b [16]byte
+		n, err := p.emu.Read(b[:])
+		if err != nil || string(b[:n]) != "\r" {
+			t.Fatalf("encoded Enter = %q, %v", b[:n], err)
+		}
+		synctest.Wait()
+		p.writeInput(b[:n])
+		go p.responseLoop()
+		ok := <-done
+		synctest.Wait()
+		_ = p.emu.InputPipe().(*io.PipeWriter).Close()
+		if got := rec.take(); !ok || got != "\rk"+string(bracketedBody("paste")) {
+			t.Fatalf("claimed Enter, stream and paste reached the child as %q, delivered %v", got, ok)
+		}
+	})
+}
+
+// A byte comparison alone misses ESC b being parsed as Alt+b. Keep the
+// reader blocked until replay finishes so adjacent writes can coalesce.
+func TestOperatorHoldEscapeStaysSeparate(t *testing.T) {
+	for _, next := range []string{"b", "\r"} {
+		sendBubble(t, func(t *testing.T) {
+			p, r := paneWithMemPipe(t)
+			p.writeInput([]byte("!"))
+			synctest.Wait()
+			release := p.holdOperatorInput()
+			p.streamInput([]byte("\x1b"))
+			p.streamInput([]byte(next))
+			p.streamInput([]byte("\x1bb")) // An intentional Alt+b stays one chord.
+			p.streamInput(bracketedBody("paste"))
+			release()
+			// Advance only the bubble clock past any gap incorrectly
+			// timed from enqueue instead of the child's read.
+			<-time.After(250 * time.Millisecond)
+			read := func(want string) {
+				t.Helper()
+				buf := make([]byte, len(want))
+				if _, err := io.ReadFull(r, buf); err != nil || string(buf) != want {
+					t.Fatalf("got %q, %v, want %q", buf, err, want)
+				}
+			}
+			read("!\x1b")
+			at := time.Now()
+			read(next)
+			if gap := time.Since(at); gap != 120*time.Millisecond {
+				t.Errorf("Esc followed by %q after %s, want 120ms after the child took Esc", next, gap)
+			}
+			at = time.Now()
+			read("\x1bb" + string(bracketedBody("paste")))
+			if time.Since(at) != 0 {
+				t.Fatal("a chord or paste was split")
+			}
+		})
+	}
+}
+
+func TestOperatorHoldCloseDuringEscapeGapStopsReplay(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, r := paneWithMemPipe(t)
+		p.writeInput([]byte("!")) // Keep the two replayed keys in one item.
+		synctest.Wait()
+		release := p.holdOperatorInput()
+		p.streamInput([]byte("\x1b"))
+		p.streamInput([]byte("b"))
+		release()
+		var prefix [2]byte
+		if _, err := io.ReadFull(r, prefix[:]); err != nil || string(prefix[:]) != "!\x1b" {
+			t.Fatalf("before close = %q, %v", prefix, err)
+		}
+		p.markClosing()
+		rec := recordPipe(t, r)
+		<-time.After(250 * time.Millisecond) // Past the gap on the bubble clock.
+		if got := rec.take(); got != "" {
+			t.Fatalf("replay wrote %q after close", got)
+		}
+	})
+}
+
+func TestOperatorHoldUnheldEscapeGoesStraightThrough(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, r := paneWithMemPipe(t)
+		rec := recordPipe(t, r)
+		p.streamInput([]byte("\x1b"))
+		p.streamInput([]byte("b"))
+		synctest.Wait()
+		if got := rec.take(); got != "\x1bb" {
+			t.Fatalf("without a replay the child got %q immediately, want Esc and b", got)
+		}
+	})
+}
+
+func TestOperatorHoldLocalAndAppEscapeStaysSeparate(t *testing.T) {
+	for _, path := range []string{"window", "app"} {
+		t.Run(path, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				p, f := holdRig(t, func(*Pane) {})
+				seen := make(chan struct{})
+				f.key = func(b string) {
+					if strings.HasSuffix(b, "b") {
+						close(seen)
+					}
+				}
+				release := p.holdOperatorInput()
+				if path == "window" {
+					p.SendKey(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
+				} else {
+					go func() {
+						if v := keystrokePane(p, "esc", sendOrigin{From: operatorSender}); v.Outcome != DeliveryDelivered {
+							t.Errorf("Esc verdict %+v", v)
+						}
+					}()
+					synctest.Wait()
+				}
+				p.SendKey(holdKey('b'))
+				release()
+				<-seen
+				synctest.Wait()
+				if got := holdOutside(f); got != "\x1bb" || len(f.writes) != 2 || f.writes[1].at.Sub(f.writes[0].at) != 120*time.Millisecond {
+					t.Fatalf("Esc and b must reach the child 120ms apart, got %q in %d writes", got, len(f.writes))
+				}
+			})
+		})
+	}
+}
+
 func TestOperatorHoldLetsTerminalRepliesThrough(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		p, f := holdRig(t, func(*Pane) {})
@@ -308,9 +458,17 @@ func TestHeldOperatorInput_IsReleasedInArrivalOrder(t *testing.T) {
 			p.SendKey(holdKey('b'))
 			p.SendKey(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
 		})
+		entered := make(chan struct{})
+		f.takes = func(n int) bool {
+			if n == 2 {
+				close(entered)
+			}
+			return true
+		}
 		if v := pkinSend(p, holdBody); v.Outcome != DeliveryDelivered {
 			t.Fatalf("verdict %+v", v)
 		}
+		<-entered
 		synctest.Wait()
 		after, _ := holdAfterEnter(f)
 		if want := "a\x1b\x1b[200~P\x1b[201~s\x03b\r"; after != want {
