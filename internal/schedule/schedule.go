@@ -1,11 +1,9 @@
-// Package schedule is a rig's own crontab: the jobs in .initech/schedule.yaml,
-// when each is due, and the file they live in. It knows nothing about panes or
-// delivery; window 1's scheduler reads it and does the running.
+// Package schedule is a rig's own crontab: the jobs in its two schedule files,
+// when each is due, and how to save them. Window 1 handles delivery.
 //
-// A job is a time of day (with an optional day pattern) or an interval, and
-// either a message or a one-line command, for one pane. The last run is the
-// guard against running a due time twice: a due time at or before it never
-// fires again, which also makes a restart inside the same minute harmless.
+// A job runs on one date, at a recurring time of day or on an interval, with
+// either a message or a one-line command, for one pane. A claim records the
+// last run of a recurring job or removes a dated job before delivery.
 package schedule
 
 import (
@@ -23,6 +21,9 @@ import (
 
 // FileName is the schedule's file inside a rig's .initech folder.
 const FileName = "schedule.yaml"
+
+// OnceFileName keeps dated sends out of older schedulers' reads and rewrites.
+const OnceFileName = "schedule-once.yaml"
 
 // MinInterval is the shortest interval a job may have.
 const MinInterval = time.Minute
@@ -47,8 +48,11 @@ type Job struct {
 	// RunLate is a job that still runs once when it is late by more than
 	// LateBound, however many runs it missed; without it such a job is
 	// skipped (ini-fzz5). A job stored before the field existed is false.
-	RunLate    bool       `yaml:"run_late,omitempty"`
-	Created    time.Time  `yaml:"created"`
+	RunLate bool      `yaml:"run_late,omitempty"`
+	Created time.Time `yaml:"created"`
+	// Due pins the instant chosen at add, with the original local offset.
+	// At remains the user's text for listings.
+	Due        *time.Time `yaml:"due,omitempty" json:"-"`
 	LastRun    *time.Time `yaml:"last_run,omitempty"`
 	LastResult string     `yaml:"last_result,omitempty"`
 	// Told is the delivery failure super was last told of, so a repeat of it
@@ -58,17 +62,27 @@ type Job struct {
 	Line int `yaml:"-"`
 }
 
-// File is the whole schedule.
+// Receipt is all that survives a dated job's claim until delivery completes.
+// After a crash it can identify the owner to warn, but cannot replay the job.
+type Receipt struct {
+	ID    string `yaml:"id"`
+	Owner string `yaml:"owner"`
+	To    string `yaml:"to"`
+}
+
+// File holds either the recurring or the dated schedule.
 type File struct {
-	NextID int   `yaml:"next_id"`
-	Jobs   []Job `yaml:"jobs"`
+	NextID      int       `yaml:"next_id"`
+	Jobs        []Job     `yaml:"jobs"`
+	Unconfirmed []Receipt `yaml:"unconfirmed,omitempty"`
 }
 
 // Path is the schedule file of the rig rooted at root.
 func Path(root string) string { return filepath.Join(root, ".initech", FileName) }
 
-// clock is a parsed At: a time of day and the weekdays it runs on.
+// clock is either a single local minute or a time of day and its weekdays.
 type clock struct {
+	once      time.Time
 	hour, min int
 	days      [7]bool // indexed by time.Weekday
 }
@@ -78,10 +92,38 @@ var dayNames = map[string]time.Weekday{
 	"thu": time.Thursday, "fri": time.Friday, "sat": time.Saturday,
 }
 
-// parseAt reads "HH:MM" with an optional day pattern: daily (the default),
-// weekdays, weekends, or a comma list of mon..sun.
-func parseAt(s string) (clock, error) {
+// OneShot reports whether At uses the dated form. Validate checks the date.
+func (j Job) OneShot() bool { return len(j.At) > 4 && j.At[4] == '-' }
+
+// parseAt reads a local date and time or HH:MM with an optional day pattern.
+func (j Job) parseAt(loc *time.Location) (clock, error) {
 	var c clock
+	s := j.At
+	if j.OneShot() {
+		const layout = "2006-01-02 15:04"
+		if j.Due != nil {
+			if j.Due.Format(layout) != s || j.Due.Second() != 0 || j.Due.Nanosecond() != 0 {
+				return c, fmt.Errorf("at %q does not match the saved due time", s)
+			}
+			return clock{once: *j.Due}, nil
+		}
+		due, err := time.ParseInLocation(layout, s, loc)
+		// Round-trip to reject normalized times such as a missing DST hour.
+		if err != nil || due.Format(layout) != s {
+			return c, fmt.Errorf("at %q: want a local date and time YYYY-MM-DD HH:MM", s)
+		}
+		// ParseInLocation can choose either side of a backward transition.
+		// If the previous offset gives the same minute, take the earlier one.
+		if start, _ := due.ZoneBounds(); !start.IsZero() {
+			_, before := start.Add(-time.Second).Zone()
+			_, offset := due.Zone()
+			first := due.Add(time.Duration(offset-before) * time.Second)
+			if first.Before(due) && first.Format(layout) == s {
+				due = first
+			}
+		}
+		return clock{once: due}, nil
+	}
 	fields := strings.Fields(s)
 	if len(fields) == 0 || len(fields) > 2 {
 		return c, fmt.Errorf("at %q: want HH:MM, optionally followed by daily, weekdays, weekends or days like mon,thu", s)
@@ -123,9 +165,14 @@ func parseAt(s string) (clock, error) {
 	return c, nil
 }
 
-// prevDue is the latest due time at or before now, or zero if none in the
-// past week.
+// prevDue is the latest due time at or before now, or zero if none.
 func (c clock) prevDue(now time.Time) time.Time {
+	if !c.once.IsZero() {
+		if c.once.After(now) {
+			return time.Time{}
+		}
+		return c.once
+	}
 	for back := 0; back <= 7; back++ {
 		d := now.AddDate(0, 0, -back)
 		t := time.Date(d.Year(), d.Month(), d.Day(), c.hour, c.min, 0, 0, now.Location())
@@ -138,6 +185,12 @@ func (c clock) prevDue(now time.Time) time.Time {
 
 // nextDue is the first due time after now.
 func (c clock) nextDue(now time.Time) time.Time {
+	if !c.once.IsZero() {
+		if c.once.After(now) {
+			return c.once
+		}
+		return time.Time{}
+	}
 	for ahead := 0; ahead <= 8; ahead++ {
 		d := now.AddDate(0, 0, ahead)
 		t := time.Date(d.Year(), d.Month(), d.Day(), c.hour, c.min, 0, 0, now.Location())
@@ -150,6 +203,10 @@ func (c clock) nextDue(now time.Time) time.Time {
 
 // Validate reports what is wrong with a job, or nil.
 func (j Job) Validate() error {
+	return j.validate(false)
+}
+
+func (j *Job) validate(adding bool) error {
 	switch {
 	case strings.TrimSpace(j.To) == "":
 		return errors.New("a job needs a pane to deliver to")
@@ -165,8 +222,16 @@ func (j Job) Validate() error {
 		return errors.New("--quiet goes with --command, not --message: only a command's run can be quiet")
 	}
 	if j.At != "" {
-		if _, err := parseAt(j.At); err != nil {
+		c, err := j.parseAt(j.Created.Location())
+		if err != nil {
 			return err
+		}
+		// Only add checks the current minute. Reload must allow late jobs.
+		if adding && j.OneShot() {
+			if !c.once.After(j.Created) {
+				return fmt.Errorf("at %q: choose a future local date and time", j.At)
+			}
+			j.Due = &c.once
 		}
 	}
 	if j.Every != "" {
@@ -215,7 +280,7 @@ type Decision struct {
 func (j Job) Decide(now, started time.Time) Decision {
 	var d Decision
 	if j.At != "" {
-		c, err := parseAt(j.At)
+		c, err := j.parseAt(now.Location())
 		if err != nil {
 			return Decision{}
 		}
@@ -301,7 +366,7 @@ func (j Job) Check(now, started time.Time) (due time.Time, missed, fire bool) {
 // Next is the job's next run after now, for listings.
 func (j Job) Next(now, started time.Time) time.Time {
 	if j.At != "" {
-		c, err := parseAt(j.At)
+		c, err := j.parseAt(now.Location())
 		if err != nil {
 			return time.Time{}
 		}
@@ -323,11 +388,16 @@ func (j Job) Next(now, started time.Time) time.Time {
 
 // Add appends job with a fresh id and returns that id.
 func (f *File) Add(job Job) (string, error) {
-	if err := job.Validate(); err != nil {
+	job.Due = nil // Only the scheduler chooses the instant.
+	if err := job.validate(true); err != nil {
 		return "", err
 	}
+	prefix := "s"
+	if job.OneShot() {
+		prefix = "o"
+	}
 	f.NextID++
-	job.ID = "s" + strconv.Itoa(f.NextID)
+	job.ID = prefix + strconv.Itoa(f.NextID)
 	f.Jobs = append(f.Jobs, job)
 	return job.ID, nil
 }
@@ -362,6 +432,13 @@ func Load(path string) (*File, error) {
 	return parse(path, data)
 }
 
+// A stale counter must never allocate an id still held by a job or receipt.
+func (f *File) datedID(id string) bool {
+	suffix, ok := strings.CutPrefix(id, "o")
+	n, err := strconv.Atoi(suffix)
+	return ok && err == nil && n > 0 && n <= f.NextID
+}
+
 func parse(path string, data []byte) (*File, error) {
 	f := &File{}
 	if len(bytes.TrimSpace(data)) == 0 {
@@ -384,7 +461,14 @@ func parse(path string, data []byte) (*File, error) {
 			}
 		}
 	}
+	once := filepath.Base(path) == OnceFileName
 	seen := map[string]bool{}
+	for _, r := range f.Unconfirmed {
+		if !once || !f.datedID(r.ID) || seen[r.ID] || strings.TrimSpace(r.Owner) == "" || strings.TrimSpace(r.To) == "" {
+			return nil, fmt.Errorf("%s: invalid unconfirmed delivery %q", path, r.ID)
+		}
+		seen[r.ID] = true
+	}
 	for i, j := range f.Jobs {
 		line := 0
 		if jobsNode != nil && i < len(jobsNode.Content) {
@@ -397,6 +481,12 @@ func parse(path string, data []byte) (*File, error) {
 		if j.ID == "" || seen[j.ID] {
 			return nil, fmt.Errorf("%s: line %d: a job needs an id of its own", path, line)
 		}
+		if once && (!j.OneShot() || !f.datedID(j.ID) || j.Due == nil) {
+			return nil, fmt.Errorf("%s: line %d: job %q needs a dated time, due instant and allocated o id", path, line, j.ID)
+		}
+		if !once && (j.OneShot() || j.Due != nil || strings.HasPrefix(j.ID, "o")) {
+			return nil, fmt.Errorf("%s: line %d: dated job %q belongs in %s", path, line, j.ID, OnceFileName)
+		}
 		seen[j.ID] = true
 	}
 	return f, nil
@@ -404,6 +494,16 @@ func parse(path string, data []byte) (*File, error) {
 
 // Save writes the schedule to path atomically, readable by the owner only.
 func Save(path string, f *File) error {
+	return save(path, f, nil)
+}
+
+// SaveClaim makes a dated removal durable before the caller starts delivery.
+// A directory sync error after rename also prevents dispatch.
+func SaveClaim(path string, f *File) error {
+	return save(path, f, (*os.File).Sync)
+}
+
+func save(path string, f *File, syncFile func(*os.File) error) error {
 	data, err := yaml.Marshal(f)
 	if err != nil {
 		return err
@@ -411,7 +511,7 @@ func Save(path string, f *File) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+FileName+".*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
@@ -424,8 +524,22 @@ func Save(path string, f *File) error {
 		tmp.Close()
 		return err
 	}
+	if syncFile != nil {
+		if err := syncFile(tmp); err != nil {
+			tmp.Close()
+			return err
+		}
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil || syncFile == nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return syncFile(dir)
 }

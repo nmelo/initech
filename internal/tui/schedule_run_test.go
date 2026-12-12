@@ -276,11 +276,12 @@ func TestScheduler_AFileThatDoesNotParseKeepsTheLastGoodScheduleRunning(t *testi
 	if err := os.WriteFile(s.path, []byte("jobs:\n  - id: s1\n    to: [broken\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	future := time.Now().Add(2 * time.Second)
-	os.Chtimes(s.path, future, future) // A new mtime the reader will see.
+	future := s.modTime.Add(2 * time.Second)
+	if err := os.Chtimes(s.path, future, future); err != nil {
+		t.Fatal(err)
+	}
 	s.step(clk, clockAt(4, 9, 5))
 	s.step(clk, clockAt(4, 9, 6))
-	time.Sleep(50 * time.Millisecond) // The super line is sent off the tick.
 	d, sup := host.snap()
 	if len(d) != 1 {
 		t.Fatalf("the last good schedule did not run: %v", d)
@@ -288,7 +289,7 @@ func TestScheduler_AFileThatDoesNotParseKeepsTheLastGoodScheduleRunning(t *testi
 	if len(sup) != 1 || !strings.Contains(sup[0], "does not parse") || !strings.Contains(sup[0], "line ") {
 		t.Fatalf("super heard %q, want one line naming the line", sup)
 	}
-	if err := s.change(func(*schedule.File) error { return nil }); err == nil {
+	if err := s.change(false, func(*schedule.File) error { return nil }); err == nil {
 		t.Fatal("a command changed a schedule whose file does not parse")
 	}
 }
@@ -358,10 +359,11 @@ func TestScheduler_AnOwnerThatIsNotAnAgentIsRefusedAtLoad(t *testing.T) {
 	if err := schedule.Save(s.path, f); err != nil {
 		t.Fatal(err)
 	}
-	future := time.Now().Add(2 * time.Second)
-	os.Chtimes(s.path, future, future)
+	future := s.modTime.Add(2 * time.Second)
+	if err := os.Chtimes(s.path, future, future); err != nil {
+		t.Fatal(err)
+	}
 	s.step(clk, clockAt(4, 9, 5))
-	time.Sleep(50 * time.Millisecond)
 	d, sup := host.snap()
 	if len(sup) != 1 || !strings.Contains(sup[0], `owner "mallory" is not an agent`) || !strings.Contains(sup[0], "line ") {
 		t.Fatalf("super heard %q, want the refusal with the line", sup)

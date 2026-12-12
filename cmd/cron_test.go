@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -374,5 +375,33 @@ func TestCronRunLate_ListShowsTheJobAndASkip(t *testing.T) {
 	}
 	if !strings.Contains(out, "run late message: report") {
 		t.Fatalf("the run-late job is not named:\n%s", out)
+	}
+}
+
+func TestOneShot_PastDateExitsOneWithOneLine(t *testing.T) {
+	skipWindows(t)
+	const past = "2026-11-03 03:31"
+	const refusal = "at \"2026-11-03 03:31\": choose a future local date and time"
+	// Run Execute with a fresh Cobra command state, as a new invocation does.
+	if sock := os.Getenv("INITECH_TEST_CRON_PAST"); sock != "" {
+		refreshStableCopy = func() {}
+		t.Setenv("INITECH_AGENT", "")
+		t.Setenv("INITECH_SOCKET", sock)
+		rootCmd.SetArgs([]string{"cron", "add", "--at", past, "--to", "qa1", "--message", "open"})
+		Execute()
+		return
+	}
+	sock, reqs := scriptedIPC(t, map[string]tui.IPCResponse{"cron_add": {Error: refusal}})
+	var stdout, stderr bytes.Buffer
+	child := exec.Command(os.Args[0], "-test.run=^TestOneShot_PastDateExitsOneWithOneLine$")
+	child.Env = append(os.Environ(), "INITECH_TEST_CRON_PAST="+sock)
+	child.Stdout, child.Stderr = &stdout, &stderr
+	err := child.Run()
+	if err == nil || child.ProcessState.ExitCode() != 1 || stdout.Len() != 0 || stderr.String() != refusal+"\n" {
+		t.Fatalf("exit %v, stdout %q, stderr %q", err, stdout.String(), stderr.String())
+	}
+	var add tui.CronAddRequest
+	if got := reqs(); len(got) != 1 || got[0].Action != "cron_add" || json.Unmarshal([]byte(got[0].Text), &add) != nil || add.At != past {
+		t.Fatalf("dated add sent %+v", got)
 	}
 }

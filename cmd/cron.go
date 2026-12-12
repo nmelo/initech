@@ -14,25 +14,28 @@ import (
 var cronCmd = &cobra.Command{
 	Use:   "cron",
 	Short: "Schedule a message or a short command into a pane",
-	Long: `The rig keeps its own schedule in .initech/schedule.yaml, and window 1 runs
-it whenever the rig is up, through restarts and after the session that added a
-job has ended.
+	Long: `Window 1 runs the schedule whenever the rig is up, through restarts and
+after the session that added a job has ended. Recurring jobs live in
+.initech/schedule.yaml. One-shots live in .initech/schedule-once.yaml.
 
-A job is a time of day (09:30, optionally followed by weekdays, weekends or days
-like mon,thu) or an interval of a minute or more (--every 15m), and either a
-message or a one-line command for one pane. A command runs in the rig root, is
-stopped at 30 seconds, and its output, cut to 2 KB, arrives as a message with
-its exit code. With --quiet, a command job's run that exits 0 and prints
+Use --at "YYYY-MM-DD HH:MM" for one future minute in the rig's local time.
+The job is removed when claimed, even if skipped or delivery fails.
+For a recurring job use a time of day (09:30, optionally followed by weekdays,
+weekends or days like mon,thu) or an interval of a minute or more (--every 15m).
+Each job delivers a message or the output of a one-line command to one pane.
+A command runs in the rig root and stops after 30 seconds. The message
+includes its exit code and up to 2 KB of output.
+With --quiet, a command job's run that exits 0 and prints
 nothing but whitespace delivers nothing: no message, no wake, no line to
-super; cron list shows the job as quiet and the run as "quiet: exit 0, no
-output". Any output, a non-zero exit, a stop or a command that did not run
+super. For a recurring job, cron list shows "quiet: exit 0, no output".
+Any output, a non-zero exit, a stop or a command that did not run
 delivers as usual. Deliveries go through the send path, so a dialog or
 do-not-disturb holds them as usual. A job more than 15 minutes late, because
 initech was down or the Mac slept, is skipped, once however many runs it
-missed, and cron list shows the skip; with --run-late it runs once instead and
-says how late. A delivery that cannot happen,
-or a command that fails, is one message to super; a delivery that keeps
-failing for the same reason is said once, until it delivers again.
+missed. The log records skips and cron list shows them for recurring jobs.
+With --run-late it runs once instead and says how late. A delivery or command
+failure goes to super. A failed one-shot delivery also goes to its owner.
+A repeated delivery failure is reported once until the job delivers again.
 
 Not a job runner: one line, no retries, no chaining, and no secrets in the
 file. To change a job, remove it and add it again.`,
@@ -66,7 +69,7 @@ var cronRemoveCmd = &cobra.Command{
 
 func init() {
 	cronAddCmd.Flags().StringVar(&cronTo, "to", "", "The pane to deliver to")
-	cronAddCmd.Flags().StringVar(&cronAt, "at", "", `A time of day, "09:30" or "09:30 weekdays"`)
+	cronAddCmd.Flags().StringVar(&cronAt, "at", "", `Once at a future local "YYYY-MM-DD HH:MM", or repeat at "09:30" or "09:30 weekdays"`)
 	cronAddCmd.Flags().StringVar(&cronEvery, "every", "", "An interval of a minute or more, like 15m")
 	cronAddCmd.Flags().StringVar(&cronMessage, "message", "", "The message to deliver")
 	cronAddCmd.Flags().StringVar(&cronCommand, "command", "", "One line to run in the rig root; its output is delivered")
@@ -92,6 +95,8 @@ func cronCall(cmd *cobra.Command, req tui.IPCRequest) (*tui.IPCResponse, error) 
 }
 
 func runCronAdd(cmd *cobra.Command, _ []string) error {
+	// Execute prints the refusal once. Cobra must not also print it.
+	cmd.SilenceErrors = true
 	if cronQuiet && cronMessage != "" {
 		cmd.SilenceUsage = true
 		return fmt.Errorf("--quiet goes with --command, not --message: only a command's run can be quiet")
@@ -107,11 +112,9 @@ func runCronAdd(cmd *cobra.Command, _ []string) error {
 	// (ini-bqqk). A job due between the add and the remove can run once.
 	// Each flag is checked by its own word in the reply, wherever it sits.
 	if cronQuiet && !strings.Contains(resp.Data, ", quiet") {
-		cmd.SilenceErrors = true
 		return &cronQuietRefusal{rollBackQuietAdd(resp.Data)}
 	}
 	if cronRunLate && !strings.Contains(resp.Data, ", run late") {
-		cmd.SilenceErrors = true
 		return &cronQuietRefusal{rollBackAdd(resp.Data, "--run-late", "would store the job without it")}
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), resp.Data)

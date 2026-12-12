@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/nmelo/initech/internal/schedule"
@@ -71,7 +72,7 @@ func (t *TUI) handleIPCCron(conn net.Conn, req IPCRequest) {
 		job := schedule.Job{Owner: owner, To: add.To, At: add.At, Every: add.Every,
 			Message: add.Message, Command: add.Command, Quiet: add.Quiet, RunLate: add.RunLate, Created: t.sched.now()}
 		var id string
-		err = t.sched.change(func(f *schedule.File) error {
+		err = t.sched.change(job.OneShot(), func(f *schedule.File) error {
 			var e error
 			id, e = f.Add(job)
 			return e
@@ -98,7 +99,7 @@ func (t *TUI) handleIPCCron(conn net.Conn, req IPCRequest) {
 			return
 		}
 		var gone schedule.Job
-		err = t.sched.change(func(f *schedule.File) error {
+		err = t.sched.change(strings.HasPrefix(req.Target, "o"), func(f *schedule.File) error {
 			var e error
 			gone, e = f.Remove(req.Target, by)
 			return e
