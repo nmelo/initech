@@ -67,19 +67,21 @@ const (
 // zero when the text has already moved to a different write.
 type replayPause struct {
 	offset int
-	delay  time.Duration
+	delay  time.Duration // Zero waits only the remainder from a previous write.
 }
 
 // inputItem is one write to the child.
 type inputItem struct {
-	current  func() bool    // An agent key expires if its screen or operator input changed in the queue.
-	withheld *pendingSubmit // A manual Enter must claim this send just before writing.
-	data     []byte
-	paste    bool // One complete operator paste, including any literal CRs.
-	pauses   []replayPause
-	done     chan struct{} // Closed when the write ended; nil when nobody waits.
-	n        int           // Bytes written. Read after done is closed.
-	err      error         // Read after done is closed.
+	current    func() bool    // An agent key expires if its screen or operator input changed in the queue.
+	withheld   *pendingSubmit // A manual Enter must claim this send just before writing.
+	data       []byte
+	paste      bool // One complete operator paste, including any literal CRs.
+	pauses     []replayPause
+	replayed   bool          // Internal key boundaries were recorded before merging.
+	replayText bool          // This write ends in replayed Codex text.
+	done       chan struct{} // Closed when the write ended; nil when nobody waits.
+	n          int           // Bytes written. Read after done is closed.
+	err        error         // Read after done is closed.
 }
 
 // paneInput is the pane's input queue. The zero value is ready: the drain
@@ -94,7 +96,7 @@ type paneInput struct {
 	wedged     bool       // Set by a full queue or a send's bound; cleared when the stuck write returns.
 	dropped    int        // Items dropped this wedge. Keys and emulator replies share the pipe, so one count.
 	replayTail *inputItem // Last queued item in the current replay, nil outside replay.
-	replayText bool       // A Codex Enter would immediately follow replayed text.
+	enterAfter time.Time  // Only the drain reads or writes this, across queue items and drains.
 }
 
 // A hold releases a burst of already accepted input. Let adjacent bytes
@@ -109,22 +111,22 @@ func (in *paneInput) beginReplay() {
 func (in *paneInput) endReplay() {
 	in.mu.Lock()
 	in.replayTail = nil
-	in.replayText = false
 	in.mu.Unlock()
 }
 
 // Record boundaries before the individual input events are lost to
 // batching. A viewer stream read can itself contain several keys.
-func (in *paneInput) recordReplay(dst, event *inputItem, codex bool) {
+func (dst *inputItem) recordReplay(event *inputItem, codex bool) {
+	dst.replayed = true
 	b := event.data
 	start := len(dst.data) - len(b)
 	if codex && event.paste {
-		in.replayText = true
+		dst.replayText = true
 		return
 	}
 	if len(b) == 1 && b[0] == 0x1b {
 		dst.pauses = append(dst.pauses, replayPause{start + 1, replayEscapeGap})
-		in.replayText = false
+		dst.replayText = false
 		return
 	}
 	if !codex || bytes.HasPrefix(b, []byte("\x1b[200~")) {
@@ -138,10 +140,10 @@ func (in *paneInput) recordReplay(dst, event *inputItem, codex bool) {
 			i += 1 + csiTail(string(b[i+2:]))
 			continue
 		}
-		if c == '\r' && in.replayText {
+		if c == '\r' && dst.replayText {
 			dst.pauses = append(dst.pauses, replayPause{start + i, replayCodexEnterGap})
 		}
-		in.replayText = c >= ' ' && c != 0x7f
+		dst.replayText = c >= ' ' && c != 0x7f
 	}
 }
 
@@ -231,11 +233,11 @@ func (p *Pane) pushInput(it *inputItem) bool {
 		if n := len(in.q); it.done == nil && n > 0 && in.q[n-1] == in.replayTail {
 			tail := in.replayTail
 			tail.data = append(tail.data, it.data...)
-			in.recordReplay(tail, it, codex)
+			tail.recordReplay(it, codex)
 			in.mu.Unlock()
 			return true
 		}
-		in.recordReplay(it, it, codex)
+		it.recordReplay(it, codex)
 		if it.done == nil {
 			in.replayTail = it
 		}
@@ -335,6 +337,22 @@ func (p *Pane) drainInput() {
 // Waiting while queueing would lose the gap on a slow child. A pause
 // after Esc also covers a key that arrives just after replay ends.
 func (p *Pane) writeInputItem(it *inputItem) (int, error) {
+	// The hold can end between the last letter and Enter. A new writer
+	// can also start in between. Only a successful replay write arms this
+	// deadline. Other keys pass through without extending it.
+	in := &p.input
+	if !in.enterAfter.IsZero() && !time.Now().Before(in.enterAfter) {
+		in.enterAfter = time.Time{}
+	}
+	if !in.enterAfter.IsZero() && !it.paste && it.current == nil && !bytes.HasPrefix(it.data, []byte("\x1b[200~")) {
+		// Inside a replay, recordReplay already distinguished keys from
+		// paste contents. Only a leading Enter can belong to the prior
+		// write. An unheld stream read may also start with ordinary keys.
+		i := bytes.IndexByte(it.data, '\r')
+		if i == 0 || (i > 0 && !it.replayed && it.data[i-1] != 0x1b) {
+			it.pauses = append([]replayPause{{offset: i}}, it.pauses...)
+		}
+	}
 	written := 0
 	for _, pause := range it.pauses {
 		n, err := p.writeChild(it.data[written:pause.offset])
@@ -342,18 +360,29 @@ func (p *Pane) writeInputItem(it *inputItem) (int, error) {
 		if err != nil {
 			return written, err
 		}
+		delay := pause.delay
+		if delay == 0 {
+			delay = time.Until(in.enterAfter)
+			in.enterAfter = time.Time{}
+			if delay <= 0 {
+				continue
+			}
+		}
 		select {
 		case <-p.closingC():
 			if written < len(it.data) {
 				return written, errInputClosed
 			}
-		case <-time.After(pause.delay):
+		case <-time.After(delay):
 		}
 	}
 	if written == len(it.data) {
 		return written, nil
 	}
 	n, err := p.writeChild(it.data[written:])
+	if err == nil && it.replayText {
+		in.enterAfter = time.Now().Add(replayCodexEnterGap)
+	}
 	return written + n, err
 }
 

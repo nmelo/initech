@@ -231,3 +231,91 @@ func TestOperatorHoldEnterImmediateControls(t *testing.T) {
 		})
 	}
 }
+
+// A send can finish between the last letter and Enter. The child still
+// sees the letters as a burst, even if Enter was never held.
+func TestOperatorHoldCodexEnterJustAfterRelease(t *testing.T) {
+	for _, age := range []time.Duration{100 * time.Millisecond, 400 * time.Millisecond} {
+		t.Run(age.String(), func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				p, r := paneWithMemPipe(t)
+				p.agentType, p.noBracketedPaste = "codex", true
+				defer p.markClosing()
+				release := p.holdOperatorInput()
+				p.streamInput([]byte("yes"))
+				release()
+				<-time.After(time.Second) // The writer is still blocked at the child.
+				read := func(want string) {
+					t.Helper()
+					got := make([]byte, len(want))
+					if _, err := io.ReadFull(r, got); err != nil || string(got) != want {
+						t.Fatalf("child got %q, %v, want %q", got, err, want)
+					}
+				}
+				read("yes")
+				at := time.Now()
+				<-time.After(age)
+				p.streamInput([]byte("\r"))
+				read("\r")
+				if elapsed := time.Since(at); elapsed != max(age, 350*time.Millisecond) {
+					t.Errorf("Enter pressed at %s arrived %s after replay", age, elapsed)
+				}
+				at = time.Now()
+				p.streamInput([]byte("x\r"))
+				read("x\r")
+				if time.Since(at) != 0 {
+					t.Error("ordinary typing restarted the replay delay")
+				}
+			})
+		})
+	}
+}
+
+func TestOperatorHoldCodexOnlyEnterWaitsAfterRelease(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, r := paneWithMemPipe(t)
+		p.agentType, p.noBracketedPaste = "codex", true
+		defer p.markClosing()
+		rec := recordPipe(t, r)
+		release := p.holdOperatorInput()
+		p.streamInput([]byte("yes"))
+		release()
+		synctest.Wait()
+		<-time.After(100 * time.Millisecond)
+		p.FlushPaste([]byte("a\rb"))
+		p.streamInput([]byte("\x1b\r"))
+		p.streamInput([]byte("z\r"))
+		synctest.Wait()
+		if got := rec.take(); got != "yesa\rb\x1b\rz" {
+			t.Errorf("at 100 ms child got %q, want letters and paste only", got)
+		}
+		<-time.After(250 * time.Millisecond)
+		synctest.Wait()
+		if got := rec.take(); got != "\r" {
+			t.Errorf("at 350 ms child got %q, want only Enter", got)
+		}
+	})
+}
+
+// A second replay can coalesce a raw paste with an earlier key while the
+// first replay's deadline is live. Its internal CR still belongs to the paste.
+func TestOperatorHoldCodexMergedPasteAfterRelease(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, r := paneWithMemPipe(t)
+		p.agentType, p.noBracketedPaste = "codex", true
+		defer p.markClosing()
+		release := p.holdOperatorInput()
+		p.streamInput([]byte("yes"))
+		release()
+		synctest.Wait() // Keep the first write blocked.
+		release = p.holdOperatorInput()
+		p.streamInput([]byte("z"))
+		p.FlushPaste([]byte("a\rb"))
+		release()
+		rec := recordPipe(t, r)
+		synctest.Wait()
+		if got := rec.take(); got != "yesza\rb" {
+			t.Errorf("immediately got %q, want the whole paste", got)
+		}
+	})
+}
