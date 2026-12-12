@@ -126,7 +126,7 @@ jobs:
   #
   # THE TIP CHECK runs before the load gate. An active or full tip at
   # this SHA suppresses duplicate work. A tip that skipped any job is
-  # incomplete, and tip.yml wakes on completion to check again. Failure to
+  # incomplete, and tip.yml stays to check the result. Failure to
   # read the previous run fails this check. Other CI runs always proceed.
   gate:
     runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}

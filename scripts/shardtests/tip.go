@@ -2,7 +2,7 @@ package main
 
 // The tip run and the run's timing (ini-2jrh).
 //
-// Pushes to main and completed tip dispatches wake the hosted waiter in
+// Pushes and dispatches on main start a single hosted waiter in
 // tip.yml. Both the waiter and ci.yml's gate check the actual jobs before
 // suppressing a retry. An active tip or a full tip (red or green) suffices.
 // Incomplete attempts count toward spacing, never toward coverage.
@@ -66,6 +66,7 @@ func lastTip(runs []apiRun, self int64) (apiRun, bool) {
 }
 
 type tipDecision struct {
+	active     bool
 	run        bool
 	why        string
 	incomplete int
@@ -90,7 +91,7 @@ func tipGo(repo string, tip bool, sha string, self int64, runs []apiRun) (tipDec
 			break
 		}
 		if r.Status != "completed" {
-			return tipDecision{why: fmt.Sprintf("tip run %d at %s is %s", r.ID, short(sha), r.Status)}, nil
+			return tipDecision{active: true, why: fmt.Sprintf("tip run %d at %s is %s", r.ID, short(sha), r.Status)}, nil
 		}
 		if expected == nil {
 			var err error
@@ -248,8 +249,36 @@ func runTip(args []string) error {
 	return appendFile("GITHUB_STEP_SUMMARY", fmt.Sprintf("### Tip check: %s\n\n%s\n\n", map[bool]string{true: "runs", false: "skipped"}[run], why))
 }
 
-// runStartTip is tip.yml's one step: wait until a tip run may be created,
-// then start one on main if it still needs a full tip run.
+const tipPoll = 3 * time.Minute
+
+// readTip checks the latest main and the attempt history in one poll round.
+func readTip(repo string) (tipDecision, time.Duration, error) {
+	runs, err := tipRuns(repo)
+	if err != nil {
+		return tipDecision{}, 0, fmt.Errorf("could not read the last tip run: %w", err)
+	}
+	var branch struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	if err := apiGet(fmt.Sprintf("repos/%s/branches/main", repo), &branch); err != nil {
+		return tipDecision{}, 0, err
+	}
+	sha := branch.Commit.SHA
+	if sha == "" {
+		return tipDecision{}, 0, errors.New("main has no commit")
+	}
+	d, err := tipGo(repo, true, sha, 0, runs)
+	if err != nil {
+		return tipDecision{}, 0, err
+	}
+	return d, tipWait(runs, time.Now(), d.incomplete), nil
+}
+
+// runStartTip follows dispatched runs itself. A workflow token dispatch
+// cannot be relied on to produce a completion event for another workflow.
+// Only a full run or a successful handoff ends this waiter successfully.
 func runStartTip(args []string) error {
 	fs := flag.NewFlagSet("starttip", flag.ExitOnError)
 	repo := fs.String("repo", "", "owner/name")
@@ -257,44 +286,54 @@ func runStartTip(args []string) error {
 	if *repo == "" {
 		return errors.New("starttip needs -repo")
 	}
+	limit := 30 * time.Minute
+	if os.Getenv("SHORT_WAITER") == "true" {
+		limit = tipPoll
+	}
+	deadline := time.Now().Add(limit)
+	workflows := fmt.Sprintf("repos/%s/actions/workflows/", *repo)
+	var nextStart time.Time
 	for {
-		runs, err := tipRuns(*repo)
+		d, delay, err := readTip(*repo)
+		atLimit := !time.Now().Before(deadline)
 		if err != nil {
-			return fmt.Errorf("could not read the last tip run: %w", err)
+			if atLimit {
+				return fmt.Errorf("tip history still unreadable at the waiter limit: %w", err)
+			}
+			fmt.Printf("TIP: could not read main or its runs, checking again in %s: %v\n", tipPoll, err)
+			time.Sleep(tipPoll)
+			continue
 		}
-		var branch struct {
-			Commit struct {
-				SHA string `json:"sha"`
-			} `json:"commit"`
-		}
-		if err := apiGet(fmt.Sprintf("repos/%s/branches/main", *repo), &branch); err != nil {
-			return err
-		}
-		sha := branch.Commit.SHA
-		if sha == "" {
-			return errors.New("main has no commit")
-		}
-		d, err := tipGo(*repo, true, sha, 0, runs)
-		if err != nil {
-			return err
-		}
-		if !d.run {
+		if !d.run && !d.active {
 			fmt.Println("TIP:", d.why)
 			return nil
 		}
-		if delay := tipWait(runs, time.Now(), d.incomplete); delay > 0 {
-			// Recheck both main and the attempts after every wait. A push
-			// resets the longer interval even while this waiter holds the lock.
-			wait := min(delay, tipEvery)
-			fmt.Printf("TIP: waiting %s before rechecking: %s\n", wait.Round(time.Second), d.why)
-			time.Sleep(wait)
-			continue
+		if atLimit {
+			// The successor uses the normal limit even after a short watch.
+			if err := apiSend("POST", workflows+"tip.yml/dispatches", `{"ref":"main"}`); err != nil {
+				return fmt.Errorf("could not start the next tip waiter: %w", err)
+			}
+			fmt.Println("TIP: handed over to the next waiter:", d.why)
+			return nil
 		}
-		if err := apiSend("POST", fmt.Sprintf("repos/%s/actions/workflows/ci.yml/dispatches", *repo), `{"ref":"main","inputs":{"tip":"true"}}`); err != nil {
-			return fmt.Errorf("could not start the tip run: %w", err)
+		// Honour the spacing even if the dispatch has yet to appear in the list.
+		delay = max(delay, time.Until(nextStart))
+		if d.run && delay <= 0 {
+			if err := apiSend("POST", workflows+"ci.yml/dispatches", `{"ref":"main","inputs":{"tip":"true"}}`); err != nil {
+				return fmt.Errorf("could not start the tip run: %w", err)
+			}
+			nextStart = time.Now().Add(tipEvery)
+			fmt.Println("TIP: started a tip run on main:", d.why)
 		}
-		fmt.Printf("TIP: started a tip run on main at %s: %s\n", short(sha), d.why)
-		return nil
+		// Aim the last poll at the due time without polling twice in three
+		// minutes. Recheck main during longer waits so a push resets backoff.
+		wait := tipPoll
+		if delay > tipPoll && delay < 2*tipPoll {
+			wait = delay
+		}
+		wait = max(tipPoll, min(wait, time.Until(deadline)))
+		fmt.Printf("TIP: waiting %s before rechecking: %s\n", wait.Round(time.Second), d.why)
+		time.Sleep(wait)
 	}
 }
 

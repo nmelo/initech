@@ -1,16 +1,18 @@
 name: Tip
 
-# A push to main or a completed tip dispatch wakes the hosted waiter. It
-# rechecks main and the actual CI jobs. A full red or green tip stops it.
-# Incomplete tips retry without a push. Allow ten minutes between creations,
-# or thirty after three incomplete attempts in a row at the same commit.
+# One hosted waiter follows main until its tip has a full run, red or green.
+# It checks at most once per three minutes. Attempts are ten minutes apart,
+# or thirty after three consecutive incomplete attempts at the same commit.
+# A waiter still needed at its limit hands over once to a fresh waiter.
 on:
   push:
     branches: [main]
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      short_waiter:
+        description: Hand over after one polling interval for a live check
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,19 +20,12 @@ permissions:
 
 jobs:
   start-tip:
-    # Only this hosted job can dispatch workflows. Check the source before
-    # taking the lock so an unrelated completion cannot displace a push.
-    if: >-
-      github.event_name == 'push' ||
-      (github.event.workflow_run.event == 'workflow_dispatch' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
-      github.event.workflow_run.display_title == 'Tip run')
+    if: github.ref == 'refs/heads/main'
     concurrency:
       group: tip-waiter
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 35  # setup and dispatch around the 30-minute interval
+    timeout-minutes: 35  # setup and dispatch around the 30-minute watch
     steps:
       - uses: actions/checkout@v5
         with:
@@ -40,7 +35,8 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Start the next tip run if main still needs one
+      - name: Follow main until a full tip run finishes
         env:
+          SHORT_WAITER: ${{ inputs.short_waiter || false }}
           GH_TOKEN: ${{ github.token }}
         run: go run ./scripts/shardtests starttip -repo "$GITHUB_REPOSITORY"

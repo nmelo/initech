@@ -365,6 +365,7 @@ func TestTipWorkflow_WaitsHostedOneAtATimeAndAloneMayStartWorkflows(t *testing.T
 				Run  string            `yaml:"run"`
 				Uses string            `yaml:"uses"`
 				With map[string]string `yaml:"with"`
+				Env  map[string]string `yaml:"env"`
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
@@ -400,15 +401,18 @@ func TestTipWorkflow_WaitsHostedOneAtATimeAndAloneMayStartWorkflows(t *testing.T
 		if err := pn.Decode(&push); err != nil {
 			t.Fatal(err)
 		}
-		var completed struct {
-			Workflows, Types, Branches []string
+		var dispatch struct {
+			Inputs map[string]struct {
+				Type    string `yaml:"type"`
+				Default bool   `yaml:"default"`
+			} `yaml:"inputs"`
 		}
-		n := w.On["workflow_run"]
-		if err := n.Decode(&completed); err != nil {
+		n := w.On["workflow_dispatch"]
+		if err := n.Decode(&dispatch); err != nil {
 			t.Fatal(err)
 		}
-		if len(w.On) != 2 || strings.Join(push.Branches, ",") != "main" || strings.Join(completed.Workflows, ",") != "CI" || strings.Join(completed.Types, ",") != "completed" || strings.Join(completed.Branches, ",") != "main" {
-			t.Errorf("want push and completed CI on main only, got %v %+v", push, completed)
+		if len(w.On) != 2 || strings.Join(push.Branches, ",") != "main" || dispatch.Inputs["short_waiter"].Type != "boolean" || dispatch.Inputs["short_waiter"].Default {
+			t.Errorf("want only main push and dispatch with short_waiter off by default, got %v", w.On)
 		}
 		job, ok := w.Jobs["start-tip"]
 		if job.Timeout <= 30 {
@@ -418,20 +422,18 @@ func TestTipWorkflow_WaitsHostedOneAtATimeAndAloneMayStartWorkflows(t *testing.T
 		if job.Concurrency.Group != "tip-waiter" || job.Concurrency.Cancel {
 			t.Errorf("want one job-level waiter group with cancel off, got %+v", job.Concurrency)
 		}
-		const allowed = "github.event_name == 'push' || (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.path == '.github/workflows/ci.yml' && github.event.workflow_run.display_title == 'Tip run')"
-		if strings.Join(strings.Fields(job.If), " ") != allowed {
-			t.Errorf("pull requests, forks and non-tip workflows must never wake the waiter, got %q", job.If)
+		if job.If != "github.ref == 'refs/heads/main'" {
+			t.Errorf("off-main dispatch must never start the waiter: %q", job.If)
 		}
 		if len(job.Steps) != 3 || job.Steps[0].Uses != "actions/checkout@v5" || job.Steps[0].With["ref"] != "main" || len(job.Steps[0].With) != 1 || job.Steps[1].Uses != "actions/setup-go@v6" || job.Steps[2].Run != `go run ./scripts/shardtests starttip -repo "$GITHUB_REPOSITORY"` {
-			t.Errorf("waiter must check out only main and use no artifacts or event data in shell: %+v", job.Steps)
+			t.Fatalf("waiter must check out only main and use no artifacts or event data in shell: %+v", job.Steps)
 		}
-		if strings.Count(string(raw), "github.event") != strings.Count(allowed, "github.event") {
-			t.Error("event data outside the waiter condition")
+		if strings.Contains(string(raw), "github.event") || job.Steps[2].Env["SHORT_WAITER"] != "${{ inputs.short_waiter || false }}" || job.Steps[2].Env["GH_TOKEN"] != "${{ github.token }}" {
+			t.Error("waiter must take only the boolean short_waiter input")
 		}
 		if !mayStart || !ok || len(w.Jobs) != 1 || job.RunsOn != "ubuntu-latest" {
 			t.Errorf("tip.yml: may start %v, jobs %d, start-tip on %q; want one hosted job that may start ci.yml", mayStart, len(w.Jobs), job.RunsOn)
 		}
-
 	}
 	if !sawTip {
 		t.Error("no tip.yml: nothing runs the full suite on main")
