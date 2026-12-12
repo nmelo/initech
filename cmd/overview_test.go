@@ -35,7 +35,7 @@ var overviewCoverage = map[string]string{
 	"app-serve": "Your phone and tablet",
 	"suspend":   "Care of the machine", "resume": "Care of the machine", "stop": "Care of the machine",
 	"start": "Care of the machine", "restart": "Care of the machine", "compact": "Care of the machine",
-	"clear": "Care of the machine", "down": "Care of the machine",
+	"clear": "Care of the machine", "down": "Care of the machine", "ctx": "Care of the machine",
 	"serve": "More than one machine", "remote": "More than one machine", "peers": "More than one machine",
 	"reload": "More than one machine",
 	"init":   "A team with roles", "add": "A team with roles", "remove": "A team with roles",

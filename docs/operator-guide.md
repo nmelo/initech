@@ -331,6 +331,7 @@ These are the commands you'll use most. The full list is in the README.
 | Check event history | `log` or `events` |
 | Quit | Alt+q or `quit` (requires confirmation) |
 | Read what an agent said and ran, from its session | `initech last <agent>` in a shell |
+| See the mean context per model call | `initech ctx all --since 1h` in a shell |
 | Add or remove another machine, no restart | `initech remote add <name> --addr <host:port>`, `initech remote remove <name>` (Cross-Machine Daemon) |
 | Set the list strip at the bottom of your own pane (agents) | `initech strip '<item>' ...`, `--stdin`, `--clear` |
 | See what every agent waits for (main window) | Option+T (Alt+t) opens and closes it, or `watches` |
@@ -339,6 +340,18 @@ These are the commands you'll use most. The full list is in the README.
 ### initech last
 
 `initech last <agent> [-n N]` prints the agent's newest N entries (20 by default, at most 200) from its newest Claude Code session transcript, oldest first, as plain text: each entry is its time, its kind (`agent`, `nelson`, `message from <agent>`, `tool`) and its text; a reply keeps its footer lines, and a tool run is its one line and its input and result, cut to 4 KB. It reads the transcript through the reader the app's conversation route uses, so it prints exactly what the app shows: the same entries left out, and a malformed line skipped and counted in a last line `skipped <n> malformed line`. The transcript is the one the pane list names for the agent, also under a rig reached through a symlink. An agent with no transcript prints `no transcript for <agent>` and exits 1; an agent on another machine (`host:agent`, or a pane the list shows as remote) is refused, since only this machine's agents are read; `-n` outside 1 to 200 is refused. A tool result can carry whatever the agent saw, secrets included, so treat the output as you would the agent's pane.
+
+### initech ctx
+
+`initech ctx all --since 1h` shows how many tokens each model call carried on average over the last hour. Choose local agents by name (`eng1,eng2`), quoted glob (`'eng*'`, `'qa*'`) or `all`. This reads the current project's Claude Code transcripts, including earlier sessions and subagent calls. The rig can be stopped. Codex, agy and other non-Claude panes show `not reported`.
+
+`--until` defaults to now. Give `--since` a positive duration such as `30m` or `2h` back from that end, or give an absolute time. Either time accepts RFC 3339 or today's local `HH:MM`. For example, `initech ctx 'qa*' --since 09:00 --until 10:00` includes 09:00 and excludes 10:00. The report prints the window and each row's first and last observed calls in UTC.
+
+Each row counts a message ID once, at the time of its last usage record. Context is input plus cache creation plus cache reads. Output tokens are excluded. The mean, latest and peak are in tokens. The group mean divides the total by the number of distinct calls across all selected agents. If two agents share a transcript or one has a copy, the group uses the latest usage for each ID across both agents. Each call carries equal weight regardless of the gap before the next call. A row with `0 calls` shows dashes in the token columns.
+
+Compactions count explicit transcript boundaries. When a marker is missing, a drop from above 10,000 tokens to 10,000 or fewer in the same session file counts as one compaction. A restart never counts as a drop. The command neither compacts agents nor reports cost, quota points or what the context contains.
+
+The first read scans complete lines in each matching file. Later reads resume at the last complete line after checking the file's identity and the bytes at that position. The disposable index under `initech/ctx` in the user cache holds transcript paths, file checks, offsets, timestamps, message ID digests, token counts and compaction markers. The directory is private (0700) and its files are private (0600). A missing, stale or damaged index is rebuilt. The next run removes indexes for deleted transcripts. A read or write failure stops the command with an error and no partial report.
 
 ### initech strip
 
