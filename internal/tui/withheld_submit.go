@@ -97,6 +97,16 @@ const (
 // surround the prompt (or a marked scroll), a ❯ may be an earlier turn.
 // Keep the visible input separately for the first Enter's edit check.
 func submitFrameRows(rows []string) (submitFrame, []string) {
+	// A wrapped message can itself contain ❯ or a row of dashes.
+	// Anchor the input at the frame before looking for a loose prompt.
+	if top, bottom, ok := lowestComposerFrame(rows); ok {
+		for _, row := range rows[bottom+1:] {
+			if isBoxBorder(row) || isScrolledBoxRule(row) || isComposerPromptRow(row) {
+				return partialBox, nil
+			}
+		}
+		return wholeBox, rows[top+1 : bottom]
+	}
 	_, first, found := composerTailFromRows(rows)
 	if scroll, ok := scrolledBoxFirstRow(rows); ok {
 		first, found = scroll, true
@@ -108,7 +118,8 @@ func submitFrameRows(rows []string) (submitFrame, []string) {
 		t := strings.TrimSpace(s)
 		return t != "" && strings.Trim(t, "─") == ""
 	}
-	top := first > 0 && (plain(rows[first-1]) || isBoxBorder(rows[first-1]) || isScrolledBoxRule(rows[first-1]))
+	// A session name can leave fewer than ten dashes on a narrow tile.
+	top := first > 0 && (plain(rows[first-1]) || labelledRule.MatchString(strings.TrimSpace(rows[first-1])) || isScrolledBoxRule(rows[first-1]))
 	end := len(rows)
 	for i := first + 1; i < len(rows); i++ {
 		if plain(rows[i]) || isBoxBorder(rows[i]) || isScrolledBoxRule(rows[i]) {

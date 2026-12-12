@@ -856,7 +856,8 @@ conditions before submitting, including when another send arrives. It never pres
 into a dialog or after the operator has typed into the pane since the paste began.
 
 While waiting for a late Enter, initech ignores an incomplete box or a prompt with no
-borders. A previous turn can still be visible above the first border. Initech reports
+borders. A previous turn can still be visible above the first border. In a complete
+box, a `❯` quoted on a later row belongs to the message. Initech reports
 other text only after two identical views of a complete box. Claude's own hints still
 count as empty. If the box stays empty throughout the five minutes, the report says
 `the five-minute wait ended without proof of our text`.

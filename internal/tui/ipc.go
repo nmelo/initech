@@ -1448,10 +1448,7 @@ func boxRunIsOurs(p *Pane, ps *pendingSubmit) bool {
 	if paneHasModal(p) {
 		return false
 	}
-	return boxRunIsOursOn(emuRowsBlocking(p.emu), ps)
-}
-
-func boxRunIsOursOn(screen []string, ps *pendingSubmit) bool {
+	screen := emuRowsBlocking(p.emu)
 	// A scrolled box (Claude Code 2.1.326) first, cut off by the bottom edge
 	// on a short pane or not (ini-w6kr): its rows are the middle and end of
 	// a long message, exactly the run this proof reads.
@@ -2881,7 +2878,7 @@ func (p *Pane) judgeWithheld(ps *pendingSubmit, now time.Time) {
 	above := whole && bodyShownAbove(rows, ps)
 	newAbove := above && ps.screenAtWithhold != nil && !bodyShownAbove(ps.screenAtWithhold, ps)
 	tail, _, _ := composerTailFromRows(rows)
-	other := whole && !empty && !above && tail != ps.tailAtWithhold && !boxRunIsOursOn(rows, ps)
+	other := whole && !empty && !above && tail != ps.tailAtWithhold && !boxRunIsOurs(p, ps)
 	// A replacement can take ownership while this pane reads the screen.
 	// Only consecutive complete samples may end a watch on text alone.
 	p.mu.Lock()

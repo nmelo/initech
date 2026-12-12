@@ -90,6 +90,50 @@ func TestWithheldHalfPoll(t *testing.T) {
 	}
 }
 
+func TestWithheldFrameBeforePrompt(t *testing.T) {
+	const quote = "The narrow capture of the box\r\n  shows ❯ Press up and then stops"
+	for _, tc := range []struct {
+		name, body, box, label string
+		width                  int
+		want                   int
+	}{
+		{"Quote", "The narrow capture of the box shows ❯ Press up and then stops", quote, "", 49, 1},
+		{"Draft", "The narrow capture of the box shows ❯ Press up and then stops", "DRAFT " + quote, "", 49, 0},
+		{"Label", "Reply with just BLUE.", "Reply with just BLUE.", "────── my-long-session ─", 24, 1},
+		{"Dashes", "Read the first part\n────────────\nand the second part", "Read the first part\r\n────────────\r\nand the second part", "", 49, 1},
+	} {
+		for _, late := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/late=%t", tc.name, late), func(t *testing.T) {
+				sendBubble(t, func(t *testing.T) {
+					rule := strings.Repeat("─", tc.width)
+					top := tc.label
+					if top == "" {
+						top = rule
+					}
+					f := &pkinFake{body: tc.body, shows: "❯ " + tc.box, after: "❯ ", takes: func(int) bool { return true }}
+					f.screen = func(box string) string {
+						return "\x1b[2J\x1b[H\r\n" + top + "\r\n" + box + "\r\n" + rule
+					}
+					p, _ := pkinSendRigSized(t, f, tc.width, 15)
+					if !late {
+						checkFirstEnter(t, p, f, tc.want)
+						return
+					}
+					f.shows = "❯ "
+					checkFirstEnter(t, p, f, 0)
+					f.paint("❯ " + tc.box)
+					p.maybeRetryWithheldSubmit()
+					p.maybeRetryWithheldSubmit()
+					synctest.Wait()
+					if got := int(f.enters.Load()); got != tc.want {
+						t.Fatalf("got %d late Enters, want %d", got, tc.want)
+					}
+				})
+			})
+		}
+	}
+}
+
 func TestWithheldFirstEnter(t *testing.T) {
 	const ordinary = "Reply with just RAVEN."
 	const footer = "\r\n  Haiku 5.5 │ 4% │ shortcuts"
