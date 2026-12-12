@@ -230,12 +230,15 @@ func TestTipRecovery_RecheckBeforeDispatch(t *testing.T) {
 	h.install(t)
 	synctest.Test(t, func(t *testing.T) {
 		h.runs[0].CreatedAt = time.Now()
-		// A tip may have started by hand during the wait.
-		time.AfterFunc(time.Minute, func() {
-			h.runs = append([]apiRun{{ID: 9, HeadSHA: "aaaaaaa", DisplayTitle: tipTitle, Status: "queued", CreatedAt: time.Now()}}, h.runs...)
-		})
-		if err := runStartTip([]string{"-repo", "o/r"}); err != nil || len(h.sent) != 0 {
-			t.Fatalf("an attempt appeared during the wait: sent %v, err %v", h.sent, err)
+		// A manual tip appears between polls. Change the response in the
+		// reader itself: advancing virtual time does not synchronize writes.
+		h.onPoll = func(h *tipHistory) {
+			if len(h.polls) == 2 {
+				h.runs = append([]apiRun{{ID: 9, HeadSHA: "aaaaaaa", DisplayTitle: tipTitle, Status: "queued", CreatedAt: time.Now()}}, h.runs...)
+			}
+		}
+		if err := runStartTip([]string{"-repo", "o/r"}); err != nil || len(h.polls) < 2 || len(h.sent) != 0 {
+			t.Fatalf("an attempt appeared during the wait: polls %v, sent %v, err %v", h.polls, h.sent, err)
 		}
 	})
 }
