@@ -162,10 +162,16 @@ func keystrokeClassifyRows(p *Pane, rows []string) keystrokeScreenRead {
 	if !ok {
 		return keystrokeScreenRead{kind: kindUnknown}
 	}
-	first = strings.TrimPrefix(first, " ")
+	// The space after the prompt is non-breaking on newer Claude frames.
+	if strings.HasPrefix(first, "\u00a0") {
+		first = strings.TrimPrefix(first, "\u00a0")
+	} else {
+		first = strings.TrimPrefix(first, " ")
+	}
 	lines := []string{strings.TrimRight(first, " ")}
 	for _, line := range rows[top+2 : bottom] {
-		lines = append(lines, strings.TrimRight(line, " "))
+		// Continuations can have the same two-column gutter as the prompt.
+		lines = append(lines, strings.TrimRight(strings.TrimPrefix(line, "  "), " "))
 	}
 	p.mu.Lock()
 	held := p.pendingSubmit
@@ -229,13 +235,36 @@ func keystrokeJudge(p *Pane, s keystrokeScreenRead, key string, super bool) stri
 // Only a complete, unedited draft may receive a single Enter. The sweep’s
 // partial-body evidence is deliberately insufficient for a manual key.
 func (s keystrokeScreenRead) ownsUntakenText(p *Pane) bool {
-	if s.draft == "" || s.draft != p.untakenText || p.untakenOperatorKey != p.operatorKeys.Load() {
+	if s.draft == "" || p.untakenText == "" || p.untakenOperatorKey != p.operatorKeys.Load() {
 		return false
 	}
 	if p.agentReader() != noAgentReader {
-		return true
+		return s.draft == p.untakenText
 	}
-	return s.held != nil && !s.held.fromUnknown && time.Now().Before(s.held.deadline)
+	return s.held != nil && !s.held.fromUnknown && time.Now().Before(s.held.deadline) &&
+		matchesClaudeDraft(s.draft, p.untakenText)
+}
+
+// A display row may end mid-word or lose spaces in the terminal's padding.
+// A real newline must end a row, and an empty row needs a real newline.
+// The final row must exhaust the original body exactly.
+func matchesClaudeDraft(display, body string) bool {
+	for {
+		row, next, more := strings.Cut(display, "\n")
+		rest, ok := strings.CutPrefix(body, row)
+		if !ok {
+			return false
+		}
+		if !more {
+			return rest == ""
+		}
+		rest = strings.TrimLeft(rest, " ")
+		rest, hardBreak := strings.CutPrefix(rest, "\n")
+		if !hardBreak && (row == "" || rest == "") {
+			return false
+		}
+		display, body = next, rest
+	}
 }
 
 // isClaudePane reports a Claude Code pane: the one type whose account

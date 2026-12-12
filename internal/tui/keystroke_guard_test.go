@@ -392,6 +392,53 @@ func TestKeystrokeClaudeWholeBody(t *testing.T) {
 	})
 }
 
+func TestKeystrokeWrappedClaudeDraft(t *testing.T) {
+	first := strings.Repeat("a", 78)
+	last := strings.Repeat("b", 42)
+	words := strings.Repeat("alpha ", 12) + "bravo"
+	for _, tc := range []struct {
+		name, body string
+		rows       []string
+		allow      bool
+	}{
+		{"two rows", first + last, []string{first, last}, true},
+		{"three rows", words + " " + first + last, []string{words, "  " + first, "  " + last}, true},
+		{"hard break then wrap", words + "\n" + first + last, []string{words, first, last}, true},
+		{"blank line", words + "\n\n" + last, []string{words, "", last}, true},
+		{"changed letter", first + last, []string{first, "c" + last[1:]}, false},
+		{"added word", first + last, []string{first, last + " extra"}, false},
+		{"lost word", first + last + " extra", []string{first, last}, false},
+		{"changed interior space", words + " " + last, []string{strings.Replace(words, " ", "  ", 1), last}, false},
+		{"misplaced break", first + last[:10] + "\n" + last[10:], []string{first, last}, false},
+		{"extra blank row", first + last, []string{first, "", last}, false},
+		{"captured prompt", "Draft for review only.", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				p, child, _, _ := withheldKeyRig(t, tc.body)
+				rows := tc.rows
+				if rows == nil {
+					rows = lvxwFixture(t, "claude346/short_w49.txt")
+				} else {
+					rule := strings.Repeat("─", 80)
+					rows = append([]string{"✻ Done.", rule, "❯ " + rows[0]}, rows[1:]...)
+					rows = append(rows, rule, "  ⏵⏵ bypass permissions on", "")
+				}
+				r0q14Paint(t, p, rows)
+				v := keystrokePane(p, "enter", lzbuSuper)
+				synctest.Wait()
+				if tc.allow {
+					if v.Outcome != DeliveryDelivered || child.enters.Load() != 1 || xl9Pending(p) != nil {
+						t.Fatalf("untouched draft: %+v, Enter count %d", v, child.enters.Load())
+					}
+				} else if v.Outcome != DeliveryNotDelivered || child.enters.Load() != 0 || xl9Pending(p) == nil {
+					t.Fatalf("changed draft: %+v, Enter count %d", v, child.enters.Load())
+				}
+			})
+		})
+	}
+}
+
 func TestKeystrokePeerJudgesItsOwnDialog(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		p, a := lzbuAccountRig(t, 62, lzbuAccountLabels)
