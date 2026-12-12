@@ -197,7 +197,7 @@ func TestWithheldVisibleProofFloor(t *testing.T) {
 }
 
 func TestWithheldHintAndFrameGuards(t *testing.T) {
-	for _, draft := range []string{queuedMessagesHint + " draft", `Try "write a test" first`, "Try this"} {
+	for _, draft := range []string{queuedMessagesHint + " draft", `Try "write a test" first`, "Try this", "Press up to edit…", `Try "a note…`} {
 		t.Run(draft, func(t *testing.T) {
 			sendBubble(t, func(t *testing.T) {
 				f := &pkinFake{body: firstEnterBody, shows: firstEnterScroll(49), takes: func(int) bool { return true }}
@@ -225,6 +225,36 @@ func TestWithheldHintAndFrameGuards(t *testing.T) {
 			t.Fatal("unframed prompt authorized a late Enter over other text")
 		}
 	})
+}
+
+func TestWithheldUnframedFirstEnterVeto(t *testing.T) {
+	p, _, _ := proofPane(t)
+	ps := newPendingSubmit(firstEnterBody, "bracketed", "")
+	rows := []string{"❯ " + firstEnterBody[:47], "  Haiku 5.5 │ 4%"}
+	if !ps.provesSubmit(p, rows, true) {
+		t.Fatal("the initial echo changed a borderless prompt")
+	}
+	if ps.provesSubmit(p, rows, false) {
+		t.Fatal("a changed prompt alone authorized retry")
+	}
+	ps.tailAtWithhold = strings.TrimSpace(firstEnterBody[:47])
+	if ps.provesSubmit(p, rows, true) {
+		t.Fatal("unchanged partial prompt authorized Enter")
+	}
+	ps.tailAtWithhold = ""
+	p.mu.Lock()
+	p.dialogOpen = true
+	p.mu.Unlock()
+	if ps.provesSubmit(p, rows, true) {
+		t.Fatal("changed prompt authorized Enter into a dialog")
+	}
+	p.mu.Lock()
+	p.dialogOpen = false
+	p.mu.Unlock()
+	p.noteOperatorKey()
+	if ps.provesSubmit(p, rows, true) {
+		t.Fatal("changed prompt authorized Enter after an operator key")
+	}
 }
 
 func TestWithheldQuietDeadlineOutsideReceiptAndFailedSuper(t *testing.T) {

@@ -730,8 +730,8 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 		paste = newPendingSubmit(text, mode, "")
 		paste.keysBeforePaste.Store(pane.operatorKeys.Load())
 		rows := emuRowsBlocking(pane.emu)
-		before, _ := submitBox(rows)
-		paste.hadDraft = submitHasDraft(before)
+		cols, _ := pane.emuSize()
+		paste.hadDraft = submitHasDraft(rows, cols)
 		if paste.hadDraft {
 			draft, _, _ = composerTailFromRows(rows)
 		}
@@ -775,9 +775,13 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	// codex-native confirm dialogs via the "enter to confirm" pattern) until
 	// someone measures their composers and widens this deliberately.
 	beltApplies := !pane.noBracketedPaste
-	tailBefore, hasComposer := composerTail(pane)
+	var tailBefore string
+	var hasComposer bool
 	if paste != nil {
-		paste.hadDraft = paste.hadDraft || !hasComposer || submitHasDraft(tailBefore)
+		rows := emuRowsBlocking(pane.emu)
+		tailBefore, _, hasComposer = composerTailFromRows(rows)
+		cols, _ := pane.emuSize()
+		paste.hadDraft = paste.hadDraft || !hasComposer || submitHasDraft(rows, cols)
 	}
 
 	var wrote childWrite

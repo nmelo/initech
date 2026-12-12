@@ -6,29 +6,48 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/mattn/go-runewidth"
 )
 
-// Claude puts its own hint in an otherwise empty composer. Only a
-// complete hint counts. Any additional text can be an operator draft.
-func submitHasDraft(text string) bool {
-	if text == "" || text == queuedMessagesHint {
+// Compare the entire box, since a wrap can eat a space. Claude 2.1.346
+// also clips the hint with an ellipsis in the last column of a narrow
+// tile. A shorter prefix or extra text is a possible draft.
+func submitHasDraft(rows []string, width int) bool {
+	text, scrolled := submitBox(rows)
+	if scrolled {
+		return true
+	}
+	if text == "" || stripSpace(text) == stripSpace(queuedMessagesHint) {
 		return false
 	}
-	suggestion, ok := strings.CutPrefix(text, `Try "`)
-	return !ok || !strings.HasSuffix(suggestion, `"`) || strings.Count(suggestion, `"`) != 1
+	// The prompt and its space take two columns.
+	cut, ellipsis := strings.CutSuffix(text, "…")
+	clipped := ellipsis && runewidth.StringWidth(text)+2 == width && utf8.RuneCountInString(cut) >= minHintPrefix
+	if clipped && strings.HasPrefix(queuedMessagesHint, cut) {
+		return false
+	}
+	suggestion, ok := strings.CutPrefix(stripSpace(text), `Try"`)
+	if !ok {
+		return true
+	}
+	if clipped && !strings.Contains(suggestion, `"`) {
+		return false
+	}
+	return !strings.HasSuffix(suggestion, `"`) || strings.Count(suggestion, `"`) != 1
 }
 
-// With no borders the prompt can be followed immediately by a footer.
-// Require the entire changed prompt row, including anything before or
-// after the paste. A visible border means we must use the whole box.
-func (ps *pendingSubmit) unframedEcho(rows []string) bool {
+// Without either border we cannot separate a wrapped echo from the
+// footer. The initial send can use a changed prompt or visible body.
+// Use the same snapshot as the dialog check. Never retry on this test.
+func (ps *pendingSubmit) initialUnframedPaste(rows []string) bool {
 	top, span := composerSpan(rows)
 	if len(span) == 0 || !isComposerPromptRow(span[0]) || isRegionRule(span[len(span)-1]) ||
 		(top > 0 && strings.HasPrefix(strings.TrimSpace(rows[top-1]), "─")) {
 		return false
 	}
 	echo := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(span[0]), "❯"))
-	return echo != ps.tailAtWithhold && ps.bodyFlat != "" && stripSpace(echo) == ps.bodyFlat
+	return echo != ps.tailAtWithhold || provenRunes(span, ps.bodyLines) >= minProvenRunes
 }
 
 // submitBox reads a single frame, excluding the transcript and footer.
@@ -73,10 +92,6 @@ func (ps *pendingSubmit) provesSubmit(p *Pane, rows []string, first bool) bool {
 	if run == "" {
 		return false
 	}
-	// Never use the prompt alone for a late Enter.
-	if first && !scrolled && run != ps.bodyFlat && ps.unframedEcho(rows) {
-		return true
-	}
 	if marker := collapsedPaste.FindStringSubmatch(text); marker != nil {
 		// The count belongs to one paste only. Dropping a prefix, a second
 		// paste or a suffix here would authorize a mixed draft.
@@ -87,6 +102,9 @@ func (ps *pendingSubmit) provesSubmit(p *Pane, rows []string, first bool) bool {
 			return !scrolled && ps.pasteCount == 0 && ps.bodyRunes > collapsedOneLineRunes
 		}
 		return !scrolled && marker[1] == strconv.Itoa(ps.pasteCount)
+	}
+	if first && !scrolled && ps.initialUnframedPaste(rows) {
+		return true
 	}
 	if scrolled || run != ps.bodyFlat {
 		// Older Claude keeps the prompt in a scrolled box. Only a

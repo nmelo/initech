@@ -61,7 +61,7 @@ var lockingCallAllowlist = map[string]string{
 	"composerTailAt":                "send goroutine (injectText under sendMu)",
 	"withholdSubmit":                "send goroutine (sendPaneTextLocked under sendMu): the capture at WITHHELD (ini-hkxn)",
 	"Pane.judgeWithheld":            "readLoop (the withheld retry, under sendMu) or the sweep's own goroutine: the withheld verdict (ini-e1lp)",
-	"sendPaneTextLocked":            "send goroutine under sendMu: pre-stash draft and final echo before Enter",
+	"sendPaneTextLocked":            "send goroutine under sendMu: draft before and after stash, final echo before Enter",
 	"composerAcceptedBody":          "send goroutine under sendMu: polling for the first echo",
 	"Pane.maybeRetryWithheldSubmit": "readLoop or maintenance sweep worker after acquiring sendMu",
 	"Pane.settlePendingSubmit":      "next send on its send goroutine under sendMu",
