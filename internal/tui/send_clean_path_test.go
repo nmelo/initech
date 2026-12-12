@@ -54,8 +54,8 @@ func TestCleanPath_AnInitechSendTypesTheCleanBody(t *testing.T) {
 func TestCleanPath_AScheduleMessageTypesTheCleanBody(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		tui, _, f := rig47vy(t)
-		if ok, why := tui.deliver("eng2", hostile47vy, "cron"); !ok {
-			t.Fatalf("schedule delivery refused: %s", why)
+		if v := tui.deliver("eng2", hostile47vy, "cron"); v.Outcome != DeliveryDelivered {
+			t.Fatalf("schedule delivery: %+v", v)
 		}
 		assertCleanPaste(t, "schedule", f)
 	})

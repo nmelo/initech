@@ -125,7 +125,13 @@ func TestOneShot_LateAfterRestart(t *testing.T) {
 		clk.set(clockAt(9, 3, 47))
 		back := newRigScheduler(tui.sched.root, host, clk.now)
 		back.step(clk, clk.now())
+		// A restart can recover an unsent notice. It must already have
+		// reached the owner on the skip tick when the owner is available.
+		if got, _ := host.snap(); !run && (len(got) != 1 || got[0] != "eng1|initech|[from initech] schedule o1 to qa1: not sent, 16m late, allowed 15m") {
+			t.Fatalf("on the skip tick: %q", got)
+		}
 		back.step(clk, clockAt(10, 3, 31))
+		newRigScheduler(back.root, host, clk.now).step(clk, clk.now())
 		got, sup := host.snap()
 		if len(back.snapshot()) != 0 || len(sup) != 0 {
 			t.Fatalf("after late run: jobs %+v, super %q", back.snapshot(), sup)
@@ -134,7 +140,7 @@ func TestOneShot_LateAfterRestart(t *testing.T) {
 			if len(got) != 1 || !strings.Contains(got[0], "(due 2026-11-09 03:31 while initech was down, 16m late) open") {
 				t.Fatalf("run late: %q", got)
 			}
-		} else if len(got) != 0 || strings.Count(logs.String(), "16m late, allowed 15m (1 run skipped)") != 1 {
+		} else if len(got) != 1 || strings.Count(logs.String(), "16m late, allowed 15m (1 run skipped)") != 1 {
 			t.Fatalf("skip: %q, log %q", got, logs.String())
 		}
 	}
@@ -145,10 +151,10 @@ type pausedOneShot struct {
 	entered, resume chan struct{}
 }
 
-func (h *pausedOneShot) deliver(to, text, from string) (bool, string) {
+func (h *pausedOneShot) deliver(to, text, from string) SendVerdict {
 	close(h.entered)
 	<-h.resume
-	return true, ""
+	return SendVerdict{Outcome: DeliveryDelivered}
 }
 
 func TestOneShot_ConsumedBeforeDeliveryAndCrashWarnsOnce(t *testing.T) {

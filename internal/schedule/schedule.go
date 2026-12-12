@@ -58,16 +58,24 @@ type Job struct {
 	// Told is the delivery failure super was last told of, so a repeat of it
 	// is said once; a delivery clears it.
 	Told string `yaml:"told,omitempty"`
+	// UnconfirmedTold is independent of failures. Only a confirmed run
+	// arms another warning, even across a restart or a change of reason.
+	UnconfirmedTold bool `yaml:"unconfirmed_told,omitempty" json:"-"`
 	// Line is where the job starts in the file it was read from; never written.
 	Line int `yaml:"-"`
 }
 
-// Receipt is all that survives a dated job's claim until delivery completes.
-// After a crash it can identify the owner to warn, but cannot replay the job.
+// Receipt identifies a dated job's pending notice. It holds no command or
+// message, so a restart can report the outcome but cannot replay the job.
 type Receipt struct {
 	ID    string `yaml:"id"`
 	Owner string `yaml:"owner"`
 	To    string `yaml:"to"`
+	// A skip is known at claim time. An interrupted send has neither a
+	// skip nor a send time. A refused warning keeps the send details.
+	SkippedLate time.Duration `yaml:"skipped_late,omitempty"`
+	SentAt      time.Time     `yaml:"sent_at,omitempty"`
+	Reason      string        `yaml:"reason,omitempty"`
 }
 
 // File holds either the recurring or the dated schedule.
@@ -497,7 +505,7 @@ func Save(path string, f *File) error {
 	return save(path, f, nil)
 }
 
-// SaveClaim makes a dated removal durable before the caller starts delivery.
+// SaveClaim makes a slot claim or dated removal durable before the caller starts delivery.
 // A directory sync error after rename also prevents dispatch.
 func SaveClaim(path string, f *File) error {
 	return save(path, f, (*os.File).Sync)

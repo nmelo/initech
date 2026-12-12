@@ -126,11 +126,11 @@ func TestCron_AWindowWithoutASchedule(t *testing.T) {
 func TestCron_DeliveryNamesWhyItCouldNot(t *testing.T) {
 	dead := newResourceTestPane("eng9", false, StateDead, "", time.Now())
 	tui, _ := cronTUI(t, dead)
-	if ok, why := tui.deliver("ghost", "hi", "eng1"); ok || !strings.Contains(why, `no pane named "ghost"`) {
-		t.Fatalf("no pane: ok %v why %q", ok, why)
+	if v := tui.deliver("ghost", "hi", "eng1"); v.Outcome != DeliveryNotDelivered || !strings.Contains(v.Reason, `no pane named "ghost"`) {
+		t.Fatalf("no pane: %+v", v)
 	}
-	if ok, why := tui.deliver("eng9", "hi", "eng1"); ok || !strings.Contains(why, "not running") {
-		t.Fatalf("a dead pane: ok %v why %q", ok, why)
+	if v := tui.deliver("eng9", "hi", "eng1"); v.Outcome != DeliveryNotDelivered || !strings.Contains(v.Reason, "not running") {
+		t.Fatalf("a dead pane: %+v", v)
 	}
 }
 

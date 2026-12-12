@@ -23,14 +23,21 @@ type fakeScheduleHost struct {
 	refuse    map[string]string // pane -> why
 }
 
-func (h *fakeScheduleHost) deliver(to, text, from string) (bool, string) {
+func (h *fakeScheduleHost) deliver(to, text, from string) SendVerdict {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if why, ok := h.refuse[to]; ok {
-		return false, why
+		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: why}
 	}
 	h.delivered = append(h.delivered, to+"|"+from+"|"+text)
-	return true, ""
+	return SendVerdict{Outcome: DeliveryDelivered}
+}
+
+func (h *fakeScheduleHost) warnSchedule(owner, line string) bool {
+	if owner == "" {
+		owner = superPaneName
+	}
+	return h.deliver(owner, "[from initech] "+line, initechSender).Outcome != DeliveryNotDelivered
 }
 
 func (h *fakeScheduleHost) tellSuper(text string) {
@@ -345,8 +352,12 @@ func TestScheduler_ARestartWhileADeliveryIsInFlightDoesNotRunItTwice(t *testing.
 
 type blockingHost struct{ block chan struct{} }
 
-func (b *blockingHost) deliver(string, string, string) (bool, string) { <-b.block; return true, "" }
-func (b *blockingHost) tellSuper(string)                              { <-b.block }
+func (b *blockingHost) deliver(string, string, string) SendVerdict {
+	<-b.block
+	return SendVerdict{Outcome: DeliveryDelivered}
+}
+func (b *blockingHost) warnSchedule(string, string) bool { <-b.block; return true }
+func (b *blockingHost) tellSuper(string)                 { <-b.block }
 
 // TestScheduler_AnOwnerThatIsNotAnAgentIsRefusedAtLoad: a hand edit must say who
 // it is from. The refusal names the line, and the last good schedule runs on.

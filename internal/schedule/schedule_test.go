@@ -25,7 +25,7 @@ func TestFile_RoundTripKeepsEveryFieldByteForByte(t *testing.T) {
 		{ID: "s1", Owner: "eng1", To: "super", At: "09:30 weekdays", Message: "standup in 5",
 			Created: at(4, 8, 0), LastRun: ptr(at(4, 9, 30)), LastResult: "delivered"},
 		{ID: "s2", Owner: "qa1", To: "qa1", Every: "15m", Command: "bd ready --json | head -c 200",
-			Created: at(4, 8, 1)},
+			Created: at(4, 8, 1), UnconfirmedTold: true},
 	}}
 	if err := Save(path, want); err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestFile_RoundTripKeepsEveryFieldByteForByte(t *testing.T) {
 		!g.LastRun.Equal(at(4, 9, 30)) || g.LastResult != "delivered" {
 		t.Fatalf("a field was lost: %+v", g)
 	}
-	if h := got.Jobs[1]; h.Every != "15m" || h.Command != "bd ready --json | head -c 200" || h.LastRun != nil {
+	if h := got.Jobs[1]; h.Every != "15m" || h.Command != "bd ready --json | head -c 200" || h.LastRun != nil || !h.UnconfirmedTold {
 		t.Fatalf("a field was lost: %+v", h)
 	}
 	if got.NextID != 2 {

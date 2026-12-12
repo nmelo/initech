@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,8 +38,10 @@ const (
 // send path, and one line to super.
 type scheduleHost interface {
 	// deliver sends text to the pane named to, as from, through the send path.
-	// It reports whether the message was taken, and why not.
-	deliver(to, text, from string) (ok bool, why string)
+	deliver(to, text, from string) SendVerdict
+	// warnSchedule hands a schedule notice to a running owner
+	// or to super. An empty owner selects super directly.
+	warnSchedule(owner, line string) bool
 	// tellSuper sends super one line from initech. It never fails silently.
 	tellSuper(text string)
 }
@@ -126,48 +129,14 @@ func (s *rigScheduler) tick() {
 	s.reloadIfChanged(&s.scheduleStore)
 	s.reloadIfChanged(&s.once)
 	now := s.now()
-	var claims []claim
-	skipped := false
 	s.mu.Lock()
-	for i := range s.file.Jobs {
-		j := &s.file.Jobs[i]
-		if s.inFlight[j.ID] {
-			continue
-		}
-		dec := j.Decide(now, s.started)
-		if dec.Skip {
-			// Late past schedule.LateBound (ini-fzz5): the slot is claimed
-			// as if run, so it never fires later, and said once in the job's
-			// last result and the log; nothing is delivered, super is not
-			// told. A quiet job's skip shows too: quiet hides runs, not skips.
-			d := dec.Due
-			j.LastRun = &d
-			j.LastResult = schedule.SkipResult(dec.Late, dec.Runs)
-			LogInfo("schedule", fmt.Sprintf("schedule %s (to %s): %s", j.ID, j.To, j.LastResult))
-			skipped = true
-			continue
-		}
-		if !dec.Fire {
-			continue
-		}
-		d := dec.Due
-		j.LastRun = &d
-		j.LastResult = "running"
-		s.inFlight[j.ID] = true
-		claims = append(claims, claim{job: *j, due: dec.Due, missed: dec.Missed, late: dec.Late})
-	}
-	if len(claims) > 0 || skipped {
-		s.saveLocked()
-	}
-	dated, interrupted := s.claimDatedLocked(now)
+	claims := s.claimRecurringLocked(now)
+	dated, notices := s.claimDatedLocked(now)
 	s.mu.Unlock()
-	for _, r := range interrupted {
+	for _, r := range notices {
 		s.wg.Go(func() {
-			line := fmt.Sprintf("schedule %s to %s: delivery unconfirmed after restart, the job will not run again", r.ID, r.To)
-			if s.warnOwner(r.Owner, line) {
-				s.record(r.ID, "", "", false)
-			} else if r.Owner != superPaneName {
-				s.host.tellSuper(line + " (could not notify " + r.Owner + ")")
+			if s.warnFromReceipt(r) {
+				s.record(schedule.Job{ID: r.ID}, "")
 			}
 		})
 	}
@@ -180,83 +149,146 @@ func (s *rigScheduler) tick() {
 	}
 }
 
+// claimRecurringLocked publishes only durable claims. If the file cannot be
+// saved, neither this tick nor a restart can send an unrecorded slot.
+func (s *rigScheduler) claimRecurringLocked(now time.Time) []claim {
+	var claims []claim
+	var skips []string
+	next := *s.file
+	for i, j := range s.file.Jobs {
+		if s.inFlight[j.ID] {
+			continue
+		}
+		dec := j.Decide(now, s.started)
+		if !dec.Fire && !dec.Skip {
+			continue
+		}
+		if len(claims)+len(skips) == 0 {
+			next.Jobs = slices.Clone(s.file.Jobs)
+		}
+		j.LastRun = &dec.Due
+		j.LastResult = "running"
+		if dec.Skip {
+			j.LastResult = schedule.SkipResult(dec.Late, dec.Runs)
+			skips = append(skips, fmt.Sprintf("schedule %s (to %s): %s", j.ID, j.To, j.LastResult))
+		} else {
+			claims = append(claims, claim{job: j, due: dec.Due, missed: dec.Missed, late: dec.Late})
+		}
+		next.Jobs[i] = j
+	}
+	if len(claims)+len(skips) == 0 || !s.scheduleStore.saveClaim(&next) {
+		return nil
+	}
+	for _, c := range claims {
+		s.inFlight[c.job.ID] = true
+	}
+	for _, line := range skips {
+		LogInfo("schedule", line)
+	}
+	return claims
+}
+
 // fire runs one claimed job and records what became of it.
 func (s *rigScheduler) fire(c claim) {
 	j := c.job
 	text, cmdFailure, quiet := s.compose(c)
 	if quiet {
-		// A quiet run makes no deliver call: nothing is typed, no suspended
-		// pane wakes, super hears nothing (ini-7k3n). It is recorded in its
-		// last result and one info line, never with the command's output;
-		// told stays, since nothing was delivered.
 		LogInfo("schedule", fmt.Sprintf("schedule %s: quiet run, exit 0, no output", j.ID))
-		s.record(j.ID, quietResult, "", false)
+		s.record(j, quietResult)
 		return
 	}
-	ok, why := s.host.deliver(j.To, text, j.Owner)
-	result := "delivered"
-	var tell string
-	switch {
-	case !ok:
-		result = "not delivered: " + why
-		tell = fmt.Sprintf("schedule %s (owner %s, to %s) did not deliver: %s", j.ID, j.Owner, j.To, why)
+	sent := s.now()
+	v := s.host.deliver(j.To, text, j.Owner)
+	result := scheduleResult(v)
+	if cmdFailure != "" {
+		result += "; " + cmdFailure
+	}
+	if j.OneShot() {
+		// A consumed job has no row left in cron list.
+		LogInfo("schedule", fmt.Sprintf("schedule %s (to %s): %s", j.ID, j.To, result))
+	}
+	switch v.Outcome {
+	case DeliveryDelivered, DeliverySteered, DeliveryQueued:
+		j.Told, j.UnconfirmedTold = "", false
+	case DeliveryNotDelivered:
+		tell := fmt.Sprintf("schedule %s (owner %s, to %s) did not deliver: %s", j.ID, j.Owner, j.To, v.Reason)
 		if j.OneShot() {
 			warned := s.warnOwner(j.Owner, tell)
 			if j.Owner != superPaneName {
 				s.host.tellSuper(tell)
 			}
 			if !warned {
-				return // Retain the receipt for the next start.
+				return // Keep the receipt for the next start.
 			}
-			tell = ""
+		} else if j.Told != v.Reason {
+			j.Told = v.Reason
+			s.host.tellSuper(tell)
 		}
-	case cmdFailure != "":
-		result = "delivered; " + cmdFailure
-		tell = fmt.Sprintf("schedule %s (owner %s, to %s): its command %s", j.ID, j.Owner, j.To, cmdFailure)
+	case DeliveryHeld, DeliveryDeferred, DeliveryUnchecked:
+		// The queue owns held mail. An unchecked seat has no proof to offer.
+	default:
+		// A withheld Enter has a receipt and its own later sender report.
+		if v.Outcome == DeliveryUnconfirmed && v.Receipt != "" {
+			j.UnconfirmedTold = true
+		} else if j.OneShot() || !j.UnconfirmedTold {
+			r := schedule.Receipt{ID: j.ID, Owner: j.Owner, To: j.To, SentAt: sent, Reason: v.Reason}
+			j.UnconfirmedTold = s.warnFromReceipt(r)
+			if j.OneShot() && !j.UnconfirmedTold {
+				s.keepWarning(r)
+				return
+			}
+		}
 	}
-	if s.record(j.ID, result, why, ok) {
-		tell = "" // This delivery failure was already said.
+	s.record(j, result)
+	if cmdFailure != "" && v.Outcome != DeliveryNotDelivered {
+		s.host.tellSuper(fmt.Sprintf("schedule %s (owner %s, to %s): its command %s", j.ID, j.Owner, j.To, cmdFailure))
 	}
-	if tell != "" {
-		s.host.tellSuper(tell)
+}
+
+// scheduleResult uses only explicit confirmation as evidence of delivery.
+func scheduleResult(v SendVerdict) string {
+	switch v.Outcome {
+	case DeliveryDelivered, DeliverySteered, DeliveryQueued:
+		return "delivered"
+	case DeliveryNotDelivered:
+		return "not delivered: " + v.Reason
+	case DeliveryHeld, DeliveryDeferred:
+		reason := strings.TrimPrefix(v.Reason, "held: ")
+		if reason == "" {
+			reason = "a dialog is open"
+		}
+		return "held: " + reason
+	case DeliveryUnchecked:
+		return "sent, no delivery check"
+	default:
+		if v.Reason == "" {
+			v.Reason = "no delivery confirmation"
+		}
+		return "not confirmed: " + v.Reason
 	}
 }
 
 // quietResult is a quiet run's last result (ini-7k3n).
 const quietResult = "quiet: exit 0, no output"
 
-// record ends a run: it frees the job and writes its result. A delivery
-// failure is said once until the job delivers again, or until it fails for
-// another reason; told rides in the file, so a restart does not say it again.
-// record reports whether this failure was already told. A quiet run passes
-// why "" and delivered false and leaves told as it was.
-func (s *rigScheduler) record(id, result, why string, delivered bool) (alreadyTold bool) {
+// record ends a run, preserving any concurrent edits to the job itself.
+func (s *rigScheduler) record(j schedule.Job, result string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.inFlight, id)
-	if strings.HasPrefix(id, "o") {
-		s.finishDatedLocked(id)
-		return false
+	delete(s.inFlight, j.ID)
+	if strings.HasPrefix(j.ID, "o") {
+		s.finishDatedLocked(j.ID)
+		return
 	}
 	for i := range s.file.Jobs {
 		f := &s.file.Jobs[i]
-		if f.ID != id {
-			continue
+		if f.ID == j.ID {
+			f.LastResult = result
+			f.Told, f.UnconfirmedTold = j.Told, j.UnconfirmedTold
+			s.saveLocked()
+			return
 		}
-		f.LastResult = result
-		switch {
-		case delivered:
-			f.Told = ""
-		case why == "":
-		case f.Told == why:
-			alreadyTold = true
-		default:
-			f.Told = why
-		}
-		s.saveLocked()
-		break
 	}
-	return alreadyTold
 }
 
 // compose builds the text a run delivers, and says how a command failed. quiet
@@ -384,6 +416,20 @@ func (s *rigScheduler) saveLocked() {
 	}
 }
 
+// saveClaim writes the slot or removal before any command or send.
+func (store *scheduleStore) saveClaim(f *schedule.File) bool {
+	if err := schedule.SaveClaim(store.path, f); err != nil {
+		// Directory sync may have failed after rename. Invalidate older
+		// reads and re-read even on filesystems with coarse timestamps.
+		store.revision++
+		store.modTime = time.Time{}
+		LogWarn("schedule", "could not confirm claim in "+filepath.Base(store.path)+", no jobs sent", "err", err)
+		return false
+	}
+	store.saved(f)
+	return true
+}
+
 // save publishes a change in memory only after the atomic write succeeds.
 func (store *scheduleStore) save(f *schedule.File) error {
 	if err := schedule.Save(store.path, f); err != nil {
@@ -441,22 +487,29 @@ func (s *rigScheduler) snapshot() []CronListing {
 // deliver sends text to the local pane named to, as from, through the send
 // path, so a dialog or do-not-disturb holds it like any other message. A
 // suspended pane queues it and wakes.
-func (t *TUI) deliver(to, text, from string) (bool, string) {
+func (t *TUI) deliver(to, text, from string) SendVerdict {
 	var p *Pane
 	if !t.runOnMain(func() { p = t.findPane(to) }) {
-		return false, "initech is shutting down"
+		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "initech is shutting down"}
 	}
 	if p == nil {
-		return false, fmt.Sprintf("there is no pane named %q in window 1", to)
+		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("there is no pane named %q in window 1", to)}
 	}
 	if !p.IsAlive() && !p.IsSuspended() {
-		return false, fmt.Sprintf("%s is not running", to)
+		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("%s is not running", to)}
 	}
-	v := p.SendTextVerdictFrom(text, true, sendOrigin{From: from})
-	if v.Outcome == DeliveryNotDelivered {
-		return false, v.Reason
+	return p.SendTextVerdictFrom(text, true, sendOrigin{From: from})
+}
+
+// warnSchedule resolves the recipient on the main loop, then waits off it
+// for the handoff. Only an outright refusal is safe to try again.
+func (t *TUI) warnSchedule(owner, line string) bool {
+	var p *Pane
+	if !t.runOnMain(func() { p, _ = t.leadOrSuper(owner) }) || p == nil {
+		return false
 	}
-	return true, ""
+	v := p.SendTextVerdictFrom("[from initech] "+line, true, sendOrigin{From: initechSender})
+	return v.Outcome != DeliveryNotDelivered
 }
 
 // tellSuper sends super one line from initech, through the shared helper
