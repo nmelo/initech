@@ -28,7 +28,7 @@ var sendMuTakers = map[string]string{
 	"TUI.handleIPCStop":             "an IPC connection goroutine",
 	"TUI.handleIPCInterrupt":        "an IPC connection goroutine",
 	"TUI.injectText":                "an IPC connection goroutine",
-	"keystrokePane":                 "an IPC connection goroutine",
+	"keystrokeVerified":             "an IPC connection goroutine",
 	"Pane.maybeRetryWithheldSubmit": "readLoop and the maintenance sweep, with TryLock",
 	"Daemon.interruptPane":          "a control stream goroutine",
 	"TUI.handleIPCStrip":            "an IPC connection goroutine: waits for a send to finish before the strip resizes (D5)",

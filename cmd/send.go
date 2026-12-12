@@ -600,8 +600,8 @@ func sendFrom() string {
 func stampSender(req tui.IPCRequest) tui.IPCRequest {
 	if (req.Action == "send" || req.Action == "send_after" || req.Action == "withdraw" || req.Action == "keystroke") && req.From == "" {
 		req.From = sendFrom()
-		if req.Action == "keystroke" && req.From == tui.OutsideSender {
-			req.From = tui.OperatorSender // a key is not a send: unchanged (ini-slqv)
+		if req.Action == "keystroke" && req.From == tui.OperatorSender {
+			req.From = tui.OutsideSender // An environment variable cannot make this the app.
 		}
 	}
 	return req

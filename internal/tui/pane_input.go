@@ -57,10 +57,12 @@ const (
 
 // inputItem is one write to the child.
 type inputItem struct {
-	data []byte
-	done chan struct{} // Closed when the write ended; nil when nobody waits.
-	n    int           // Bytes written. Read after done is closed.
-	err  error         // Read after done is closed.
+	current  func() bool    // An agent key expires if its screen or operator input changed in the queue.
+	withheld *pendingSubmit // A manual Enter must claim this send just before writing.
+	data     []byte
+	done     chan struct{} // Closed when the write ended; nil when nobody waits.
+	n        int           // Bytes written. Read after done is closed.
+	err      error         // Read after done is closed.
 }
 
 // paneInput is the pane's input queue. The zero value is ready: the drain
@@ -108,7 +110,11 @@ func (p *Pane) writeInput(data []byte) bool {
 // marked wedged, so nothing is redelivered into it until the stuck write
 // returns.
 func (p *Pane) writeInputWait(data []byte) (childWrite, error) {
-	it := &inputItem{data: data, done: make(chan struct{})}
+	return p.writeInputItemWait(&inputItem{data: data})
+}
+
+func (p *Pane) writeInputItemWait(it *inputItem) (childWrite, error) {
+	it.done = make(chan struct{})
 	if !p.pushInput(it) {
 		return childNotReached, nil
 	}
@@ -232,7 +238,22 @@ func (p *Pane) drainInput() {
 		in.current = it
 		in.mu.Unlock()
 
-		it.n, it.err = p.writeChild(it.data)
+		ps := it.withheld
+		if it.current != nil && !it.current() {
+			it.err = errors.New("screen or operator input changed before the key")
+		} else if ps != nil && (!time.Now().Before(ps.deadline) || !p.takePendingSubmit(ps)) {
+			it.err = errors.New("the send is no longer waiting for Enter")
+		} else {
+			it.n, it.err = p.writeChild(it.data)
+			// Only the drain knows the outcome if the caller stopped waiting.
+			if ps != nil {
+				if it.err != nil {
+					p.finishUnsubmitted(ps, "the terminal did not take Enter")
+				} else {
+					p.reportWithheldDelivery(ps)
+				}
+			}
+		}
 
 		in.mu.Lock()
 		in.current = nil

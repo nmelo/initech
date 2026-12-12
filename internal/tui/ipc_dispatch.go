@@ -273,6 +273,10 @@ func dispatchIPC(h IPCHost, conn net.Conn, req IPCRequest, rawJSON []byte) {
 		handleIPCDND(h, conn, req)
 
 	case "keystroke":
+		if !keystrokePayload(rawJSON) {
+			writeIPCResponse(conn, keystrokeReject("unverified", req.Target, req.Keys, "unexpected keystroke payload"))
+			return
+		}
 		handleIPCKeystroke(h, conn, req)
 
 	default:

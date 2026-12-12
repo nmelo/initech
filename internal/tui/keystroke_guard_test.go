@@ -1,0 +1,652 @@
+package tui
+
+import (
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+// Drive the receiving action, including the same audit and reply as a CLI call.
+func keyCall(t *testing.T, tu *TUI, req IPCRequest) IPCResponse {
+	t.Helper()
+	req.Action = "keystroke"
+	return dndCall(t, func(c net.Conn) { dispatchIPC(tu, c, req, nil) })
+}
+
+func keyCaller(name string) func(net.Conn, IPCRequest) (string, error) {
+	return func(net.Conn, IPCRequest) (string, error) { return name, nil }
+}
+
+func TestKeystrokeRejectsRawAndMixedCalls(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, a := lzbuAccountRig(t, 62, lzbuAccountLabels)
+		tu := newTestTUI(p)
+		tu.keystrokeIdentify = keyCaller("super")
+		for _, req := range []IPCRequest{
+			{Target: p.name, Text: "down"},
+			{Target: p.name, Keys: []string{"down"}, Text: "anything"},
+			{Target: p.name, Keys: []string{"down"}, Enter: true},
+			{Target: p.name, Keys: []string{"down"}, Items: []string{"ignored"}},
+			{Target: p.name, Keys: []string{"down", "BAD-NAME"}},
+			{Target: "BAD-NAME\nforged", Keys: []string{"down"}},
+			{Target: p.name},
+		} {
+			logs := captureLogs(t)
+			r := keyCall(t, tu, req)
+			synctest.Wait()
+			out := logs.String()
+			if r.OK || r.Delivery != DeliveryNotDelivered || r.Error == "" || strings.ContainsAny(r.Error, "\r\n") || a.cursor != 0 {
+				t.Errorf("invalid call got %+v, cursor %d", r, a.cursor)
+			}
+			for _, field := range []string{"from=", "to=", "keys=", "before=", "after=", "result="} {
+				if !strings.Contains(out, field) || strings.Contains(out, "BAD-NAME") {
+					t.Errorf("unsafe or missing %s: %q", field, out)
+					break
+				}
+			}
+		}
+	})
+}
+
+func TestKeystrokeCompleteAccountFrame(t *testing.T) {
+	rows := lvxwFixture(t, "keystroke/claude-account-dialog-w62.txt")
+	for i := range rows {
+		cut := append(append([]string{}, rows[:i]...), rows[i+1:]...)
+		if readAccountDialog(cut) != nil {
+			t.Errorf("missing row %d still authorizes navigation", i)
+		}
+	}
+	for _, bad := range []string{"Approve a change", "Copy to wrong@example.invalid and continue", "❯ Exit Claude Code"} {
+		copyRows := append([]string{}, rows...)
+		copyRows[len(rows)-2] = "    " + bad
+		if readAccountDialog(copyRows) != nil {
+			t.Errorf("unexpected label accepted")
+		}
+	}
+}
+
+func TestKeystrokeStopsOnUnexpectedSelection(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, a := lzbuAccountRig(t, 62, lzbuAccountLabels)
+		a.f.key = func(b string) {
+			if b == "\x1b[B" {
+				a.read(b)
+			}
+			a.read(b)
+		}
+		v := keystrokeSequence(p, []string{"down", "enter"}, lzbuSuper)
+		synctest.Wait()
+		if got, _ := a.answer(); v.Outcome != DeliveryNotDelivered || got != "" || !strings.Contains(v.Reason, "1 of 2") {
+			t.Fatalf("cursor jumped two rows: %+v, chosen %q", v, got)
+		}
+	})
+}
+
+func TestKeystrokeRechecksLiveSender(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, a := lzbuAccountRig(t, 62, lzbuAccountLabels)
+		tu := newTestTUI(p)
+		tu.keystrokeIdentify = func(net.Conn, IPCRequest) (string, error) {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if a.cursor == 0 {
+				return "super", nil
+			}
+			return "eng1", nil
+		}
+		r := keyCall(t, tu, IPCRequest{Target: p.name, From: "super", Keys: []string{"down", "down", "enter"}})
+		synctest.Wait()
+		if r.OK || a.cursor != 1 || a.chosen != "" || !strings.Contains(r.Error, "1 of 3") {
+			t.Fatalf("sender lost right: %+v, cursor %d", r, a.cursor)
+		}
+	})
+}
+
+func TestKeystrokeStopsOnTypingDuringSettle(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, a := lzbuAccountRig(t, 62, lzbuAccountLabels)
+		time.AfterFunc(keystrokeSettle/2, p.noteOperatorKey)
+		v := keystrokePane(p, "down", lzbuSuper)
+		synctest.Wait()
+		if v.Outcome != DeliveryNotDelivered || a.cursor != 0 {
+			t.Fatalf("operator typed: %+v cursor %d", v, a.cursor)
+		}
+	})
+}
+
+func TestKeystrokeExactDraftOnce(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		for _, c := range []struct {
+			text   string
+			edited bool
+			want   string
+		}{
+			{"fix  tests", false, ""}, {"fix tests", true, ""}, {"fix tests", false, "\r"},
+		} {
+			p, typed := l67zAt(t, "agy", l67zFixture(t, "local-agy-1512-w40-draft"))
+			p.untakenText = c.text
+			if c.edited {
+				p.noteOperatorKey()
+				time.Sleep(keystrokeOperatorQuiet()) // Advance the bubble clock past the typing hold.
+			}
+			v := keystrokePane(p, "enter", lzbuSuper)
+			again := keystrokePane(p, "enter", lzbuSuper)
+			synctest.Wait()
+			if (v.Outcome == DeliveryDelivered) != (c.want != "") || again.Outcome == DeliveryDelivered || typed() != c.want {
+				t.Errorf("text %q edited %t: %+v then %+v, typed %q", c.text, c.edited, v, again, typed())
+			}
+		}
+	})
+}
+
+func TestKeystrokeNoOperatorProofFromRigFile(t *testing.T) {
+	rig := &rigPaneKey{secret: make([]byte, paneKeyBytes)}
+	if got, err := keystrokeCallerFrom(connIdentity{}, walkOrphan, rig.paneKeyFor(operatorSender), []string{"super"}, rig); err == nil || got == operatorSender {
+		t.Fatal("a rig-derived key conveyed operator authority")
+	}
+}
+
+func TestKeystrokeAuditNeverIncludesAnOption(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		logs := captureLogs(t)
+		p, _ := lzbuAccountRig(t, 62, []string{"PRIVATE-VALUE", "Change login", lzbuAccountLabels[2]})
+		v := keystrokePane(p, "enter", lzbuSuper)
+		if v.Outcome != DeliveryNotDelivered || strings.Contains(logs.String()+v.Reason, "PRIVATE-VALUE") || !strings.Contains(logs.String(), "refused") {
+			t.Fatal("unexpected label disclosed or not refused")
+		}
+	})
+}
+
+// Every locally held shape faces both a false sender and a real agent with
+// no outstanding send. Neither may turn a quoted prompt or a draft into input.
+func TestKeystrokeCorpus(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		count := 0
+		for _, pattern := range []string{"footer_corpus/*.txt", "agent_send/*.txt", "codex/*/*.txt", "haiku*.txt", "fable*.txt", "opus*.txt", "inject_unknown*.txt", "claude*/*.txt", "keystroke/*.txt"} {
+			paths, err := filepath.Glob(filepath.Join("testdata", pattern))
+			if err != nil || len(paths) == 0 {
+				t.Fatalf("no captures for %s: %v", pattern, err)
+			}
+			for _, path := range paths {
+				b, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rows := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+				var p *Pane
+				var typed func() string
+				switch {
+				case strings.Contains(path, "codex"):
+					p, typed = l67zAt(t, "codex", rows)
+				case strings.Contains(path, "grok"):
+					p, typed = l67zAt(t, "grok", rows)
+				case strings.Contains(path, "agy"):
+					p, typed = l67zAt(t, "agy", rows)
+				default:
+					p, _, typed = r0q9Pane(t, "a")
+					r0q14Paint(t, p, rows)
+				}
+				tu := newTestTUI(p)
+				tu.keystrokeIdentify = keyCaller("eng1")
+				for _, k := range []string{"down", "enter", "backspace", "1", "space"} {
+					r := keyCall(t, tu, IPCRequest{Target: p.name, From: "super", Keys: []string{k}})
+					if r.OK || r.Delivery != DeliveryNotDelivered || r.Error == "" || strings.ContainsAny(r.Error, "\r\n") {
+						t.Fatalf("%s %s: %+v", path, k, r)
+					}
+				}
+				synctest.Wait()
+				if typed() != "" {
+					t.Fatalf("%s wrote %q", path, typed())
+				}
+				count++
+			}
+		}
+		t.Logf("checked %d capture cases", count)
+	})
+}
+
+// Verify a real socket's peer walk, including a live process that has been
+// relabelled. No process has to be started to make this test the peer.
+func TestKeystrokeCurrentPaneOverSocket(t *testing.T) {
+	for _, launch := range []string{"eng1", "super"} {
+		source := testPane("super")
+		source.cfg.Name = launch
+		source.pid = os.Getpid()
+		target, _, typed := r0q9Pane(t, "other")
+		rows := lvxwFixture(t, "keystroke/claude-account-dialog-w62.txt")
+		r0q14Paint(t, target, rows)
+		app := newTestTUI(source, target)
+		r := refusalOverSocket(t, app, IPCRequest{Action: "keystroke", Target: "other", Keys: []string{"enter"}, From: "super"})
+		if launch == "super" {
+			if r.OK || !strings.Contains(r.Error, "Exit Claude Code") || typed() != "" {
+				t.Fatalf("current super: %+v, bytes %q", r, typed())
+			}
+		} else if r.OK || strings.Contains(r.Error, "Exit Claude Code") || typed() != "" {
+			t.Fatalf("renamed pane: %+v, bytes %q", r, typed())
+		}
+	}
+}
+
+func TestKeystrokeRequiresParsedOutput(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, a := lzbuAccountRig(t, 62, lzbuAccountLabels)
+		p.outputPending.Store(true)
+		v := keystrokePane(p, "down", lzbuSuper)
+		synctest.Wait()
+		if v.Outcome != DeliveryNotDelivered || !strings.Contains(v.Reason, "kept changing") || a.cursor != 0 {
+			t.Fatalf("unparsed output: %+v, cursor %d", v, a.cursor)
+		}
+	})
+}
+
+func TestKeystrokeDrainRejectsStaleFrame(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		for _, change := range []string{"output", "typing", "dialog", "dnd"} {
+			p, _, typed := r0q9Pane(t, "a")
+			r0q14Paint(t, p, lvxwFixture(t, "keystroke/claude-account-dialog-w62.txt"))
+			// Hold the drain until after the read. A PTY write cannot be recalled
+			// once it starts, so a queued key must be checked at the drain.
+			p.input.draining = true
+			done := make(chan SendVerdict, 1)
+			go func() { done <- keystrokePane(p, "down", lzbuSuper) }()
+			synctest.Wait()
+			if len(p.input.q) != 1 {
+				t.Fatal("the key did not reach the queue")
+			}
+			switch change {
+			case "output":
+				p.markFrameChanged()
+			case "typing":
+				p.noteOperatorKey()
+			case "dialog":
+				p.latchDialogOpen("Claude needs your permission")
+			case "dnd":
+				p.mu.Lock()
+				p.dnd = true
+				p.mu.Unlock()
+			}
+			p.drainInput()
+			if v := <-done; v.Outcome != DeliveryNotDelivered || typed() != "" {
+				t.Fatalf("%s overtook a key: %+v, typed %q", change, v, typed())
+			}
+		}
+	})
+}
+
+func TestKeystrokeRealSendProof(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		const msg = "One small message"
+		for _, family := range []string{"codex", "generic"} {
+			file, hint := "local-codex-0170-idle", codexHint
+			if family == "generic" {
+				file, hint = "local-agy-1511-idle", agyHint
+			}
+			idle := agentCapture(t, file)
+			app, p, f := agentCaptureRig(t, family, idle)
+			f.body, f.shows = msg, strings.Replace(idle, hint, msg, 1)
+			f.takes = func(int) bool { return false }
+			v := v69Send(t, app, p.Name(), msg, true)
+			if v.Delivery != DeliveryNotDelivered {
+				t.Fatalf("%s: %+v", family, v)
+			}
+			synctest.Wait()
+			n := f.enters.Load()
+			app.keystrokeIdentify = keyCaller("eng1")
+			r := keyCall(t, app, IPCRequest{Target: p.name, Keys: []string{"enter"}})
+			synctest.Wait()
+			if !r.OK || f.enters.Load() != n+1 {
+				t.Fatalf("%s: %+v, got %d enters after %d", family, r, f.enters.Load(), n)
+			}
+		}
+	})
+}
+
+func withheldKeyRig(t *testing.T, body string) (*Pane, *pkinFake, <-chan AgentEvent, string) {
+	t.Helper()
+	p, f, events := delayedComposer(t, body)
+	v := p.SendTextVerdictFrom(body, true, sendOrigin{From: "eng5"})
+	if v.Outcome != DeliveryUnconfirmed || v.Receipt == "" || p.book().state(p.name, v.Receipt).State != ReceiptHeld {
+		t.Fatalf("expected a live withheld send: %+v", v)
+	}
+	repaintReports(events)
+	return p, f, events, v.Receipt
+}
+
+func TestKeystrokeSettlesWithheldReceipt(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		const body = "one withheld message"
+		p, child, events, id := withheldKeyRig(t, body)
+		rule := strings.Repeat("─", 80)
+		r0q14Paint(t, p, []string{"✻ Done.", rule, "❯ " + body, rule, "  ⏵⏵ bypass permissions on", ""})
+		tu := newTestTUI(p)
+		tu.keystrokeIdentify = keyCaller("eng1")
+		v := keyCall(t, tu, IPCRequest{Target: p.name, Keys: []string{"enter"}})
+		p.maybeRetryWithheldSubmit()
+		out := repaintReports(events)
+		state := p.book().state(p.name, id)
+		if !v.OK || child.enters.Load() != 1 || xl9Pending(p) != nil || state.State != ReceiptTyped ||
+			len(out) != 1 || out[0].From != "eng5" || !strings.Contains(out[0].ToSender, id) {
+			t.Fatalf("reply %+v, Enters %d, receipt %+v, reports %+v", v, child.enters.Load(), state, out)
+		}
+	})
+}
+
+func TestKeystrokeWithheldClaimAtDrain(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		const body = "one withheld message"
+		for _, lostClaim := range []bool{true, false} {
+			p, child, events, id := withheldKeyRig(t, body)
+			rule := strings.Repeat("─", 80)
+			r0q14Paint(t, p, []string{"✻ Done.", rule, "❯ " + body, rule, "  ⏵⏵ bypass permissions on", ""})
+			p.input.draining = true
+			done := make(chan SendVerdict, 1)
+			go func() { done <- keystrokePane(p, "enter", lzbuSuper) }()
+			synctest.Wait()
+			if len(p.input.q) != 1 {
+				t.Fatal("the key did not reach the queue")
+			}
+			if lostClaim {
+				p.endRemovedSubmit()
+			} else {
+				p.ptmx.Close()
+			}
+			p.drainInput()
+			v := <-done
+			out := repaintReports(events)
+			state := p.book().state(p.name, id)
+			if v.Outcome != DeliveryNotDelivered || child.enters.Load() != 0 || xl9Pending(p) != nil ||
+				state.State != ReceiptDropped || len(out) != 1 || !strings.Contains(out[0].ToSender, id) {
+				t.Fatalf("lost claim %t: %+v, Enters %d, receipt %+v, reports %+v", lostClaim, v, child.enters.Load(), state, out)
+			}
+		}
+	})
+}
+
+func TestKeystrokeClaudeWholeBody(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		const body = "complete original text with a final word"
+		for _, draft := range []string{body, strings.TrimSuffix(body, " word"), body + " edited", ""} {
+			p, f, _, _ := withheldKeyRig(t, body)
+			// The shared frame reader requires the upper rule below row zero.
+			// A clipped frame at row zero never proves a complete draft.
+			f.paint("❯ " + draft)
+			if v := keystrokePane(p, "enter", lzbuSuper); v.Outcome == DeliveryDelivered {
+				t.Fatal("clipped box received Enter")
+			}
+			r0q14Paint(t, p, []string{"✻ Done.", strings.Repeat("─", 80), "❯ " + draft, strings.Repeat("─", 80), "  ⏵⏵ bypass permissions on", ""})
+			v := keystrokePane(p, "enter", lzbuSuper)
+			synctest.Wait()
+			if draft == body {
+				if v.Outcome != DeliveryDelivered || f.enters.Load() != 1 || p.pendingSubmit != nil {
+					t.Fatalf("exact send: %+v", v)
+				}
+			} else if v.Outcome != DeliveryNotDelivered || f.enters.Load() != 0 {
+				t.Fatalf("unproven draft: %+v", v)
+			}
+		}
+	})
+}
+
+func TestKeystrokePeerJudgesItsOwnDialog(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, a := lzbuAccountRig(t, 62, lzbuAccountLabels)
+		d := &Daemon{panes: []*Pane{p}}
+		cmd := ControlCmd{Target: p.name, From: "super", Keys: []string{"down", "down", "enter"}}
+		for _, change := range []func(*ControlCmd){
+			func(c *ControlCmd) { c.From = "" },
+			func(c *ControlCmd) { c.From = operatorSender },
+			func(c *ControlCmd) { c.Text = "y" },
+			func(c *ControlCmd) { c.Keys = []string{"enter"} },
+		} {
+			bad := cmd
+			change(&bad)
+			r := d.keystrokeControl(bad)
+			synctest.Wait()
+			if r.OK || r.Delivery != DeliveryNotDelivered || r.Error == "" || a.cursor != 0 || a.chosen != "" || (bad.From == "" && !strings.Contains(r.Error, "sending pane")) {
+				t.Fatalf("bad request: %+v", r)
+			}
+		}
+		r := d.keystrokeControl(cmd)
+		synctest.Wait()
+		if !r.OK || a.chosen != lzbuAccountLabels[2] {
+			t.Fatalf("authorized peer: %+v, chose %q", r, a.chosen)
+		}
+	})
+}
+
+func TestKeystrokeRejectsRawWirePayload(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, a := lzbuAccountRig(t, 62, lzbuAccountLabels)
+		app := newTestTUI(p)
+		app.keystrokeIdentify = keyCaller("super")
+		for _, suffix := range []string{`,"raw":"bad"`, `,"bytes":[13]`, `,"keys":["down"]`, ``} {
+			raw := []byte(`{"action":"keystroke","target":"eng2","keys":["down"]` + suffix + "}")
+			var req IPCRequest
+			if err := json.Unmarshal(raw, &req); err != nil {
+				t.Fatal(err)
+			}
+			r := dndCall(t, func(c net.Conn) { dispatchIPC(app, c, req, raw) })
+			synctest.Wait()
+			if suffix != "" {
+				if r.OK || a.cursor != 0 || r.Error == "" {
+					t.Fatalf("unexpected payload accepted: %+v cursor %d", r, a.cursor)
+				}
+			} else if !r.OK || a.cursor != 1 {
+				t.Fatalf("plain call: %+v cursor %d", r, a.cursor)
+			}
+		}
+	})
+}
+
+func TestKeystrokeRateLimitByEffect(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, a := lzbuAccountRig(t, 62, lzbuAccountLabels)
+		logs := captureLogs(t)
+		for i := 0; i < 20; i++ {
+			key := "down"
+			if i%2 == 1 {
+				key = "up"
+			}
+			if v := keystrokePane(p, key, lzbuSuper); v.Outcome != DeliveryDelivered {
+				t.Fatalf("key %d: %+v", i+1, v)
+			}
+		}
+		for range 2 {
+			if v := keystrokePane(p, "down", lzbuSuper); v.Outcome != DeliveryNotDelivered || !strings.Contains(v.Reason, "too many keys") {
+				t.Fatalf("over limit: %+v", v)
+			}
+		}
+		synctest.Wait()
+		if a.cursor != 0 || strings.Count(logs.String(), "too many keys") != 1 {
+			t.Fatal("cooldown typed or logged more than once")
+		}
+		time.Sleep(keystrokeCoolDown) // synctest clock
+		if v := keystrokePane(p, "down", lzbuSuper); v.Outcome != DeliveryDelivered || a.cursor != 1 {
+			t.Fatalf("after cooldown: %+v", v)
+		}
+	})
+}
+
+// A daemon must never fall back to a same-named local pane for another host.
+func TestKeystrokeDaemonHonorsHost(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, a := lzbuAccountRig(t, 62, lzbuAccountLabels)
+		d := newTestDaemon(t)
+		d.project.PeerName = "local"
+		d.panes = []*Pane{p}
+		d.identifySender = fromPane("super")
+		for _, host := range []string{"other", "local"} {
+			r := dndCall(t, func(c net.Conn) {
+				dispatchIPC(d, c, IPCRequest{Action: "keystroke", Host: host, Target: p.name, Keys: []string{"down"}}, nil)
+			})
+			synctest.Wait()
+			if host == "other" && (r.OK || r.Error == "" || a.cursor != 0) {
+				t.Fatalf("key to another host: %+v cursor %d", r, a.cursor)
+			}
+			if host == "local" && (!r.OK || a.cursor != 1) {
+				t.Fatalf("key to own host: %+v cursor %d", r, a.cursor)
+			}
+		}
+	})
+}
+
+func TestKeystrokeIncompleteFramesAtCorpusSizes(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		rows := lvxwFixture(t, "keystroke/claude-account-dialog-w62.txt")
+		for _, size := range [][2]int{{34, 18}, {110, 10}, {32, 18}, {40, 18}} {
+			p, _, typed := r0q9Pane(t, "a")
+			p.emu.Resize(size[0], size[1])
+			// A short pane loses the top of the dialog. Narrow panes wrap its rows.
+			start := 0
+			if size[1] == 10 {
+				start = 2
+			}
+			lvxwPaint(p, rows[start:])
+			kind := keystrokeClassify(p).kind
+			if kind != kindDialog && kind != kindUnknown {
+				t.Fatalf("%v: partial dialog read as %s", size, kind)
+			}
+			for _, key := range []string{"down", "enter"} {
+				v := keystrokePane(p, key, lzbuSuper)
+				if v.Outcome != DeliveryNotDelivered || v.Reason == "" || typed() != "" {
+					t.Fatalf("%v %s: %+v, typed %q", size, key, v, typed())
+				}
+			}
+		}
+	})
+}
+
+func TestKeystrokeUntrustedFieldsCannotForgeLogs(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, _, typed := r0q9Pane(t, "a")
+		tu := newTestTUI(p)
+		tu.keystrokeIdentify = keyCaller("eng1")
+		logs := captureLogs(t)
+		const attack = "x\nFORGED-LINE\x1b[2J"
+		for _, req := range []IPCRequest{
+			{Target: "a", From: attack, Keys: []string{"down"}},
+			{Target: attack, Keys: []string{"enter"}},
+			{Target: "a", Keys: []string{attack}},
+		} {
+			if r := keyCall(t, tu, req); r.OK || r.Error == "" || strings.ContainsAny(r.Error, "\r\n\x1b") || typed() != "" {
+				t.Fatalf("unsafe refusal: %+v", r)
+			}
+		}
+		out := logs.String()
+		if strings.Contains(out, "FORGED-LINE") || strings.Count(out, "[keystroke] keys") != 3 || strings.Count(out, "from=eng1") != 3 {
+			t.Fatalf("expected three sanitized refusals: %q", out)
+		}
+	})
+}
+
+func TestKeystrokeForeignSuperHasNoGrant(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		foreign := &rigPaneKey{secret: []byte("foreign-fixture")}
+		local := &rigPaneKey{secret: []byte("local-fixture")}
+		p, a := lzbuAccountRig(t, 62, lzbuAccountLabels)
+		tu := newTestTUI(p)
+		logs := captureLogs(t)
+		for _, c := range []struct {
+			end walkEnd
+			rig *rigPaneKey
+			ok  bool
+		}{
+			{walkOtherInitech, foreign, false},
+			{walkOtherInitech, local, false},
+			{walkOrphan, foreign, false},
+			{walkOrphan, local, true},
+		} {
+			tu.keystrokeIdentify = func(_ net.Conn, r IPCRequest) (string, error) {
+				return keystrokeCallerFrom(connIdentity{}, c.end, r.PaneKey, []string{"super"}, local)
+			}
+			r := keyCall(t, tu, IPCRequest{Target: p.name, From: "super", PaneKey: c.rig.paneKeyFor("super"), Keys: []string{"down", "down", "enter"}})
+			synctest.Wait()
+			if r.OK != c.ok || (!c.ok && (a.cursor != 0 || a.chosen != "" || r.Error == "")) || (c.ok && a.chosen != lzbuAccountLabels[2]) {
+				t.Fatalf("walk %d: %+v cursor %d", c.end, r, a.cursor)
+			}
+		}
+		if strings.Count(logs.String(), "from=unverified") != 3 {
+			t.Fatal("missing foreign caller refusals")
+		}
+	})
+}
+
+func TestKeystrokeScrolledCodexIsNotWhole(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		rows := l67zFixture(t, "codex-0177-scroll-5")
+		p, typed := l67zAt(t, "codex", rows)
+		f := p.readAgentFrame()
+		if !f.codexScrolled || f.draft == "" || f.busy || f.dialog {
+			t.Fatalf("fixture lost scrolled draft (scrolled %t, busy %t, dialog %t)", f.codexScrolled, f.busy, f.dialog)
+		}
+		p.untakenText = f.draft
+		if v := keystrokePane(p, "enter", lzbuSuper); v.Outcome != DeliveryNotDelivered || typed() != "" {
+			t.Fatalf("visible suffix submitted: %+v", v)
+		}
+	})
+}
+
+func TestKeystrokeReplacementCannotRestoreAnEditedDraft(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		const body = "one withheld message"
+		for _, edited := range []bool{true, false} {
+			old, _, _, _ := withheldKeyRig(t, body)
+			if edited {
+				old.noteOperatorKey()
+			}
+			next, _, typed := r0q9Pane(t, old.name)
+			next.receipts = old.receipts
+			newTestTUI(old).replacePane(0, next)
+			if (xl9Pending(next) != nil) == edited {
+				t.Fatalf("incorrect transfer on replacement, edited=%t", edited)
+			}
+			r0q14Paint(t, next, []string{"✻ Done.", strings.Repeat("─", 80), "❯ " + body, strings.Repeat("─", 80), "  ⏵⏵ bypass permissions on", ""})
+			if v := keystrokePane(next, "enter", lzbuSuper); v.Outcome != DeliveryNotDelivered || !strings.Contains(v.Reason, "no send left") || typed() != "" {
+				t.Fatalf("new pane inherited authority to submit: %+v, bytes %q", v, typed())
+			}
+		}
+	})
+}
+
+func TestKeystrokeUnknownPromptBelowDraft(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		const body = "one withheld message"
+		rule := strings.Repeat("─", 80)
+		for _, last := range []string{"New choice [yes/no]", "❯ Activate", "  ⏵⏵ bypass permissions on"} {
+			p, child, _, _ := withheldKeyRig(t, body)
+			r0q14Paint(t, p, []string{"✻ Done.", rule, "❯ " + body, rule, last, ""})
+			v := keystrokePane(p, "enter", lzbuSuper)
+			synctest.Wait()
+			if strings.HasPrefix(last, "  ⏵⏵") {
+				if v.Outcome != DeliveryDelivered || child.enters.Load() != 1 {
+					t.Errorf("intact composer: %+v, Enters %d", v, child.enters.Load())
+				}
+			} else if v.Outcome != DeliveryNotDelivered || child.enters.Load() != 0 {
+				t.Errorf("unexpected prompt: %+v, Enters %d", v, child.enters.Load())
+			}
+		}
+	})
+}
+
+func TestKeystrokeAuditTracksEachKeyWithoutLabels(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, a := lzbuAccountRig(t, 62, lzbuAccountLabels)
+		logs := captureLogs(t)
+		v := keystrokeSequence(p, []string{"down", "enter"}, lzbuSuper)
+		synctest.Wait()
+		if v.Outcome != DeliveryNotDelivered || !strings.Contains(v.Reason, "Change login") || a.chosen != "" {
+			t.Fatalf("expected refusal on Change login, got %+v", v)
+		}
+		out := logs.String()
+		if strings.Contains(out, "Change login") || strings.Contains(out, "Copy to") ||
+			!strings.Contains(out, "before=account,account") || !strings.Contains(out, "after=account,account") ||
+			!strings.Contains(out, "keys=down,enter") || !strings.Contains(out, "refused") {
+			t.Errorf("expected kinds for both keys and no option text, got %q", out)
+		}
+	})
+}

@@ -151,13 +151,15 @@ func TestTrustKey_TheRepliesCarryTheWords(t *testing.T) {
 					want = r0q14EnterOnYes
 				}
 				r := dndCall(t, func(c net.Conn) {
-					dispatchIPC(newTestTUI(p), c, IPCRequest{Action: "keystroke", Target: "a", Text: "enter", From: operatorSender}, nil)
+					tu := newTestTUI(p)
+					tu.keystrokeIdentify = keyCaller(operatorSender)
+					dispatchIPC(tu, c, IPCRequest{Action: "keystroke", Target: "a", Keys: []string{"enter"}, From: operatorSender}, nil)
 				})
 				if r.OK || r.Delivery != DeliveryNotDelivered || r.Error != want {
 					t.Errorf("IPC reply %+v, want not delivered: %s", r, want)
 				}
 				d := &Daemon{panes: []*Pane{p}}
-				cr := d.keystrokeControl(ControlCmd{Action: "keystroke", Target: "a", Text: "enter", From: operatorSender})
+				cr := d.keystrokeControl(ControlCmd{Action: "keystroke", Target: "a", Keys: []string{"enter"}, From: operatorSender})
 				if cr.OK || cr.Delivery != DeliveryNotDelivered || cr.Error != want {
 					t.Errorf("control reply %+v, want not delivered: %s", cr, want)
 				}

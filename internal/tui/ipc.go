@@ -68,12 +68,33 @@ type IPCRequest struct {
 	// (ini-x8qm): a secret, never logged or echoed. Optional; an older window
 	// ignores it.
 	PaneKey  string   `json:"pane_key,omitempty"`
+	Keys     []string `json:"keys,omitempty"`      // keystroke: the key names, in order
 	Detail   bool     `json:"detail,omitempty"`    // list: also read each pane's footer and dialog (status --json).
 	ForSec   int      `json:"for_sec,omitempty"`   // dnd on: end after this many seconds, not at turn end.
 	UntilOff bool     `json:"until_off,omitempty"` // dnd on: hold through turn ends until dnd off (ini-pt3j).
-	From     string   `json:"from,omitempty"`      // send: the sending agent, "@outside" (a CLI send outside any pane), or "@operator" (the companion, a keystroke outside a pane); none from an older CLI.
+	From     string   `json:"from,omitempty"`      // send: the sending agent, "@outside" (a CLI send outside any pane), or "@operator" (the companion, an app keystroke); none from an older CLI.
 	Items    []string `json:"items,omitempty"`     // strip: the pane's list, in order; none clears it.
 	Urgent   bool     `json:"urgent,omitempty"`    // send --urgent: super breaks do-not-disturb.
+}
+
+// String formats the request with its pane key redacted: a
+// request printed or logged, in any verb, alone or in a slice, never
+// carries a key. JSON encoding is unaffected.
+func (r IPCRequest) String() string { return fmt.Sprintf("%+v", ipcRequestPrint(r.redacted())) }
+
+// GoString is String for %#v.
+func (r IPCRequest) GoString() string { return fmt.Sprintf("%#v", ipcRequestPrint(r.redacted())) }
+
+// ipcRequestPrint is IPCRequest without its methods, so String does not
+// call itself.
+type ipcRequestPrint IPCRequest
+
+// redacted is r with any pane key replaced by a mark.
+func (r IPCRequest) redacted() IPCRequest {
+	if r.PaneKey != "" {
+		r.PaneKey = "[redacted]"
+	}
+	return r
 }
 
 // origin is who sent req, as its initech stamped it.
@@ -693,6 +714,7 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 
 	// A withheld submit gets its fate before this send touches the composer.
 	pane.settlePendingSubmit()
+	pane.untakenText = ""
 
 	mode := "bracketed"
 	if pane.noBracketedPaste {
@@ -800,9 +822,16 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	// delayed delivery, not delivery. That is why the belt is a positive check
 	// on our own echo rather than a blanket withholding of the terminator --
 	// in the normal case it passes and the submit goes out unchanged.
+	withhold := func(last string) SendVerdict {
+		// Only this pane observed the paste. A replacement can inherit
+		// the automatic retry but never this manual Enter.
+		pane.untakenText = text
+		pane.untakenOperatorKey = paste.keysBeforePaste.Load()
+		return withholdSubmit(pane, paste, tailBefore, last)
+	}
 	if beltApplies && hasComposer {
 		if accepted, lastTail := composerAcceptedBody(pane, tailBefore, paste); !accepted {
-			return withholdSubmit(pane, paste, tailBefore, lastTail)
+			return withhold(lastTail)
 		}
 	}
 
@@ -833,7 +862,7 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	if hasComposer && !paste.provesSubmit(pane, emuRowsBlocking(pane.emu), true) {
 		sighting.wait()
 		last, _ := composerTail(pane)
-		return withholdSubmit(pane, paste, tailBefore, last)
+		return withhold(last)
 	}
 	LogDebug("inject", "submit", "pane", pane.Name(), "mode", mode, "method", "emulator", "delay_ms", bracketedPasteSubmitDelay.Get().Milliseconds())
 	sendSubmitKey(pane.emu, pane.submitKey)
@@ -2906,16 +2935,22 @@ func (p *Pane) deliverWithheldSubmit(ps *pendingSubmit, how string) bool {
 		return false
 	}
 	sendSubmitKey(p.emu, p.submitKey)
+	LogInfo("inject", "withheld submit DELIVERED: "+how, "receipt", ps.receipt,
+		"pane", p.name, "mode", ps.mode, "waited", time.Since(ps.withheldAt).Round(time.Second), "text", ps.preview)
+	p.reportWithheldDelivery(ps)
+	return true
+}
+
+// The automatic retry and a manual Enter complete the same receipt.
+// Only the caller that claimed the pending submit may report its outcome.
+func (p *Pane) reportWithheldDelivery(ps *pendingSubmit) {
 	p.noteReceiptKind(ps.message(), "withheld", ReceiptTyped, "")
 	waited := time.Since(ps.withheldAt).Round(time.Second)
-	LogInfo("inject", "withheld submit DELIVERED: "+how, "receipt", ps.receipt,
-		"pane", p.name, "mode", ps.mode, "waited", waited, "text", ps.preview)
 	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), AgentEvent{
 		Type: EventMessageSent, Pane: p.name, From: ps.from,
 		ToSender: ps.senderLine(p.name, "delivered after the box repainted"),
 		Detail:   deliveredLateSubmitPrefix + waited.String() + " held)" + receiptLine(ps.receipt) + ": " + ps.preview,
 	})
-	return true
 }
 
 // settlePendingSubmit gives a withheld submit its fate before the next send

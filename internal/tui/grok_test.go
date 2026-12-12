@@ -208,27 +208,31 @@ func TestGrokTrust(t *testing.T) {
 		t.Run(size, func(t *testing.T) {
 			sendBubble(t, func(t *testing.T) {
 				prompt := agentCapture(t, "local-grok-"+size+"-trust")
-				_, p, child := grokRig(t, prompt)
-				p.cfg.Command = []string{"grok"}
+				// Use a fresh pane per key so the rate limit cannot mask a
+				// missing trust guard on the last two names.
 				for _, key := range KeystrokeKeyNames {
+					_, p, child := grokRig(t, prompt)
+					p.cfg.Command = []string{"grok"}
 					v := keystrokePane(p, key, sendOrigin{From: "super", Urgent: true})
 					if v.Outcome != DeliveryNotDelivered || v.Reason != keystrokeAgentTrustReason {
 						t.Fatalf("key %s: %+v", key, v)
 					}
+					synctest.Wait()
+					if writes, _, _ := child.stream(); writes != "" {
+						t.Fatalf("agent wrote %q", writes)
+					}
 				}
-				synctest.Wait()
-				if writes, _, _ := child.stream(); writes != "" {
-					t.Fatalf("agent wrote %q", writes)
-				}
+				_, p, child := grokRig(t, prompt)
 				if v := keystrokePane(p, "y", r0q14Operator); v.Outcome != DeliveryDelivered {
 					t.Errorf("operator key: %+v", v)
 				}
+				time.Sleep(keystrokeOperatorQuiet()) // Advance the bubble past the operator's key.
 				child.paint(prompt + "\n" + agentCapture(t, "local-grok-w100-idle"))
-				if v := keystrokePane(p, "n", sendOrigin{From: "other"}); v.Outcome != DeliveryDelivered {
+				if v := keystrokePane(p, "n", sendOrigin{From: "other"}); v.Outcome != DeliveryNotDelivered || !strings.Contains(v.Reason, "shows its input box") {
 					t.Errorf("quoted prompt: %+v", v)
 				}
 				synctest.Wait()
-				if writes, _, _ := child.stream(); writes != "yn" {
+				if writes, _, _ := child.stream(); writes != "y" {
 					t.Fatalf("allowed writes %q", writes)
 				}
 			})

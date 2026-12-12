@@ -18,7 +18,7 @@ func TestKeystroke_TheTrustRefusalReachesTheCommandAndTheService(t *testing.T) {
 	startR0q9TUI(t, f)
 	t.Setenv("INITECH_AGENT", "")
 	var out bytes.Buffer
-	if err := keystrokeAgent(&out, "a", "", "enter", false); err == nil || err.Error() != line {
+	if err := keystrokeAgent(&out, "a", "", []string{"enter"}, false); err == nil || err.Error() != line {
 		t.Errorf("the command: %v, want %q", err, line)
 	}
 	if out.Len() != 0 {

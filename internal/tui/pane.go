@@ -293,6 +293,10 @@ type Pane struct {
 	stashModeLogged       atomic.Bool       // The pane logged once that its terminal mode could not be read (stash_mode.go).
 	input                 paneInput         // Every write to the child goes through this queue (pane_input.go).
 	opHold                operatorHold      // Operator input held while a send types (operator_hold.go).
+	keyRate               keystrokeRate     // Recent agent keys per sender (keystroke_judge.go). Guarded by mu.
+	untakenText           string            // Exact message left unsubmitted on this pane. Guarded by sendMu.
+	untakenOperatorKey    uint64            // Last operator input at the start of that send. Guarded by sendMu.
+	outputPending         atomic.Bool       // PTY bytes read but not yet applied to the emulator.
 	closingOnce           sync.Once         // Makes closingCh.
 	closedOnce            sync.Once         // Closes closingCh once.
 	closingCh             chan struct{}     // Closed when the pane starts closing; use closingC.
@@ -721,6 +725,7 @@ func (p *Pane) readLoop() {
 	for {
 		n, err := p.ptmx.Read(buf)
 		if n > 0 {
+			p.outputPending.Store(true)
 			data := buf[:n]
 
 			// Recording first, exactly as read (ini-pqdy.2). Copies and
@@ -752,6 +757,7 @@ func (p *Pane) readLoop() {
 				p.perfEmuNs.Add(int64(time.Since(w0)))
 			}
 			p.checkAltScreenTransition()
+			p.outputPending.Store(false)
 			p.renderMu.Unlock()
 
 			// Re-deliver any sends that were deferred while a modal was open,

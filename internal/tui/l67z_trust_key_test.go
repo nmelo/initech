@@ -17,9 +17,6 @@ import (
 
 var l67zAgents = []sendOrigin{{From: "super"}, {From: "super", Urgent: true}, {From: "eng1"}}
 
-// l67zKeys is every key initech keystroke takes.
-var l67zKeys = []string{"enter", "esc", "ctrl-c", "y", "n"}
-
 // l67zFixture is a capture under testdata/agent_send.
 func l67zFixture(t *testing.T, name string) []string {
 	t.Helper()
@@ -105,6 +102,9 @@ func l67zAt(t *testing.T, seat string, rows []string) (*Pane, func() string) {
 	case "agy":
 		p.agentType = config.AgentTypeGeneric
 		p.cfg.Command = []string{"agy"}
+	case "grok":
+		p.agentType = config.AgentTypeGeneric
+		p.cfg.Command = []string{"grok"}
 	case "codex":
 		p.agentType = config.AgentTypeCodex
 	default:
@@ -118,7 +118,7 @@ func l67zAt(t *testing.T, seat string, rows []string) (*Pane, func() string) {
 // refused on every agy shape, one line, nothing typed.
 func TestTrustKeyAgy_AnAgentsKeyIsRefusedOnEveryShape(t *testing.T) {
 	for _, s := range l67zAgyShapes(t) {
-		for _, key := range l67zKeys {
+		for _, key := range KeystrokeKeyNames {
 			for _, o := range l67zAgents {
 				t.Run(s.name+"/"+key+"/"+o.From, func(t *testing.T) {
 					p, typed := l67zAt(t, "agy", s.rows)
@@ -132,7 +132,7 @@ func TestTrustKeyAgy_AnAgentsKeyIsRefusedOnEveryShape(t *testing.T) {
 // The scope add: the same on Codex's folder trust prompt.
 func TestTrustKeyCodex_AnAgentsKeyIsRefusedOnEveryShape(t *testing.T) {
 	for _, s := range l67zCodexShapes(t) {
-		for _, key := range l67zKeys {
+		for _, key := range KeystrokeKeyNames {
 			for _, o := range l67zAgents {
 				t.Run(s.name+"/"+key+"/"+o.From, func(t *testing.T) {
 					p, typed := l67zAt(t, "codex", s.rows)
@@ -143,12 +143,12 @@ func TestTrustKeyCodex_AnAgentsKeyIsRefusedOnEveryShape(t *testing.T) {
 	}
 }
 
-// AC2: down and a digit are not keys initech keystroke takes; they are
-// refused as unknown, nothing typed.
-func TestTrustKeyAgy_DownAndDigitsAreUnknownKeys(t *testing.T) {
+// AC2: down and a digit, keys initech keystroke takes, are
+// refused at agy's trust prompt like any other agent key, nothing typed.
+func TestTrustKeyAgy_DownAndDigitsAreRefusedAtThePrompt(t *testing.T) {
 	for _, key := range []string{"down", "1", "2"} {
 		p, typed := l67zAt(t, "agy", l67zFixture(t, "local-agy-1528-trust-w100"))
-		r0q14Refused(t, p, typed, key, sendOrigin{From: "super"}, KeystrokeUnknownReason(key))
+		r0q14Refused(t, p, typed, key, sendOrigin{From: "super"}, keystrokeAgentTrustReason)
 	}
 }
 
@@ -169,10 +169,13 @@ func TestTrustKeyAgyCodex_TheOperatorsKeyGoesIn(t *testing.T) {
 	}
 }
 
-// Feed-it-nothing, and AC4 of the bead's "every other screen": a seat at its
-// plain prompt takes an agent's key; so does one whose transcript, above its
-// input box, quotes the trust prompt.
-func TestTrustKeyAgyCodex_AnAgentsKeyGoesInOutsideThePrompt(t *testing.T) {
+// AC4 of the bead's "every other screen": a seat at its plain prompt is read
+// as its input box, and so is one whose transcript, above the box, quotes
+// the trust prompt; never as the prompt. Now
+// an agent's Enter on a plain box goes in only on a send's own untaken
+// text, so on these empty boxes it is refused with the empty-box words,
+// which name the box, not the prompt.
+func TestTrustKeyAgyCodex_AnAgentsKeyOutsideThePromptIsJudgedOnTheBox(t *testing.T) {
 	agyIdle := l67zFixture(t, "local-agy-1512-w40-idle")
 	box := slices.IndexFunc(agyIdle, agyRule)
 	agyQuoted := slices.Concat(agyIdle[:box], []string{
@@ -206,7 +209,7 @@ func TestTrustKeyAgyCodex_AnAgentsKeyGoesInOutsideThePrompt(t *testing.T) {
 	} {
 		t.Run(c.seat+"/"+c.name, func(t *testing.T) {
 			p, typed := l67zAt(t, c.seat, c.rows)
-			r0q14Delivered(t, p, typed, "enter", sendOrigin{From: "super"})
+			r0q14Refused(t, p, typed, "enter", sendOrigin{From: "super"}, p.name+"'s input box is empty; Enter there would submit nothing an agent sent")
 		})
 	}
 }

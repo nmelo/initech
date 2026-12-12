@@ -202,6 +202,8 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	} else {
 		body = bracketedBody(text)
 	}
+	p.untakenText = ""
+	p.untakenOperatorKey = keys
 	wrote := p.writeBody(body, "agent-bracketed")
 	if wrote != childWritten {
 		if wrote == childNotReached {
@@ -311,6 +313,8 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 					deadline = time.Now().Add(submitConfirmWindow)
 					continue
 				}
+				// Only a positively observed, unsubmitted send can authorize a later key.
+				p.untakenText = text
 				return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "Enter not taken; the text is still in the composer"}
 			}
 			return p.unknownAgentSend(start)

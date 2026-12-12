@@ -30,10 +30,10 @@ func rigCaller(r appserve.Rig) ipcCaller {
 // KeyRefusal is initech keystroke's own refusal line for a key outside its
 // table, and false; "" and true for a key it takes. Nothing is called.
 func (b *appBackend) KeyRefusal(pane, key string) (string, bool) {
-	if tui.KeystrokeKnown(key) {
+	if tui.OperatorKeystroke([]string{key}) {
 		return "", true
 	}
-	err := keystrokeVia(io.Discard, noCall, pane, "", key, false, tui.OperatorSender)
+	err := keystrokeVia(io.Discard, noCall, pane, "", []string{key}, false, tui.OperatorSender)
 	if err == nil {
 		err = errNoCall // the command took a key its table lacks: say so, never guess its line
 	}
@@ -45,7 +45,7 @@ func (b *appBackend) KeyRefusal(pane, key string) (string, bool) {
 // line it fails with.
 func (b *appBackend) Key(r appserve.Rig, pane, key string) appserve.Typed {
 	var out bytes.Buffer
-	if err := keystrokeVia(&out, rigCaller(r), pane, "", key, false, tui.OperatorSender); err != nil {
+	if err := keystrokeVia(&out, rigCaller(r), pane, "", []string{key}, false, tui.OperatorSender); err != nil {
 		return appserve.Typed{Verdict: tui.DeliveryNotDelivered, Words: err.Error()}
 	}
 	return appserve.Typed{Verdict: tui.DeliveryDelivered, Words: strings.TrimRight(out.String(), "\n")}

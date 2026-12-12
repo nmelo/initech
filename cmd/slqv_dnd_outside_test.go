@@ -7,9 +7,9 @@ import (
 )
 
 // ini-slqv: outside a pane, a send, a send --after and a withdrawal are
-// stamped "outside a pane", so do-not-disturb holds them; a keystroke keeps
-// the operator's stamp (not a send, unchanged), and so does the companion,
-// which stamps the operator itself. Assign and deliver reports go through
+// stamped "outside a pane", so do-not-disturb holds them; a keystroke carries
+// that same outside stamp. The app keeps its own operator stamp.
+// Assign and deliver reports go through
 // the same stamp, in the one place every call goes (ipcCallSocket).
 func TestDNDOutside_TheStampOutsideAPane(t *testing.T) {
 	t.Setenv("INITECH_AGENT", "")
@@ -18,8 +18,8 @@ func TestDNDOutside_TheStampOutsideAPane(t *testing.T) {
 			t.Errorf("%s stamped %q, want %q", action, got.From, tui.OutsideSender)
 		}
 	}
-	if got := stampSender(tui.IPCRequest{Action: "keystroke", Target: "super", Text: "y"}); got.From != tui.OperatorSender {
-		t.Errorf("keystroke stamped %q, want the operator", got.From)
+	if got := stampSender(tui.IPCRequest{Action: "keystroke", Target: "super", Keys: []string{"y"}}); got.From != tui.OutsideSender {
+		t.Errorf("keystroke stamped %q, want outside", got.From)
 	}
 	if got := stampSender(tui.IPCRequest{Action: "send", From: tui.OperatorSender}); got.From != tui.OperatorSender {
 		t.Errorf("the companion's own stamp was overwritten: %q", got.From)

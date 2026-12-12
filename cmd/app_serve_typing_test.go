@@ -32,7 +32,7 @@ func TestAppKeys_TheWordsAreTheCommands(t *testing.T) {
 		t.Setenv("INITECH_AGENT", "")
 		var cli bytes.Buffer
 		cliWords := ""
-		if err := keystrokeAgent(&cli, "a", "", "y", false); err != nil {
+		if err := keystrokeAgent(&cli, "a", "", []string{"y"}, false); err != nil {
 			cliWords = err.Error()
 		} else {
 			cliWords = string(bytes.TrimRight(cli.Bytes(), "\n"))
@@ -45,7 +45,7 @@ func TestAppKeys_TheWordsAreTheCommands(t *testing.T) {
 			t.Errorf("%+v: service %+v, want verdict %q and the CLI's words %q", c.resp, got, c.verdict, cliWords)
 		}
 		reqs := f.got()
-		if len(reqs) != 2 || reqs[1].Action != "keystroke" || reqs[1].Target != "a" || reqs[1].Text != "y" || reqs[1].From != tui.OperatorSender || reqs[1].Urgent {
+		if len(reqs) != 2 || reqs[1].Action != "keystroke" || reqs[1].Target != "a" || reqs[1].Text != "" || len(reqs[1].Keys) != 1 || reqs[1].Keys[0] != "y" || reqs[1].PaneKey != "" || reqs[1].From != tui.OperatorSender || reqs[1].Urgent {
 			t.Errorf("%+v: the service's request %+v, want one keystroke y for a from the operator, not urgent", c.resp, reqs)
 		}
 	}
@@ -57,8 +57,8 @@ func TestAppKeys_ARefusedKeyIsTheCommandsLineAndNoCall(t *testing.T) {
 	f := &r0q9TUI{resp: r0q9Delivered}
 	startR0q9TUI(t, f)
 	b := &appBackend{}
-	for _, key := range []string{"tab", "", "Enter"} {
-		cliErr := keystrokeAgent(&bytes.Buffer{}, "a", "", key, false)
+	for _, key := range []string{"tab", "", "Enter", "up", "2", "backspace", "space"} {
+		cliErr := keystrokeVia(&bytes.Buffer{}, noCall, "a", "", []string{key}, false, tui.OperatorSender)
 		words, ok := b.KeyRefusal("a", key)
 		if ok || cliErr == nil || words != cliErr.Error() {
 			t.Errorf("key %q: refusal %q (ok %v), want the CLI's %v", key, words, ok, cliErr)

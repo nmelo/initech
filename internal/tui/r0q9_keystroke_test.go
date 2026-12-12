@@ -10,10 +10,16 @@ import (
 	"testing"
 )
 
-// ini-r0q.9: initech keystroke writes exactly one key into a pane: enter,
-// esc, ctrl-c, y or n. These tests read the bytes that reach the pane's PTY.
+// These tests read the bytes that reach the pane's PTY.
+var r0q9Bytes = map[string]string{"enter": "\r", "esc": "\x1b", "ctrl-c": "\x03", "y": "y", "n": "n",
+	// Navigation keys, stated here apart from the product's table.
+	"up": "\x1b[A", "down": "\x1b[B", "right": "\x1b[C", "left": "\x1b[D", "tab": "\t", "space": " ", "backspace": "\x7f",
+	"0": "0", "1": "1", "2": "2", "3": "3", "4": "4", "5": "5", "6": "6", "7": "7", "8": "8", "9": "9"}
 
-var r0q9Bytes = map[string]string{"enter": "\r", "esc": "\x1b", "ctrl-c": "\x03", "y": "y", "n": "n"}
+// Exercise a single key with the same sequence judge as an incoming peer.
+func keystrokePane(p *Pane, key string, o sendOrigin) SendVerdict {
+	return keystrokeSequence(p, []string{key}, o)
+}
 
 // r0q9Pane records bytes inside the PTY's Write, before writeInputWait
 // reports delivery. A zero-byte item behind the key also waits for any
@@ -70,8 +76,8 @@ func TestKeystroke_RecordsASecondWriteAfterTheKey(t *testing.T) {
 	}
 }
 
-// The table is exactly the five keys, no more.
-func TestKeystroke_TheKeysAreExactlyTheFive(t *testing.T) {
+// Every name has exactly one fixed encoding.
+func TestKeystroke_TheKeysHaveExactEncodings(t *testing.T) {
 	if len(keystrokeKeys) != len(r0q9Bytes) || len(KeystrokeKeyNames) != len(r0q9Bytes) {
 		t.Fatalf("table %v names %v, want exactly %v", keystrokeKeys, KeystrokeKeyNames, r0q9Bytes)
 	}
@@ -85,7 +91,7 @@ func TestKeystroke_TheKeysAreExactlyTheFive(t *testing.T) {
 // AC4, AC5: any other key name, and an empty one, is refused with nothing
 // typed.
 func TestKeystroke_AnyOtherKeyIsRefused(t *testing.T) {
-	for _, key := range []string{"", "Enter", "ENTER", "space", "ctrl-d", "yes", "y\r", "\r", "escape", "ctrl+c"} {
+	for _, key := range []string{"", "Enter", "ENTER", "SPACE", "ctrl-d", "yes", "y\r", "\r", "escape", "ctrl+c", "f1", "10", "shift-tab"} {
 		p, _, typed := r0q9Pane(t, "a")
 		v := keystrokePane(p, key, sendOrigin{From: operatorSender})
 		if v.Outcome != DeliveryNotDelivered || v.Reason != KeystrokeUnknownReason(key) {
@@ -146,10 +152,11 @@ func TestKeystroke_TheIPCAction(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		p, _, typed := r0q9Pane(t, "a")
 		tu := newTestTUI(p)
+		tu.keystrokeIdentify = keyCaller(operatorSender)
 		call := func(req IPCRequest) IPCResponse {
 			return dndCall(t, func(c net.Conn) { dispatchIPC(tu, c, req, nil) })
 		}
-		if r := call(IPCRequest{Action: "keystroke", Target: "a", Text: "ctrl-c", From: operatorSender}); !r.OK || r.Delivery != DeliveryDelivered {
+		if r := call(IPCRequest{Action: "keystroke", Target: "a", Keys: []string{"ctrl-c"}, From: operatorSender}); !r.OK || r.Delivery != DeliveryDelivered {
 			t.Fatalf("reply %+v, want delivered", r)
 		}
 		if got := typed(); got != "\x03" {
@@ -159,9 +166,9 @@ func TestKeystroke_TheIPCAction(t *testing.T) {
 			req  IPCRequest
 			want string
 		}{
-			{IPCRequest{Action: "keystroke", Target: "zz", Text: "y"}, `pane "zz" not found`},
-			{IPCRequest{Action: "keystroke", Target: "a", Text: "tab"}, KeystrokeUnknownReason("tab")},
-			{IPCRequest{Action: "keystroke", Text: "y"}, "target is required"},
+			{IPCRequest{Action: "keystroke", Target: "zz", Keys: []string{"y"}}, `pane "zz" not found`},
+			{IPCRequest{Action: "keystroke", Target: "a", Keys: []string{"f1"}}, KeystrokeUnknownReason("f1")},
+			{IPCRequest{Action: "keystroke", Keys: []string{"y"}}, "target is required"},
 		} {
 			if r := call(c.req); r.OK || r.Error != c.want || r.Delivery != DeliveryNotDelivered {
 				t.Errorf("%+v: reply %+v, want not delivered %q", c.req, r, c.want)
@@ -178,17 +185,17 @@ func TestKeystroke_TheDaemonTakesAKeyFromAPeer(t *testing.T) {
 	p, _, typed := r0q9Pane(t, "a")
 	d := newTestDaemon(t)
 	d.panes = []*Pane{p}
-	if r := d.keystrokeControl(ControlCmd{Action: "keystroke", Target: "a", Text: "n", From: operatorSender}); !r.OK || r.Delivery != DeliveryDelivered {
+	if r := d.keystrokeControl(ControlCmd{Action: "keystroke", Target: "a", Keys: []string{"n"}, From: operatorSender}); !r.OK || r.Delivery != DeliveryDelivered {
 		t.Fatalf("reply %+v", r)
 	}
 	if got := typed(); got != "n" {
 		t.Errorf("the PTY got %q, want n", got)
 	}
-	if r := d.keystrokeControl(ControlCmd{Action: "keystroke", Target: "zz", Text: "n"}); r.OK || r.Error != `pane "zz" not found` {
+	if r := d.keystrokeControl(ControlCmd{Action: "keystroke", Target: "zz", Keys: []string{"n"}, From: "eng1"}); r.OK || r.Error != `pane "zz" not found` {
 		t.Errorf("unknown agent: %+v", r)
 	}
 	p.SetSuspended(true)
-	if r := d.keystrokeControl(ControlCmd{Action: "keystroke", Target: "a", Text: "n"}); r.OK || !strings.Contains(r.Error, "suspended") {
+	if r := d.keystrokeControl(ControlCmd{Action: "keystroke", Target: "a", Keys: []string{"n"}, From: "eng1"}); r.OK || !strings.Contains(r.Error, "suspended") {
 		t.Errorf("suspended: %+v", r)
 	}
 }
@@ -208,7 +215,7 @@ func TestKeystroke_TheDaemonControlStreamTakesTheAction(t *testing.T) {
 	go d.handleControlStream(server, bufio.NewScanner(server), "hub")
 	lines := NewIPCScanner(client)
 	ask := func(id, key string) ControlResp {
-		if err := writeJSON(client, ControlCmd{ID: id, Action: "keystroke", Target: "eng1", Text: key, From: operatorSender}); err != nil {
+		if err := writeJSON(client, ControlCmd{ID: id, Action: "keystroke", Target: "eng1", Keys: []string{key}, From: operatorSender}); err != nil {
 			t.Fatal(err)
 		}
 		for lines.Scan() {
@@ -240,24 +247,34 @@ func keystrokeH(t *TUI, c *fakeConn, r IPCRequest) { handleIPCKeystroke(t, c, r)
 // the sender; the peer's refusal is the answer; an older peer says so.
 func TestKeystroke_AHostAgentKeyIsForwardedAsAKeystroke(t *testing.T) {
 	r := newCrossRig(t)
+	r.tui.keystrokeIdentify = keyCaller("super")
 	r.reply = func(ControlCmd) *ControlResp { return &ControlResp{OK: true, Delivery: DeliveryDelivered} }
-	resp := r.call(t, keystrokeH, IPCRequest{Action: "keystroke", Host: "workbench", Target: "eng1", Text: "y", From: "super", Urgent: true})
+	resp := r.call(t, keystrokeH, IPCRequest{Action: "keystroke", Host: "workbench", Target: "eng1", Keys: []string{"y"}, From: "super", Urgent: true})
 	if !resp.OK || resp.Delivery != DeliveryDelivered {
 		t.Fatalf("reply %+v", resp)
 	}
 	got := r.received()
-	if len(got) != 1 || got[0].Action != "keystroke" || got[0].Target != "eng1" || got[0].Text != "y" || got[0].From != "super" || !got[0].Urgent {
+	// The key travels as a list, never as Text an older peer would type.
+	if len(got) != 1 || got[0].Action != "keystroke" || got[0].Target != "eng1" || got[0].Text != "" || strings.Join(got[0].Keys, ",") != "y" || got[0].From != "super" || !got[0].Urgent {
 		t.Fatalf("the peer received %+v, want one keystroke y for eng1 from super, urgent", got)
 	}
 	r.reply = func(ControlCmd) *ControlResp {
 		return &ControlResp{Error: "eng1 is suspended; a key does not wake it", Delivery: DeliveryNotDelivered}
 	}
-	if resp := r.call(t, keystrokeH, IPCRequest{Action: "keystroke", Host: "workbench", Target: "eng1", Text: "y"}); resp.OK || resp.Error != "eng1 is suspended; a key does not wake it" {
+	if resp := r.call(t, keystrokeH, IPCRequest{Action: "keystroke", Host: "workbench", Target: "eng1", Keys: []string{"y"}}); resp.OK || resp.Error != "eng1 is suspended; a key does not wake it" {
 		t.Errorf("the peer's refusal: %+v", resp)
 	}
 	r.reply = func(ControlCmd) *ControlResp { return &ControlResp{Error: `unknown action "keystroke"`} }
-	if resp := r.call(t, keystrokeH, IPCRequest{Action: "keystroke", Host: "workbench", Target: "eng1", Text: "y"}); resp.OK || resp.Error != "its initech is older; restart it for keystroke" {
+	if resp := r.call(t, keystrokeH, IPCRequest{Action: "keystroke", Host: "workbench", Target: "eng1", Keys: []string{"y"}}); resp.OK || resp.Error != "its initech is older; restart it for keystroke" {
 		t.Errorf("an older peer: %+v", resp)
+	}
+	r.reply = func(ControlCmd) *ControlResp { return &ControlResp{Error: "unknown key \"\": old peer"} }
+	if resp := r.call(t, keystrokeH, IPCRequest{Action: "keystroke", Host: "workbench", Target: "eng1", Keys: []string{"down", "down", "enter"}}); resp.OK || resp.Error != "its initech is older; restart it for these keys" {
+		t.Fatalf("legacy peer: %+v", resp)
+	}
+	r.reply = func(ControlCmd) *ControlResp { return &ControlResp{OK: true} }
+	if resp := r.call(t, keystrokeH, IPCRequest{Action: "keystroke", Host: "workbench", Target: "eng1", Keys: []string{"down"}}); resp.OK || resp.Delivery != DeliveryNotDelivered {
+		t.Fatalf("no receipt: %+v", resp)
 	}
 	for _, c := range r.received() {
 		if c.Action == "send" {
@@ -266,14 +283,14 @@ func TestKeystroke_AHostAgentKeyIsForwardedAsAKeystroke(t *testing.T) {
 	}
 	// A key name outside the table never reaches the peer.
 	before := len(r.received())
-	if resp := r.call(t, keystrokeH, IPCRequest{Action: "keystroke", Host: "workbench", Target: "eng1", Text: "f1"}); resp.OK || resp.Error != KeystrokeUnknownReason("f1") {
+	if resp := r.call(t, keystrokeH, IPCRequest{Action: "keystroke", Host: "workbench", Target: "eng1", Keys: []string{"f1"}}); resp.OK || resp.Error != KeystrokeUnknownReason("f1") {
 		t.Errorf("unknown key to a peer: %+v", resp)
 	}
 	if n := len(r.received()); n != before {
 		t.Errorf("an unknown key was forwarded to the peer")
 	}
 	// The local peer name is this machine: the local pane takes it.
-	if resp := r.call(t, keystrokeH, IPCRequest{Action: "keystroke", Host: "local-peer", Target: "eng1", Text: "y"}); resp.OK || resp.Error != "eng1 is not running" {
+	if resp := r.call(t, keystrokeH, IPCRequest{Action: "keystroke", Host: "local-peer", Target: "eng1", Keys: []string{"y"}}); resp.OK || resp.Error != "eng1 is not running" {
 		t.Errorf("host = local peer name: %+v, want the local pane's own answer", resp)
 	}
 }
@@ -317,10 +334,16 @@ func TestKeystroke_ADialogTakesOnlyTheOperatorsKey(t *testing.T) {
 			}
 		})
 	}
-	// The twin: no dialog, an agent's key goes in.
+	// The twin: no dialog read on a screen nothing has drawn. Now
+	// (L3) an agent's key goes in only on a screen read positively, so it is
+	// refused unread; the operator's key still goes in.
 	p, _, typed := r0q9Pane(t, "a")
-	if v := keystrokePane(p, "esc", sendOrigin{From: "eng1"}); v.Outcome != DeliveryDelivered || typed() != "\x1b" {
-		t.Errorf("an agent's key with no dialog: %q (%s), typed %q", v.Outcome, v.Reason, typed())
+	if v := keystrokePane(p, "esc", sendOrigin{From: "eng1"}); v.Outcome != DeliveryNotDelivered || !strings.Contains(v.Reason, "could not be read") || typed() != "" {
+		t.Errorf("an agent's key on an unread screen: %q (%s), typed %q", v.Outcome, v.Reason, typed())
+	}
+	p, _, typed = r0q9Pane(t, "a")
+	if v := keystrokePane(p, "esc", sendOrigin{From: operatorSender}); v.Outcome != DeliveryDelivered || typed() != "\x1b" {
+		t.Errorf("the operator's key with no dialog: %q (%s), typed %q", v.Outcome, v.Reason, typed())
 	}
 }
 
@@ -335,7 +358,9 @@ func TestKeystroke_DoNotDisturbLetsTheOperatorAndSuperUrgentThrough(t *testing.T
 		broken bool
 	}{
 		{sendOrigin{From: operatorSender}, "", false},
-		{sendOrigin{From: "super", Urgent: true}, "", true},
+		// super --urgent breaks do-not-disturb; its key is then judged on the
+		// screen, here one nothing has drawn: refused unread.
+		{sendOrigin{From: "super", Urgent: true}, "a's screen could not be read", true},
 		{sendOrigin{From: "eng1", Urgent: true}, dndOnlySuperReason, false},
 		{sendOrigin{From: "super"}, "a is in do-not-disturb (", false},
 		{sendOrigin{From: "eng1"}, "a is in do-not-disturb (", false},
@@ -368,7 +393,7 @@ func TestKeystroke_DoNotDisturbLetsTheOperatorAndSuperUrgentThrough(t *testing.T
 		}
 	}
 	// The send twin: the same rule still holds an agent's send.
-	p, _, _ := dndPane(t, "a")
+	p, _, _ := r0q9Pane(t, "a")
 	p.startDND()
 	var broke bool
 	if v, held := p.dndGate("[from eng1] hi", true, sendOrigin{From: "eng1"}, &broke); !held || v.Outcome != DeliveryHeld || len(dndQueue(p)) != 1 {

@@ -25,15 +25,13 @@ const (
 )
 
 // operatorSender is the sender name of the operator's own hand: typing and
-// pastes into a pane, the web companion
-// (which signs in as the operator), and initech keystroke run outside any
-// pane. Do-not-disturb lets it through. A CLI send run outside any pane is
-// outsideSender, not this (ini-slqv). "@" is not a valid role name, so no
+// pastes into a pane, the web companion and the app. Do-not-disturb lets it
+// through. A CLI send run outside any pane is outsideSender (ini-slqv). "@" is not a valid role name, so no
 // agent is named this.
 const operatorSender = "@operator"
 
 // OperatorSender is operatorSender for the CLI and the companion, which
-// stamp it on a keystroke outside a pane and on the companion's sends.
+// stamp it on the app’s keystrokes and the companion’s sends.
 const OperatorSender = operatorSender
 
 // outsideSender is the sender name of a send run outside any pane by the
