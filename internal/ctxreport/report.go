@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/nmelo/initech/internal/claude"
 )
 
 // Stats retains the sum so every distinct call has equal weight.
@@ -49,20 +51,29 @@ func (s *Sessions) Merge(other Sessions) {
 }
 
 // Sessions reads a local agent's sessions and subagent transcripts, including
-// both spellings of a symlinked workspace.
-func (c *Cache) Sessions(dir string) (Sessions, error) {
+// both spellings of a symlinked workspace. The boolean reports whether
+// either folder exists, even if it has no transcripts.
+func (c *Cache) Sessions(dir string) (Sessions, bool, error) {
 	folders, err := sessionFolders(dir)
 	if err != nil {
-		return Sessions{}, err
+		return Sessions{}, false, err
 	}
+	found := false
 	files := make(map[string]*index)
 	for _, folder := range folders {
 		err := filepath.WalkDir(folder, func(path string, d fs.DirEntry, err error) error {
-			if path == folder && errors.Is(err, os.ErrNotExist) {
+			if path == folder && d == nil && errors.Is(err, os.ErrNotExist) {
 				return nil
 			}
 			if err != nil {
 				return err
+			}
+			if path == folder {
+				if !d.IsDir() {
+					return fmt.Errorf("expected a Claude session folder at %q", folder)
+				}
+				found = true
+				return nil
 			}
 			if !d.Type().IsRegular() || !strings.HasSuffix(d.Name(), ".jsonl") {
 				return nil
@@ -75,10 +86,10 @@ func (c *Cache) Sessions(dir string) (Sessions, error) {
 			return nil
 		})
 		if err != nil {
-			return Sessions{}, err
+			return Sessions{}, false, err
 		}
 	}
-	return Sessions{files: files}, nil
+	return Sessions{files: files}, found, nil
 }
 
 // Stats counts the last usage per message across the whole selection, then
@@ -119,17 +130,15 @@ func sessionFolders(dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Match the pane journal's sessionDirFor and realSessionDir.
-	folder := func(p string) string {
-		return filepath.Join(root, "projects", strings.ReplaceAll(p, string(filepath.Separator), "-"))
-	}
-	out := []string{folder(dir)}
+	out := []string{claude.ProjectDir(root, dir)}
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	if err == nil && folder(real) != out[0] {
-		out = append(out, folder(real))
+	if err == nil {
+		if folder := claude.ProjectDir(root, real); folder != out[0] {
+			out = append(out, folder)
+		}
 	}
 	return out, nil
 }

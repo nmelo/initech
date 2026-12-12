@@ -95,23 +95,22 @@ func TestActivityStateString(t *testing.T) {
 	}
 }
 
-// ── encodePathForClaude ──────────────────────────────────────────────
-
 func TestEncodePathForClaude(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("test uses Unix path conventions")
-	}
+	root := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", root)
 	tests := []struct {
 		path string
 		want string
 	}{
 		{"/Users/foo/bar", "-Users-foo-bar"},
 		{"/tmp/test", "-tmp-test"},
+		{"/tmp/my_rig.v2/Team A", "-tmp-my-rig-v2-Team-A"},
+		{`C:\Dev\A++B`, "C--Dev-A--B"},
 		{"relative", "relative"},
 	}
 	for _, tt := range tests {
-		if got := encodePathForClaude(tt.path); got != tt.want {
-			t.Errorf("encodePathForClaude(%q) = %q, want %q", tt.path, got, tt.want)
+		if got, want := sessionDirFor(tt.path), filepath.Join(root, "projects", tt.want); got != want {
+			t.Errorf("sessionDirFor(%q) = %q, want %q", tt.path, got, want)
 		}
 	}
 }

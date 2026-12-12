@@ -10,6 +10,7 @@ import (
 
 	"github.com/nmelo/initech/internal/config"
 	"github.com/nmelo/initech/internal/ctxreport"
+	"github.com/nmelo/initech/internal/tui"
 	"github.com/spf13/cobra"
 )
 
@@ -112,6 +113,7 @@ func runCtx(cmd *cobra.Command, args []string) error {
 	table := tabwriter.NewWriter(&out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(table, "AGENT\tSAMPLE\tMEAN\tLATEST\tPEAK\tCOMPACTIONS\tFIRST CALL\tLAST CALL")
 	var group ctxreport.Sessions
+	var recorded map[string]bool
 	for _, name := range agents {
 		ov := proj.RoleOverrides[name]
 		agentType, _, _ := resolvePaneBehavior(ov)
@@ -123,9 +125,22 @@ func runCtx(cmd *cobra.Command, args []string) error {
 		if dir == "" {
 			dir = filepath.Join(proj.Root, name)
 		}
-		sessions, err := cache.Sessions(dir)
+		sessions, found, err := cache.Sessions(dir)
 		if err != nil {
 			return fmt.Errorf("ctx %s: %w", name, err)
+		}
+		if !found {
+			// A scaffolded role may never have run. Consult the rig's
+			// records once, only when a folder is missing.
+			if recorded == nil {
+				recorded, err = tui.RecordedSessionRoles(proj.Root, proj.Name)
+				if err != nil {
+					return fmt.Errorf("ctx %s: read session records: %w", name, err)
+				}
+			}
+			if recorded[name] {
+				return fmt.Errorf("ctx %s: no Claude session folder found for a previously recorded session", name)
+			}
 		}
 		writeCtxRow(table, name, sessions.Stats(start, end))
 		group.Merge(sessions)

@@ -394,7 +394,7 @@ func TestAppServePanes_FindsTheTranscriptForAnOlderTUI(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	dir := shortProjectDir(t)
 	writeBasicConfig(t, dir, "demo")
-	session := filepath.Join(home, ".claude", "projects", strings.ReplaceAll(filepath.Join(dir, "eng1"), string(filepath.Separator), "-"))
+	session := filepath.Join(home, ".claude", "projects", claudeFixtureKey(filepath.Join(dir, "eng1")))
 	os.MkdirAll(session, 0o700)
 	found := filepath.Join(session, "s1.jsonl")
 	os.WriteFile(found, []byte("{}\n"), 0o600)

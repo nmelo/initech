@@ -20,6 +20,7 @@ import (
 	"github.com/charmbracelet/x/vt"
 	"github.com/charmbracelet/x/xpty"
 	"github.com/gdamore/tcell/v2"
+	"github.com/nmelo/initech/internal/claude"
 	"github.com/nmelo/initech/internal/config"
 	"github.com/nmelo/initech/internal/recording"
 )
@@ -2236,8 +2237,6 @@ func (p *Pane) SetResumeGrace(until time.Time) {
 	p.resumeGrace = until
 }
 
-// encodePathForClaude converts an absolute path to Claude's directory encoding
-// (slashes replaced with dashes, e.g. /Users/foo/bar -> -Users-foo-bar).
 // sessionDirFor is where Claude Code keeps the session transcripts of an agent
 // working in dir: $CLAUDE_CONFIG_DIR/projects/<encoded dir>, ~/.claude when
 // that is unset.
@@ -2247,7 +2246,7 @@ func sessionDirFor(dir string) string {
 		home, _ := os.UserHomeDir()
 		configDir = filepath.Join(home, ".claude")
 	}
-	return filepath.Join(configDir, "projects", encodePathForClaude(dir))
+	return claude.ProjectDir(configDir, dir)
 }
 
 // realSessionDir is the session folder for dir's real path, "" when that is
@@ -2283,10 +2282,6 @@ func paneRealSessionDir(name, dir string) string {
 func NewestTranscript(dir string) string {
 	realDir, _ := realSessionDir(dir)
 	return newestJSONLIn(sessionDirFor(dir), realDir)
-}
-
-func encodePathForClaude(path string) string {
-	return strings.ReplaceAll(path, string(filepath.Separator), "-")
 }
 
 // containsArg returns true if flag appears exactly in args.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -15,11 +16,18 @@ const ctxEnd = "2026-01-05T11:00:00Z"
 // A private config, transcript tree and cache. No live agent or network.
 func ctxRig(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	return ctxRigAt(t, t.TempDir())
+}
+
+func ctxRigAt(t *testing.T, dir string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	t.Chdir(dir)
 	t.Setenv("INITECH_AGENT", "")
 	t.Setenv("INITECH_SOCKET", filepath.Join(dir, "absent.sock"))
-	for _, key := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData", "CLAUDE_CONFIG_DIR"} {
+	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LocalAppData", "CLAUDE_CONFIG_DIR"} {
 		t.Setenv(key, dir)
 	}
 	config := fmt.Sprintf("project: demo\nroot: %q\nroles: [eng1, eng2, qa1, qa2, idle]\nrole_overrides:\n  qa1: {agent_type: codex}\n  qa2: {command: [agy]}\n  eng2: {dir: %q}\n", dir, filepath.Join(dir, "custom"))
@@ -29,9 +37,14 @@ func ctxRig(t *testing.T) string {
 	return dir
 }
 
+// Spell the fixture independently of the folder lookup under test.
+func claudeFixtureKey(dir string) string {
+	return regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(dir, "-")
+}
+
 func ctxSession(t *testing.T, dir, role, file, data string) string {
 	t.Helper()
-	encoded := strings.ReplaceAll(filepath.Join(dir, role), string(filepath.Separator), "-")
+	encoded := claudeFixtureKey(filepath.Join(dir, role))
 	path := filepath.Join(dir, "projects", encoded, file+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
@@ -92,6 +105,125 @@ func requireCtxLines(t *testing.T, out string, want ...string) {
 			t.Errorf("missing row %q in\n%s", s, out)
 		}
 	}
+}
+
+func TestCtxDashedProjectFolder(t *testing.T) {
+	for _, name := range []string{"my_rig.v2", "my rig", "A+@B"} {
+		t.Run(name, func(t *testing.T) {
+			dir := ctxRigAt(t, filepath.Join(t.TempDir(), name))
+			ctxSession(t, dir, "eng1", "s", ctxCall("10:01:00", "a", 1200))
+			const row = " 1 call 1200 1200 1200 0 2026-01-05T10:01:00Z 2026-01-05T10:01:00Z"
+			requireCtxLines(t, ctxRows(t, "eng1"), "eng1"+row, "group"+row)
+		})
+	}
+}
+
+func TestCtxMissingSessionFolder(t *testing.T) {
+	t.Run("lookup errors", checkCtxSessionLookupErrors)
+	for _, base := range []string{".initech", ".claude-accounts"} {
+		t.Run(base, func(t *testing.T) {
+			dir := ctxRig(t)
+			ctxSession(t, dir, "eng1", "s", ctxCall("10:01:00", "a", 1200))
+			records := filepath.Join(dir, base, "records")
+			if err := os.MkdirAll(records, 0700); err != nil {
+				t.Fatal(err)
+			}
+			owner := filepath.Join(records, "demo.owner")
+			writeOwner := func(root string) {
+				t.Helper()
+				if err := os.WriteFile(owner, []byte(root+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const line = `{"v":1,"rig":"demo","role":"eng2","session_id":"s"}` + "\n"
+			if err := os.WriteFile(filepath.Join(records, "demo-2026-01.jsonl"), []byte(line), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// Another rig of the same name and a different role prove nothing.
+			writeOwner(filepath.Join(dir, "other"))
+			requireCtxLines(t, ctxRows(t, "eng2"), "eng2 0 calls - - - 0 - -")
+			writeOwner(dir)
+			requireCtxLines(t, ctxRows(t, "idle"), "idle 0 calls - - - 0 - -")
+			checkCtxMissingExit(t)
+			// An empty folder under the real spelling alone is enough.
+			target := filepath.Join(dir, "real dir")
+			if err := os.Mkdir(target, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(dir, "custom")); err != nil {
+				t.Fatal(err)
+			}
+			real, err := filepath.EvalSymlinks(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(dir, "projects", claudeFixtureKey(real)), 0700); err != nil {
+				t.Fatal(err)
+			}
+			requireCtxLines(t, ctxRows(t, "eng2"), "eng2 0 calls - - - 0 - -")
+		})
+	}
+}
+
+func checkCtxMissingExit(t *testing.T) {
+	t.Helper()
+	var out string
+	var code int
+	defer stubExitRoot(t, func(n int) { code = n })()
+	defer stubExecuteRoot(t, func() error {
+		var err error
+		out, err = ctxCLI(t, "eng1,eng2", "--since", "1h", "--until", ctxEnd)
+		return err
+	})()
+	restore, stderr := captureStderr(t)
+	Execute()
+	restore()
+	msg := stderr.String()
+	if code != 1 || out != "" || !strings.Contains(msg, "ctx eng2:") || !strings.Contains(msg, "session folder") || strings.Count(msg, "\n") != 1 {
+		t.Errorf("want exit 1, one missing session folder error and no report, got exit %d, stdout %q, stderr %q", code, out, msg)
+	}
+}
+
+func checkCtxSessionLookupErrors(t *testing.T) {
+	dir := ctxRig(t)
+	check := func(want string) {
+		t.Helper()
+		out, err := ctxCLI(t, "eng1", "--since", "1h", "--until", ctxEnd)
+		if err == nil || !strings.Contains(err.Error(), want) || out != "" {
+			t.Errorf("want %q without a report, got %q %v", want, out, err)
+		}
+	}
+	records := filepath.Join(dir, ".initech", "records")
+	owner := filepath.Join(records, "demo.owner")
+	if err := os.MkdirAll(owner, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check("session records")
+	if err := os.Remove(owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(owner, []byte(dir+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(records, "demo-2026-01.jsonl"), []byte("{bad record}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("session records")
+	// Check a non-directory before a cached transcript can fail its own stat.
+	folder := filepath.Join(dir, "projects", claudeFixtureKey(filepath.Join(dir, "eng1")))
+	if err := os.MkdirAll(filepath.Dir(folder), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(folder, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("session folder")
+	if err := os.Remove(folder); err != nil {
+		t.Fatal(err)
+	}
+	// Only missing folders require consulting the rig's records.
+	ctxSession(t, dir, "eng1", "s", ctxCall("09:01:00", "a", 1200))
+	requireCtxLines(t, ctxRows(t, "eng1"), "eng1 0 calls - - - 0 - -")
 }
 
 func TestCtxCalls(t *testing.T) {
@@ -265,7 +397,7 @@ func TestCtxSymlinkAndCopiedCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded := strings.ReplaceAll(filepath.Join(real, "real"), string(filepath.Separator), "-")
+	encoded := claudeFixtureKey(filepath.Join(real, "real"))
 	folder := filepath.Join(dir, "projects", encoded)
 	if err := os.MkdirAll(folder, 0700); err != nil {
 		t.Fatal(err)

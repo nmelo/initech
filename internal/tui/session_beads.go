@@ -262,22 +262,78 @@ func (r *sessionBeadRecorder) resolveName() error {
 	return nil
 }
 
-// peekName is the files' prefix the owner marker gives this rig, read
-// without writing anything: "" when there is no marker (no file here is this
-// rig's) or the folder cannot be read.
-func (r *sessionBeadRecorder) peekName() string {
+// peekName reads the prefix for this rig without claiming it. With no
+// owner marker, none of the files here belong to this rig.
+func (r *sessionBeadRecorder) peekName() (string, error) {
 	if r.dir == "" {
-		return ""
+		return "", nil
 	}
 	base := recordRigName(r.rig, r.root)
 	b, err := os.ReadFile(filepath.Join(r.dir, base+".owner"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
 	if err != nil {
-		return ""
+		return "", err
 	}
 	if strings.TrimSpace(string(b)) == r.root {
-		return base
+		return base, nil
 	}
-	return base + "-" + rootSuffix(r.root)
+	return base + "-" + rootSuffix(r.root), nil
+}
+
+// RecordedSessionRoles returns the roles with a known Claude session in
+// this rig's retained records. The CLI may differ from the build that ran
+// the rig, so check both the dev and release locations without writing.
+func RecordedSessionRoles(root, rig string) (map[string]bool, error) {
+	roles := make(map[string]bool)
+	for _, dir := range []string{sessionRecordsDirFor("dev", root), sessionRecordsDir()} {
+		r := newSessionBeadRecorder(dir, root, rig)
+		name, err := r.peekName()
+		if err != nil {
+			return nil, err
+		}
+		if name == "" {
+			continue
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			month, ok := strings.CutPrefix(e.Name(), name+"-")
+			if !ok || !e.Type().IsRegular() {
+				continue
+			}
+			if _, err := time.Parse("2006-01.jsonl", month); err != nil {
+				continue
+			}
+			if err := readSessionRoles(filepath.Join(dir, e.Name()), r.rig, roles); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return roles, nil
+}
+
+func readSessionRoles(path, rig string, roles map[string]bool) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	dec := json.NewDecoder(f)
+	for {
+		var line sessionBeadLine
+		if err := dec.Decode(&line); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("%q: %w", path, err)
+		}
+		if line.Rig == rig && line.SessionID != "" {
+			roles[line.Role] = true
+		}
+	}
 }
 
 // flush writes the held lines in order; it stops at a failure and keeps the
@@ -405,7 +461,7 @@ func (r *sessionBeadRecorder) closeOpenNonIDs(now time.Time) {
 	if name == "" {
 		// Read the owner marker without writing it: with no marker, nothing in
 		// the folder is this rig's, and the folder is left untouched.
-		name = r.peekName()
+		name, _ = r.peekName() // This best-effort repair skips unreadable records.
 		if name == "" {
 			return
 		}
