@@ -13,25 +13,38 @@ import (
 
 // i8ooPainter stands in for Claude Code's repaint, the one thing the garble
 // needs: on every SIGWINCH it clears and paints one line exactly as wide as
-// the PTY says it is. The scratch rig on the bead shows the real agent doing
-// the same, with real Haiku; a test cannot spend a real agent on every run.
-const i8ooPainter = `paint() { set -- $(stty size); n=$(($2 - 8)); printf '\033[2J\033[H'; printf 'START%*sEND' "$n" '' | tr ' ' x; }
-trap paint WINCH
-paint
-while :; do sleep 0.1; done`
+// the PTY says it is. The first viewer requests the initial paint with a
+// newline. By then its live stream is registered, so that paint cannot
+// fall between the daemon's replay and its subscription.
+const i8ooPainter = `
+import os, signal, sys
+
+def paint(*_):
+    cols = os.get_terminal_size(1).columns
+    os.write(1, b"\x1b[2J\x1b[HSTART" + b"x" * (cols - 8) + b"END")
+
+signal.signal(signal.SIGWINCH, paint)
+for line in sys.stdin:
+    paint()
+`
+
+type i8ooRig struct {
+	daemon   *Daemon
+	listener net.Listener
+}
 
 // i8ooPeer is a headless serve on loopback with one real agent, as RunDaemon
 // wires it, taking real connections.
-func i8ooPeer(t *testing.T) (*Daemon, *Pane, string) {
+func i8ooPeer(t *testing.T) (*i8ooRig, *Pane) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		t.Skip("the painter is a bash script reading stty: not on Windows")
+		t.Skip("the PTY painter needs SIGWINCH, unavailable on Windows")
 	}
 	d := newTestDaemon(t)
 	d.headless = true
 	d.project.PeerName = "wb"
 	d.project.Token = "t"
-	p, err := NewPane(PaneConfig{Name: "eng1", Command: []string{"bash", "-c", i8ooPainter}}, 24, 80)
+	p, err := NewPane(PaneConfig{Name: "eng1", Command: []string{"python3", "-c", i8ooPainter}}, 24, 80)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,34 +61,59 @@ func i8ooPeer(t *testing.T) (*Daemon, *Pane, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go d.handleConnection(c)
-		}
-	}()
-	return d, p, ln.Addr().String()
+	return &i8ooRig{daemon: d, listener: ln}, p
 }
 
-// i8ooViewer connects as the viewer named name and gives its eng1 pane.
-func i8ooViewer(t *testing.T, addr, name string) (*peerConn, *RemotePane) {
+// Each dial has its own Accept. Only the return from handleConnection proves
+// its deferred viewerLeft decision has run, even for two sessions of one name.
+func (r *i8ooRig) viewer(t *testing.T, name string) (*peerConn, *RemotePane, <-chan struct{}) {
 	t.Helper()
-	pc, err := connectPeer("wb", config.Remote{Addr: addr, Token: "t"}, &config.Project{PeerName: name, Token: "t"})
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		if c, err := r.listener.Accept(); err == nil {
+			r.daemon.handleConnection(c)
+		}
+	}()
+	pc, err := connectPeer("wb", config.Remote{Addr: r.listener.Addr().String(), Token: "t"}, &config.Project{PeerName: name, Token: "t"})
 	if err != nil {
 		t.Fatalf("connect %s: %v", name, err)
 	}
-	t.Cleanup(func() { pc.session.Close() })
+	t.Cleanup(func() {
+		pc.Close()
+		waitViewerEnd(t, ended)
+	})
 	for _, pv := range pc.panes {
 		if rp, ok := pv.(*RemotePane); ok && rp.Name() == "eng1" {
-			rp.Start()
-			return pc, rp
+			// connectPeer already started the reader. A second reader can
+			// enqueue chunks from the same stream out of order.
+			t.Cleanup(rp.Close)
+			return pc, rp, ended
 		}
 	}
 	t.Fatalf("%s has no eng1 pane", name)
-	return nil, nil
+	return nil, nil, nil
+}
+
+func waitViewerEnd(t *testing.T, ended <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ended:
+	case <-time.After(time.Minute):
+		t.Fatal("viewer connection handler hung during teardown")
+	}
+}
+
+func (r *i8ooRig) laptop(t *testing.T) *RemotePane {
+	t.Helper()
+	_, laptop, _ := r.viewer(t, "laptop")
+	if _, err := laptop.stream.Write([]byte("\n")); err != nil {
+		t.Fatal(err)
+	}
+	// The signal handler is installed and the initial paint is complete before
+	// the first resize. An old 80-column write cannot overtake the repaint.
+	waitViewerPaint(t, laptop, 80)
+	return laptop
 }
 
 // emuRows is the emulator's screen, one string per row, spaces trimmed.
@@ -108,15 +146,26 @@ func paintedAt(rp *RemotePane, cols int) bool {
 	return false
 }
 
-func waitTrue(d time.Duration, f func() bool) bool {
-	deadline := time.Now().Add(d)
-	for time.Now().Before(deadline) {
-		if f() {
-			return true
+// waitViewerPaint consumes the same chunks as DrainData, including a line
+// split across reads. The painter measures the real PTY. Even the negative
+// check needs its complete 100-column line, not just the preceding clear.
+func waitViewerPaint(t *testing.T, rp *RemotePane, cols int) {
+	t.Helper()
+	want := "START" + strings.Repeat("x", cols-8) + "END"
+	hung := time.After(time.Minute)
+	var received strings.Builder
+	for !strings.Contains(received.String(), "END") {
+		select {
+		case chunk := <-rp.dataCh:
+			rp.writeEmu(chunk)
+			received.Write(chunk)
+		case <-hung:
+			t.Fatalf("hung waiting for %d-column PTY paint, received %q", cols, received.String())
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
-	return f()
+	if !strings.HasSuffix(received.String(), want) {
+		t.Fatalf("expected a %d-column PTY paint, received %q", cols, received.String())
+	}
 }
 
 func peerCols(p *Pane) int { c, _ := p.emuSize(); return c }
@@ -130,29 +179,33 @@ func TestViewerLeaving_TheRemainingTileGetsItsOwnSizeBack(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real TCP peer sessions and a real PTY; runs in the full suite, skipped under -short")
 	}
-	_, p, addr := i8ooPeer(t)
-	_, laptop := i8ooViewer(t, addr, "laptop")
+	rig, p := i8ooPeer(t)
+	laptop := rig.laptop(t)
 	laptop.Resize(22, 55)
-	if !waitTrue(5*time.Second, func() bool { return paintedAt(laptop, 55) }) {
+	waitViewerPaint(t, laptop, 55)
+	if !paintedAt(laptop, 55) {
 		t.Fatalf("precondition: one viewer, sizes agreeing, the frame is not whole:\n%s", strings.Join(emuRows(laptop.emu), "\n"))
 	}
 
-	second, probe := i8ooViewer(t, addr, "probe-pre")
+	second, probe, ended := rig.viewer(t, "probe-pre")
 	probe.Resize(30, 100)
-	if !waitTrue(5*time.Second, func() bool { return peerCols(p) == 100 }) {
+	waitViewerPaint(t, laptop, 100)
+	if peerCols(p) != 100 {
 		t.Fatalf("the second viewer's size did not reach the PTY: %d", peerCols(p))
 	}
 	// The instrument can see the defect: while the sizes disagree the frame
 	// holds no whole line (last to resize wins, the guide's stated limit).
-	if !waitTrue(5*time.Second, func() bool { return !paintedAt(laptop, 55) }) {
+	if paintedAt(laptop, 55) {
 		t.Fatalf("sizes disagree yet the frame is whole, so this test cannot see the garble:\n%s", strings.Join(emuRows(laptop.emu), "\n"))
 	}
 
 	second.session.Close()
-	if !waitTrue(6*time.Second, func() bool { return peerCols(p) == 55 }) {
+	waitViewerEnd(t, ended)
+	if peerCols(p) != 55 {
 		t.Fatalf("after the second viewer left the PTY stays %d wide under a 55-column tile", peerCols(p))
 	}
-	if !waitTrue(5*time.Second, func() bool { return paintedAt(laptop, 55) }) {
+	waitViewerPaint(t, laptop, 55)
+	if !paintedAt(laptop, 55) {
 		t.Errorf("the PTY is back but the frame is not whole:\n%s", strings.Join(emuRows(laptop.emu), "\n"))
 	}
 	pc, pr := p.emuSize()
@@ -168,10 +221,11 @@ func TestViewerSizes_ATileChangeAgreesAndAReconnectIsNotALeave(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real TCP peer sessions and a real PTY; runs in the full suite, skipped under -short")
 	}
-	_, p, addr := i8ooPeer(t)
-	_, laptop := i8ooViewer(t, addr, "laptop")
+	rig, p := i8ooPeer(t)
+	laptop := rig.laptop(t)
 	laptop.Resize(20, 70)
-	if !waitTrue(5*time.Second, func() bool { return paintedAt(laptop, 70) }) {
+	waitViewerPaint(t, laptop, 70)
+	if !paintedAt(laptop, 70) {
 		t.Fatalf("a tile change did not reach the agent: peer %d, frame:\n%s", peerCols(p), strings.Join(emuRows(laptop.emu), "\n"))
 	}
 	pc, pr := p.emuSize()
@@ -179,17 +233,19 @@ func TestViewerSizes_ATileChangeAgreesAndAReconnectIsNotALeave(t *testing.T) {
 		t.Errorf("tile 20x70, viewer emulator %dx%d, peer %dx%d", laptop.emu.Height(), laptop.emu.Width(), pr, pc)
 	}
 
-	_, first := i8ooViewer(t, addr, "second")
+	_, first, oldEnded := rig.viewer(t, "second")
 	first.Resize(30, 100)
-	if !waitTrue(5*time.Second, func() bool { return peerCols(p) == 100 }) {
+	waitViewerPaint(t, laptop, 100)
+	if peerCols(p) != 100 {
 		t.Fatalf("second viewer's size did not arrive: %d", peerCols(p))
 	}
-	_, again := i8ooViewer(t, addr, "second") // takes over the name; the old connection ends
+	_, again, _ := rig.viewer(t, "second") // takes over the name; the old connection ends
 	again.Resize(30, 90)
-	if !waitTrue(5*time.Second, func() bool { return peerCols(p) == 90 }) {
+	waitViewerPaint(t, laptop, 90)
+	if peerCols(p) != 90 {
 		t.Fatalf("the replacement's size did not arrive: %d", peerCols(p))
 	}
-	time.Sleep(1500 * time.Millisecond) // the old connection's end has run by now
+	waitViewerEnd(t, oldEnded)
 	if got := peerCols(p); got != 90 {
 		t.Errorf("the replaced connection's end took the size away: peer %d, want 90", got)
 	}

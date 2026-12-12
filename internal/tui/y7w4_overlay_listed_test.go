@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -250,12 +251,21 @@ func TestOverlayListed_NoBdCallFromAFrame(t *testing.T) {
 }
 
 // AC4: the grid and the agents panel are unchanged by the filter: the frame
-// with the overlay off, and the panel, are the same as with every agent
-// working (nothing for the filter to drop).
+// with the overlay off, and the panel, are the same with the filter disabled.
 func TestOverlayListed_TheGridAndThePickerAreUnchanged(t *testing.T) {
+	// Hold the ribbon ages and the status bar minute still across renders.
+	synctest.Test(t, checkOverlayGridAndPicker)
+}
+
+func checkOverlayGridAndPicker(t *testing.T) {
 	now := time.Now()
+	old := statusClock
+	statusClock = func() time.Time { return now }
+	t.Cleanup(func() { statusClock = old })
 	frame := func(filtered, picker bool) string {
 		tui, s := fiftyTUI(t, now)
+		defer closeTestEmus(tui)
+		defer s.Fini()
 		if !filtered {
 			overlayListedOff = true
 			defer func() { overlayListedOff = false }()

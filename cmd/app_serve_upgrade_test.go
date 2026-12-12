@@ -42,9 +42,16 @@ type upgradeRig struct {
 	link, v1, v2, state string
 	log                 *lockedBuffer
 	done                chan error
+	watching, checked   chan struct{}
+	addrTick            chan time.Time
 }
 
-func startUpgradeRig(t *testing.T) *upgradeRig { return startUpgradeRigWith(t, "") }
+func startUpgradeRig(t *testing.T) *upgradeRig {
+	t.Helper()
+	r := startUpgradeRigWith(t, "")
+	r.waitFor(t, r.checked, "the binary watcher never checked the link")
+	return r
+}
 
 // startUpgradeRigWith is startUpgradeRig with the service started as exe
 // instead of the link ("" for the link).
@@ -96,31 +103,62 @@ func newUpgradeRig(t *testing.T) *upgradeRig {
 	return r
 }
 
-// start runs the service as exe ("" for the link) and waits until it serves.
+// The marker is written before RunMarked registers for SIGTERM. The first
+// address watch timer is requested by its serve callback, after registration.
 func (r *upgradeRig) start(t *testing.T, exe string) {
 	t.Helper()
 	if exe == "" {
 		exe = r.link
 	}
+	after, resolve := appServeAfter, appServeResolve
+	t.Cleanup(func() { appServeAfter, appServeResolve = after, resolve })
+	r.watching = make(chan struct{}, 1)
+	r.addrTick = make(chan time.Time, 1)
+	appServeAfter = func(time.Duration) <-chan time.Time {
+		r.watching <- struct{}{}
+		return r.addrTick
+	}
+
+	// ArmBinaryWatch resolves the link once. Let BinaryReplaced check it
+	// only after we have seen the marker: a copy behind at startup can
+	// legitimately exit on that very first check.
+	started := make(chan struct{})
+	defer close(started)
+	r.checked = make(chan struct{})
+	reads := 0
+	appServeResolve = func(path string) (string, error) {
+		if reads == 1 {
+			<-started
+		}
+		target, err := resolve(path)
+		if err == nil {
+			reads++
+			if reads == 2 {
+				close(r.checked)
+			}
+		}
+		return target, err
+	}
 	appServeExecutable = func() (string, error) { return exe, nil }
 	c := &cobra.Command{}
+	c.SetContext(t.Context())
 	c.SetOut(&bytes.Buffer{})
 	c.SetErr(r.log)
 	go func() { r.done <- runAppServe(c, nil) }()
-	r.waitFor(t, func() bool {
-		_, err := os.Stat(filepath.Join(r.state, appserve.MarkerFile))
-		return err == nil
-	}, "the service never started serving")
+	r.waitFor(t, r.watching, "the address watch never started")
+	if _, err := os.Stat(filepath.Join(r.state, appserve.MarkerFile)); err != nil {
+		t.Fatalf("no running marker while watching: %v", err)
+	}
 }
 
-func (r *upgradeRig) waitFor(t *testing.T, ok func() bool, why string) {
+func (r *upgradeRig) waitFor(t *testing.T, event <-chan struct{}, why string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s; log:\n%s", why, r.log.String())
-		}
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case <-event:
+	case err := <-r.done:
+		t.Fatalf("%s: service exited (%v); log:\n%s", why, err, r.log.String())
+	case <-time.After(time.Minute):
+		t.Fatalf("%s; log:\n%s", why, r.log.String())
 	}
 }
 
@@ -129,7 +167,7 @@ func (r *upgradeRig) result(t *testing.T) error {
 	select {
 	case err := <-r.done:
 		return err
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatalf("the service did not exit; log:\n%s", r.log.String())
 		return nil
 	}
@@ -174,7 +212,7 @@ func TestAppServe_AnUpgradeRestartsOntoTheNewBuild(t *testing.T) {
 	select {
 	case err := <-r.done:
 		t.Fatalf("exited before any upgrade: %v; log:\n%s", err, r.log.String())
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 	r.moveLink(t, "../Cellar/2.54.2/initech")
 	if err := r.result(t); err != nil {
@@ -196,7 +234,6 @@ func TestAppServe_AnUpgradeRestartsOntoTheNewBuild(t *testing.T) {
 // as launchd's stop does, and says nothing about a replaced build.
 func TestAppServe_SIGTERMWhileWatchingStopsCleanly(t *testing.T) {
 	r := startUpgradeRig(t)
-	time.Sleep(50 * time.Millisecond) // a few looks at the link
 	sigterm(t)
 	if err := r.result(t); err != nil {
 		t.Fatalf("exit %v on SIGTERM, want nil; log:\n%s", err, r.log.String())
@@ -221,11 +258,9 @@ func TestAppServe_ADevBuildByItsOwnPathIsNotWatched(t *testing.T) {
 	}
 	os.WriteFile(dev+".new", []byte("#!/bin/sh\n"), 0o755)
 	os.Rename(dev+".new", dev)
-	select {
-	case err := <-r.done:
-		t.Fatalf("a dev build exited (%v); log:\n%s", err, r.log.String())
-	case <-time.After(200 * time.Millisecond):
-	}
+	// The service still serves through a full address check after the rename.
+	r.addrTick <- time.Time{}
+	r.waitFor(t, r.watching, "a dev build stopped watching its address")
 	sigterm(t)
 	if err := r.result(t); err != nil {
 		t.Fatal(err)
@@ -288,14 +323,17 @@ func TestAppServe_AFailedCopyKeepsTheOldBuildAndRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	appServeSource = r.link
+	retried := make(chan struct{})
 	var verifies atomic.Int32
 	var healthy atomic.Bool
 	// The new build reads as signed; its copy's strict verify fails until
 	// healthy, then passes with the same identifier and team.
 	appServeCodesign = func(args ...string) (string, error) {
 		if args[0] == "--verify" {
-			verifies.Add(1)
 			if !healthy.Load() {
+				if verifies.Add(1) == 4 {
+					close(retried)
+				}
 				return "invalid signature (code or signature have been modified)", errors.New("exit status 1")
 			}
 			return "", nil
@@ -308,7 +346,7 @@ func TestAppServe_AFailedCopyKeepsTheOldBuildAndRetries(t *testing.T) {
 	appServeNotify = script
 	r.start(t, cp)
 	r.moveLink(t, "../Cellar/2.54.2/initech")
-	r.waitFor(t, func() bool { return verifies.Load() >= 4 }, "the copy was not retried at each tick")
+	r.waitFor(t, retried, "the copy was not retried at each tick")
 	select {
 	case err := <-r.done:
 		t.Fatalf("a failed copy ended the service (%v); log:\n%s", err, r.log.String())
