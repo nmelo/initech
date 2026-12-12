@@ -820,7 +820,17 @@ func (d *Daemon) HandleSend(conn net.Conn, req IPCRequest) {
 		}
 		return
 	}
-	p := d.findPane(req.Target)
+	var p *Pane
+	if req.LeadReport {
+		var why string
+		p, why = availableLead(d.snapshotPanes(), req.Target)
+		if why != "" {
+			writeIPCResponse(conn, IPCResponse{Error: why})
+			return
+		}
+	} else {
+		p = d.findPane(req.Target)
+	}
 	if p == nil && req.Host == "" && d.serve {
 		// Route a bare name to the sender's machine or the only client.
 		d.sendToConnectedMachine(conn, req)
@@ -854,6 +864,16 @@ func (d *Daemon) HandleSend(conn net.Conn, req IPCRequest) {
 }
 
 func (d *Daemon) HandleExtended(conn net.Conn, req IPCRequest, rawJSON []byte) bool {
+	if req.Action == "deliver_lead" {
+		var lead string
+		if d.project != nil && len(d.project.Leads) > 0 {
+			// Delivery uses only the verified pane, never a claimed name.
+			caller := d.commandCaller(conn, IPCRequest{PaneKey: req.PaneKey})
+			lead = d.project.Leads[caller.agent]
+		}
+		writeIPCResponse(conn, IPCResponse{OK: true, Data: lead})
+		return true
+	}
 	if req.Action == "strip" {
 		d.handleIPCStrip(conn, req)
 		return true

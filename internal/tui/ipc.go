@@ -65,7 +65,10 @@ type IPCRequest struct {
 	Enter  bool   `json:"enter"`           // Append Enter after text (for send).
 	Prune  bool   `json:"prune,omitempty"` // reload: also remove deconfigured self-started agents.
 	For    string `json:"for,omitempty"`   // Explicit owner, independent of the caller.
-	// PaneKey is the caller's INITECH_PANE_KEY, sent by strip, cron, watch and sends
+	// LeadReport is a default deliver report. The lead must still be local
+	// and awake at send time. A refusal lets deliver report to super instead.
+	LeadReport bool `json:"lead_report,omitempty"`
+	// PaneKey is the caller's INITECH_PANE_KEY, used to identify the caller
 	// (ini-x8qm): a secret, never logged or echoed. Optional; an older window
 	// ignores it.
 	PaneKey  string   `json:"pane_key,omitempty"`
@@ -270,6 +273,16 @@ func (t *TUI) HandleSend(conn net.Conn, req IPCRequest) {
 
 func (t *TUI) HandleExtended(conn net.Conn, req IPCRequest, rawJSON []byte) bool {
 	switch req.Action {
+	case "deliver_lead":
+		// The running rig and connection decide, even with --as or a
+		// different project in the caller's working directory.
+		var lead string
+		if t.project != nil && len(t.project.Leads) > 0 {
+			if id, err := t.identifyConnection(conn, IPCRequest{PaneKey: req.PaneKey}); err == nil {
+				lead = t.project.Leads[id.agent]
+			}
+		}
+		writeIPCResponse(conn, IPCResponse{OK: true, Data: lead})
 	case "remotes_reload":
 		t.handleIPCRemotesReload(conn)
 	case "cron_list", "cron_add", "cron_remove":
@@ -423,9 +436,18 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 	var wakeVerdict SendVerdict
 	var queuedAhead int
 	var notRunning error
-	var preflightRefusal string
+	var preflightRefusal, leadRefusal string
 	if !t.runOnMain(func() {
-		pv = t.findPaneByName(req.Target)
+		if req.LeadReport {
+			// Keep this in the same turn as queueForWake. The lead may
+			// have gone to sleep since the caller asked for its name.
+			pv, leadRefusal = availableLead(t.panes, req.Target)
+			if leadRefusal != "" {
+				return
+			}
+		} else {
+			pv = t.findPaneByName(req.Target)
+		}
 		if pv == nil {
 			return
 		}
@@ -469,6 +491,10 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 		}
 	}) {
 		writeIPCResponse(conn, IPCResponse{Error: "TUI shutting down"})
+		return
+	}
+	if leadRefusal != "" {
+		writeIPCResponse(conn, IPCResponse{Error: leadRefusal})
 		return
 	}
 	if pv == nil {

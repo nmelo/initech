@@ -19,11 +19,11 @@ var initechSend = func(p *Pane, text string, o sendOrigin) {
 }
 
 // singleLocalPane returns one local recipient or the reason it cannot.
-// Main loop only.
-func (t *TUI) singleLocalPane(name string) (*Pane, string) {
+// Use the window's panes on main, or the daemon's snapshot.
+func singleLocalPane[P PaneView](panes []P, name string) (*Pane, string) {
 	var found *Pane
-	for _, pv := range t.panes {
-		if p, ok := pv.(*Pane); ok && p.name == name {
+	for _, pv := range panes {
+		if p, ok := any(pv).(*Pane); ok && p.name == name {
 			if found != nil {
 				return nil, "ambiguous"
 			}
@@ -46,25 +46,34 @@ func (t *TUI) sendInitechLine(text string) {
 	t.sendInitechLineToLead("", text)
 }
 
-// leadOrSuper resolves a single hop and explains any fallback on the same
-// line. Suspended panes may also have no live process. Main loop only.
+// availableLead is the local recipient check for idle alerts and delivery
+// reports. Check suspension first because a sleeping pane has no live process.
+func availableLead[P PaneView](panes []P, lead string) (*Pane, string) {
+	p, why := singleLocalPane(panes, lead)
+	if p != nil {
+		switch {
+		case p.IsSuspended():
+			why = "suspended"
+		case !p.IsAlive():
+			why = "stopped"
+		default:
+			return p, ""
+		}
+	}
+	return nil, lead + " is " + why
+}
+
+// leadOrSuper resolves a single hop and explains any fallback. Main loop only.
 func (t *TUI) leadOrSuper(lead string) (*Pane, string) {
 	var reason string
 	if lead != "" {
-		p, why := t.singleLocalPane(lead)
+		p, why := availableLead(t.panes, lead)
 		if p != nil {
-			switch {
-			case p.IsSuspended():
-				why = "suspended"
-			case !p.IsAlive():
-				why = "stopped"
-			default:
-				return p, ""
-			}
+			return p, ""
 		}
-		reason = " (" + lead + " is " + why + ")"
+		reason = " (" + why + ")"
 	}
-	super, _ := t.singleLocalPane(superPaneName)
+	super, _ := singleLocalPane(t.panes, superPaneName)
 	return super, reason
 }
 

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,17 +17,25 @@ import (
 
 var deliverCmd = &cobra.Command{
 	Use:   "deliver <bead-id>",
-	Short: "Complete a bead: update status, clear TUI, report to super",
+	Short: "Advance a bead, update its ribbon and report the hand-off",
 	Long: `Atomic completion: combines bd update, bd comment, initech bead --clear,
 and initech send in one command. Counterpart to initech assign.
 
-  initech deliver ini-abc                              # eng: mark ready_for_qa, report to super
+  initech deliver ini-abc                              # eng: mark ready_for_qa, report to the lead or super
   initech deliver ini-abc -m "DONE: <body>"            # eng: success + DONE comment on bead
   initech deliver ini-abc --fail --reason "tests fail"  # eng: walk back a step, report failure
   initech deliver ini-abc --verdict PASS                # qa: report PASS verdict
   initech deliver ini-abc --verdict FAIL --reason X     # qa: report FAIL verdict
-  initech deliver ini-abc --to qa1                      # report to qa1 instead of super, always
+  initech deliver ini-abc --to qa1                      # always report only to qa1
   initech deliver ini-abc --as qa2 --verdict PASS       # override INITECH_AGENT (rare)
+
+Without --to, a hand-off or PASS goes to the calling pane's direct lead
+(leads in initech.yaml). A failure goes to super. With no verified pane or
+no lead, the recipient is super. If the lead is unavailable, super gets one
+report explaining why. A held report stays with the lead. An unconfirmed
+lead send exits 2 without a second copy. If super or an explicit recipient
+cannot be reached, deliver exits 1 and prints the manual send command.
+The bead stays moved in each case.
 
 The notification template is selected from the caller's role family:
   eng*       -> "ready for QA" / "FAILED" (current behavior)
@@ -91,9 +100,9 @@ func init() {
 	deliverCmd.Flags().BoolVar(&deliverPass, "pass", false, "Mark ready_for_qa (default behavior)")
 	deliverCmd.Flags().BoolVar(&deliverFail, "fail", false, "Report failure: walk the bead back one lifecycle step (a QA FAIL returns it to its implementer)")
 	deliverCmd.Flags().StringVar(&deliverReason, "reason", "", "Failure reason (used with --fail or --verdict FAIL)")
-	deliverCmd.Flags().StringVar(&deliverTo, "to", "super", "Agent to report to. Given, it always reports, or the command fails naming the agent; left out, the report goes to super and only when the acting agent changes")
+	deliverCmd.Flags().StringVar(&deliverTo, "to", "", "Always report only to this agent. Otherwise report to the calling pane's lead, or super for failures or when no lead is available")
 	deliverCmd.Flags().StringVarP(&deliverMessage, "message", "m", "", "Custom note appended to the chat report; on success, also written as a bd comment on the bead")
-	deliverCmd.Flags().BoolVar(&deliverReport, "report", false, "Report this step even when the same agent acts next (by default only hand-offs, verdicts, failures and the final close report)")
+	deliverCmd.Flags().BoolVar(&deliverReport, "report", false, "Report this step even when the same agent acts next (by default only hand-offs, verdicts and failures report)")
 	deliverCmd.Flags().StringVar(&deliverVerdict, "verdict", "", "QA verdict: PASS or FAIL (required for qa* roles)")
 	deliverCmd.Flags().StringVar(&deliverAs, "as", "", "Override caller role (default: INITECH_AGENT env var)")
 	rootCmd.AddCommand(deliverCmd)
@@ -110,7 +119,12 @@ func runDeliver(cmd *cobra.Command, args []string) error {
 	}
 
 	// Parse host:agent for the --to recipient.
-	recipient := deliverTo
+	explicit := cmd.Flags().Changed("to")
+	destination := "super"
+	if explicit {
+		destination = deliverTo
+	}
+	recipient := destination
 	var recipientHost string
 	if idx := strings.Index(recipient, ":"); idx >= 0 {
 		recipientHost = recipient[:idx]
@@ -261,62 +275,96 @@ func runDeliver(cmd *cobra.Command, args []string) error {
 	displayTitle := truncateTitle(title, 80)
 	tpl := selectTemplate(family, isFail, verdict, deliverReason, displayTitle, agent)
 
-	// Step 4: Send report to recipient -- only when the step changes who acts
-	// next (ini-r5ne). A skip-QA bead walked to closed by one agent used to
-	// send the same "delivered" four or five times, each a super turn, and
-	// the repeats read to the operator like a stuck agent. An explicit --to is
-	// an instruction to report, exactly as --report is; its default names
-	// where a report goes and forces nothing, hence Changed.
-	send := deliverReportFor(tr, isFail, verdict, deliverReport || cmd.Flags().Changed("to"))
-	reportText := tpl.ReportText
-	report := fmt.Sprintf("[from %s] %s: %s", agentOrUnknown(agent), beadID, reportText)
+	// Step 4: Only an explicit --to forces a recipient. A configured
+	// lead changes the destination of a due report, never when it is due.
+	send := deliverReportFor(tr, isFail, verdict, deliverReport || explicit)
+	report := fmt.Sprintf("[from %s] %s: %s", agentOrUnknown(agent), beadID, tpl.ReportText)
 	if deliverMessage != "" {
 		report += ". " + deliverMessage
 	}
 
-	sendReq := tui.IPCRequest{
-		Action: "send",
-		Target: recipient,
-		Host:   recipientHost,
-		Text:   report,
-		Enter:  true,
-	}
-	reportedTo := deliverTo
-	// reportFailed is why the hand-off report did not reach the recipient:
-	// the transport error, or the TUI's refusal (no such pane, a stopped
-	// agent, one still starting). The bead has moved either way; what the
-	// caller must not get is a success line for a hand-off nobody heard
-	// (ini-3x0d), the parked-bead shape assign already refuses.
-	var reportFailed string
-	if !send {
-		reportedTo = "(no report: same agent continues; --to or --report sends one)"
-	} else if resp, err := ipcCall(sendReq); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: report failed, notify %s manually: %s\n", deliverTo, err)
-		reportFailed = err.Error()
-	} else if !resp.OK {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: report failed: %s\n", resp.Error)
-		reportFailed = resp.Error
-	} else if resp.Delivery == tui.DeliveryHeld {
-		// Held for do-not-disturb is delivered later, in order (ini-x432).
-		fmt.Fprintln(cmd.ErrOrStderr(), resp.Data)
-	}
 	event := tpl.IPCSummary
-	if reportFailed != "" {
-		reportedTo = "report NOT sent to " + deliverTo + ": " + reportFailed
-		event += " (hand-off report NOT delivered to " + deliverTo + ")"
+	reportedTo := "(no report: same agent continues; --to or --report sends one)"
+	var reportErr error
+	if send {
+		req := tui.IPCRequest{Action: "send", Target: recipient, Host: recipientHost, Text: report, Enter: true}
+		resp, fallback, err := sendDeliveryReport(ipcCall, &req, !explicit && !isFail)
+		switch {
+		case err != nil:
+			reportedTo = "report NOT sent to " + destination + ": " + err.Error()
+			event += " (hand-off report NOT delivered to " + destination + ")"
+			reportErr = fmt.Errorf("bead moved to %s, but the hand-off to %s was not delivered: %s\nRun: initech send %s %s to notify manually",
+				target, destination, err, destination, shellSingleQuote(req.Text))
+		case req.LeadReport && resp.Delivery == tui.DeliveryUnconfirmed:
+			reportedTo = "report to " + req.Target + " unconfirmed"
+			event += " (" + reportedTo + ")"
+			reportErr = unconfirmedSend(req.Target, resp.Data)
+		default:
+			reportedTo = destination
+			if fallback != "" {
+				reportedTo = "reported to super: " + fallback
+			} else if req.LeadReport {
+				reportedTo = "reported to " + req.Target
+			}
+			if resp.Delivery == tui.DeliveryHeld || resp.Delivery == tui.DeliveryDeferred || resp.Delivery == tui.DeliveryQueued {
+				fmt.Fprintln(cmd.ErrOrStderr(), resp.Data)
+			}
+		}
 	}
 
-	// Step 5: Emit event to TUI (fire and forget).
+	// Step 5: The bead moved exactly once, even when its report failed.
 	emitIPCEvent(agentOrUnknown(agent), beadID, "bead_delivered", event)
-
-	// Output summary.
 	fmt.Fprintf(cmd.ErrOrStderr(), "delivered %s: %s -> %s [%s, assignee %s] (%s) -> %s; %s\n",
 		beadID, status, target, tr.Why, tr.Assignee, tpl.SummarySuffix, reportedTo, ribbonOutcome)
-	if reportFailed != "" {
-		return fmt.Errorf("bead moved to %s, but the hand-off to %s was not delivered: %s\nRun: initech send %s %s to notify manually",
-			target, deliverTo, reportFailed, deliverTo, shellSingleQuote(report))
+	return reportErr
+}
+
+// sendDeliveryReport leaves req naming the final attempt, including the
+// explanation needed for manual recovery. The read-only query lets an old
+// window answer "unknown action" before anything has been sent.
+func sendDeliveryReport(call ipcCaller, req *tui.IPCRequest, useLead bool) (*tui.IPCResponse, string, error) {
+	send := func() (*tui.IPCResponse, error) {
+		resp, err := call(*req)
+		if err == nil && !resp.OK {
+			if resp.Error == "" {
+				return nil, errors.New("report refused")
+			}
+			return nil, errors.New(resp.Error)
+		}
+		return resp, err
 	}
-	return nil
+
+	var fallback string
+	if useLead {
+		lookup, err := call(withPaneKey(tui.IPCRequest{Action: "deliver_lead"}))
+		switch {
+		case err != nil:
+			fallback = "lead lookup failed: " + err.Error()
+		case !lookup.OK && !strings.HasPrefix(lookup.Error, "unknown action"):
+			fallback = "lead lookup failed: " + lookup.Error
+		case lookup.OK && lookup.Data != "" && lookup.Data != "super":
+			req.Target, req.LeadReport = lookup.Data, true
+			resp, err := send()
+			if err == nil {
+				// This includes held and unconfirmed sends. The lead can
+				// still receive them, so a second copy would be unsafe.
+				return resp, "", nil
+			}
+			fallback = strings.TrimPrefix(err.Error(), "not delivered to "+req.Target+": ")
+			if !strings.HasPrefix(fallback, req.Target+" is ") {
+				fallback = req.Target + ": " + fallback
+			}
+			req.Target, req.LeadReport = "super", false
+		}
+	}
+	if fallback != "" {
+		fallback = strings.Join(strings.Fields(fallback), " ")
+		// Keep spaces in the caller's note, even inside a command or quote.
+		oneLine := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
+		req.Text = oneLine.Replace(req.Text) + " (" + fallback + ")"
+	}
+	resp, err := send()
+	return resp, fallback, err
 }
 
 // shellSingleQuote quotes s for a POSIX shell, so a printed command can be

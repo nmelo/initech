@@ -73,7 +73,7 @@ func resetDeliverFlags(t *testing.T) {
 	deliverFail = false
 	deliverPass = false
 	deliverReason = ""
-	deliverTo = "super"
+	deliverTo = ""
 	deliverMessage = ""
 	deliverVerdict = ""
 	deliverAs = ""
@@ -83,7 +83,7 @@ func resetDeliverFlags(t *testing.T) {
 		deliverFail = false
 		deliverPass = false
 		deliverReason = ""
-		deliverTo = "super"
+		deliverTo = ""
 		deliverMessage = ""
 		deliverVerdict = ""
 		deliverAs = ""
