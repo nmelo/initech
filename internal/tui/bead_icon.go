@@ -13,17 +13,18 @@ package tui
 //   - ◎ falls back to '⊙'
 //   - ◆ falls back to '+'
 var beadStateIcons = map[string]rune{
-	"open":              '○',
-	"in_progress":       '▶',
-	"ready_for_qa":      '◎', // fallback '⊙'
-	"in_qa":             '◎', // fallback '⊙'
-	"qa_passed":         '◆', // fallback '+'
-	"ready_to_ship":     '◆', // fallback '+'
-	"waiting":           '☾', // fallback 'z'
-	"blocked":           '■',
-	"waiting_on_nelson": '?',
-	"deferred":          '❄',
-	"closed":            '✓',
+	"open":                '○',
+	"in_progress":         '▶',
+	"ready_for_qa":        '◎', // fallback '⊙'
+	"in_qa":               '◎', // fallback '⊙'
+	"qa_passed":           '◆', // fallback '+'
+	"ready_to_ship":       '◆', // fallback '+'
+	"waiting_for_release": '◆', // fallback '+'
+	"waiting":             '☾', // fallback 'z'
+	"blocked":             '■',
+	"waiting_on_nelson":   '?',
+	"deferred":            '❄',
+	"closed":              '✓',
 }
 
 // beadStateFallbacks are the fallbacks above, for the width test.

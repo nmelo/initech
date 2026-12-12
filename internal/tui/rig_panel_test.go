@@ -99,6 +99,9 @@ func TestPanelBeadCell(t *testing.T) {
 	if got := panelBeadCell(panelAgent{Bead: "ini-p1x", BeadStatus: "in_progress"}); got != "▶ ini-p1x" {
 		t.Fatalf("got %q", got)
 	}
+	if got := panelBeadCell(panelAgent{Bead: "ini-p1x", BeadStatus: "waiting_for_release"}); got != "◆ ini-p1x" {
+		t.Fatalf("waiting_for_release got %q, want ◆ ini-p1x", got)
+	}
 	if got := panelBeadCell(panelAgent{}); got != "—" {
 		t.Fatalf("no bead got %q", got)
 	}

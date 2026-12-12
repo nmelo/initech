@@ -19,8 +19,8 @@ import (
 // is a red test, not a silent change.
 var z9tTable = map[string]rune{
 	"open": '○', "in_progress": '▶', "ready_for_qa": '◎', "in_qa": '◎',
-	"qa_passed": '◆', "ready_to_ship": '◆', "waiting": '☾', "blocked": '■',
-	"waiting_on_nelson": '?', "deferred": '❄', "closed": '✓',
+	"qa_passed": '◆', "ready_to_ship": '◆', "waiting_for_release": '◆',
+	"waiting": '☾', "blocked": '■', "waiting_on_nelson": '?', "deferred": '❄', "closed": '✓',
 }
 
 // z9tRibbon renders the parked fleet with p01 on ini-z9t; when status is not
