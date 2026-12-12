@@ -252,8 +252,9 @@ func TestCodexScrolledDraft(t *testing.T) {
 					echo = fmt.Sprintf("• Working (1s)\n\n\n› %-*s↑", cols-3, suffix)
 					msg = "Some longer text. " + suffix
 				case "busy changed":
+					// The draft crowded out the working row. The owned
+					// suffix still permits the usual Enter.
 					echo = echo[strings.Index(echo, "\n"):]
-					want = 0
 				case "key":
 					want = 0
 				case "occupied":

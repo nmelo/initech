@@ -125,9 +125,9 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 		}
 		return p.holdAgentMessage(QueuedMessage{Text: text, Enter: enter, From: from, Time: time.Now(), HeldForAgent: true, HeldForDialog: f.dialog || p.dialogLatched(), After: p.sendAfter}, f, reason)
 	}
-	v := p.typeAgentMessage(text, enter, f)
+	v := p.typeAgentMessage(text, enter, p.sendAfter, f)
 	if v.Outcome == DeliveryDeferred {
-		return p.holdAgentMessage(QueuedMessage{Text: text, Enter: enter, Time: time.Now(), From: from}, f, StuckInputDeferral)
+		return p.holdAgentMessage(QueuedMessage{Text: text, Enter: enter, Time: time.Now(), From: from, After: p.sendAfter}, f, StuckInputDeferral)
 	}
 	return v
 }
@@ -182,8 +182,9 @@ func agyPasteBody(text string) []byte {
 
 // typeAgentMessage runs with sendMu held. A visible echo permits submission.
 // Grok confirms by clearing that exact draft. Other readers also need
-// evidence of a new turn or a native queue entry.
-func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) SendVerdict {
+// evidence of a turn or a native queue entry. Codex can also confirm
+// a running task from its timer when the user turn has scrolled away.
+func (p *Pane) typeAgentMessage(text string, enter, after bool, before agentFrame) SendVerdict {
 	text, _ = cleanMessage(text) // A suspended or restored queue can predate the send-side cleaner.
 	if text == "" {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "empty message"}
@@ -238,6 +239,10 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 		}
 		return f.matchesDraft(want)
 	}
+	notSubmitted := func() SendVerdict {
+		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text is in %s's box", p.name)}
+	}
+	state := before
 	var beforeEnter agentFrame
 	deadline := time.Now().Add(submitConfirmWindow)
 	for {
@@ -245,7 +250,17 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 		if idleAgy && agyFoldedDraft.MatchString(frame.draft) {
 			return p.unknownAgentSend(start)
 		}
-		if frame.box && frame.busy == before.busy && !frame.dialog && !p.dialogLatched() && ours(frame) {
+		if r == codexReader && frame.box {
+			state = frame.codexPasteState(state)
+		}
+		changed := frame.box && frame.busy != before.busy
+		if frame.box && !frame.dialog && !p.dialogLatched() && ours(frame) {
+			if changed && (r != codexReader || (!frame.codexScrolled && !r.matchesUntakenDraft(frame.paddedRows, text))) {
+				return p.unknownAgentSend(start)
+			}
+			if r == codexReader && enter && after && state.busy {
+				return notSubmitted()
+			}
 			beforeEnter = frame
 			seenQueued = seenQueued || proofText.queueIndex(r, frame.queued) != -1
 			seenAbove = seenAbove || seenQueued || proofText.userTurn(r, frame.transcript)
@@ -254,13 +269,13 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 		if r == agyReader && frame.dialogName == agySlashMenu && frame.menuFilter == want && !before.busy && !p.dialogLatched() && !p.isClosing() {
 			return p.leaveAgyMenu(text, want, start)
 		}
-		if (frame.box && frame.busy != before.busy) || frame.dialog || p.isClosing() || !time.Now().Before(deadline) {
+		if (changed && r != codexReader) || frame.dialog || p.isClosing() || !time.Now().Before(deadline) {
 			// No Enter went out. Report a retained draft only while the
 			// same box still shows text and no operator key intervened.
 			if wide && frame.box && frame.draft != "" && !frame.dialog && frame.busy == before.busy &&
 				!p.dialogLatched() && !p.isClosing() && keys == p.operatorKeys.Load() &&
 				(joinedEmoji(want) || r.outsideMargin(frame.paddedRows)) {
-				return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text is in %s's box", p.name)}
+				return notSubmitted()
 			}
 			return p.unknownAgentSend(start)
 		}
@@ -269,20 +284,26 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	if !enter {
 		return SendVerdict{Outcome: DeliveryDelivered}
 	}
-	pressEnter := func(f agentFrame) bool {
-		if f.codexScrolled && keys != p.operatorKeys.Load() {
+	pressEnter := func() bool {
+		if r == codexReader && keys != p.operatorKeys.Load() {
 			return false
 		}
 		wrote, _ := p.writeInputWait([]byte("\r"))
 		return wrote == childWritten
 	}
-	if !pressEnter(beforeEnter) {
+	if !pressEnter() {
 		return p.unknownAgentSend(start)
 	}
+	entered := time.Now()
 	retried := false
-	deadline = time.Now().Add(submitConfirmWindow)
+	deadline = entered.Add(submitConfirmWindow)
 	proofLastSample := false
 	nextToolLastSample := false
+	// A scroll marker can authorize Enter on a known suffix, but the
+	// timer proof requires the whole literal draft before that Enter.
+	checkTimer := r == codexReader && !seenAbove && !strings.HasPrefix(want, "/") &&
+		!beforeEnter.codexScrolled && r.matchesUntakenDraft(beforeEnter.paddedRows, text)
+	takenLastSample := false
 	for {
 		f := p.readAgentFrame()
 		if r == agyReader && f.box && f.draft == "" {
@@ -311,7 +332,7 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 			proof = proof && !seenAbove && proofText.userTurn(r, f.transcript)
 		}
 		if proof && proofLastSample {
-			if before.busy {
+			if state.busy {
 				if !f.busy || r == agyReader {
 					return p.unknownAgentSend(start)
 				}
@@ -320,18 +341,40 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 			return SendVerdict{Outcome: DeliveryDelivered}
 		}
 		proofLastSample = proof
+		taken := checkTimer && !retried && keys == p.operatorKeys.Load() && !p.dialogLatched() &&
+			f.codexTookDraft(state, beforeEnter, time.Since(entered), nextToolProof, proofText)
+		if taken && takenLastSample {
+			if state.busy {
+				return SendVerdict{Outcome: DeliverySteered, Reason: CodexTakenLine(p.name)}
+			}
+			return SendVerdict{Outcome: DeliveryDelivered}
+		}
+		takenLastSample = taken
 		if !time.Now().Before(deadline) {
 			// Grok never retries. Its unchanged draft proves the submit
 			// failed even if the progress indicator appeared after Enter.
-			if f.box && (r == grokReader || f.busy == before.busy) && !f.dialog && !p.dialogLatched() && ours(f) {
-				// Retry only a positive sighting of the unsubmitted draft.
-				if r == codexReader && !retried {
-					if !pressEnter(f) {
+			if f.box && !f.dialog && !p.dialogLatched() && ours(f) {
+				if r == codexReader {
+					if keys != p.operatorKeys.Load() {
+						return p.unknownAgentSend(start)
+					}
+					// A changed or hidden state does not grant a retry.
+					if f.busy != state.busy {
+						return notSubmitted()
+					}
+					if retried {
+						p.untakenText = text
+						return notSubmitted()
+					}
+					if !pressEnter() {
 						return p.unknownAgentSend(start)
 					}
 					retried = true
 					deadline = time.Now().Add(submitConfirmWindow)
 					continue
+				}
+				if r != grokReader && f.busy != before.busy {
+					return p.unknownAgentSend(start)
 				}
 				// Only a positively observed, unsubmitted send can authorize a later key.
 				p.untakenText = text
@@ -441,7 +484,7 @@ func (p *Pane) drainAgentQueue() {
 		p.mu.Unlock()
 		v := SendVerdict{Outcome: DeliveryDeferred}
 		if available && f.free() && !p.dialogLatched() && !p.inputWedged() {
-			v = p.typeAgentMessage(m.Text, m.Enter, f)
+			v = p.typeAgentMessage(m.Text, m.Enter, m.After, f)
 		}
 		// Publish the verdict before waking withdrawals. A deferred write
 		// leaves the receipt held and restores the queue under mu below.
@@ -464,7 +507,7 @@ func (p *Pane) drainAgentQueue() {
 		if v.Outcome != DeliveryDelivered {
 			line = v.Reason
 			if v.Outcome == DeliveryNotDelivered {
-				line = "not delivered to " + p.name + ": " + v.Reason
+				line = sendFailureLine(p.name, v.Reason)
 			}
 		}
 		event := AgentEvent{Type: EventMessageSent, Pane: p.name, Detail: line, From: m.From, ToSender: line, Time: time.Now()}

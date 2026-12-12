@@ -70,6 +70,12 @@ const (
 	relayedVerdictReason   = "relayed on to another machine, which does not answer a relay"
 )
 
+// CodexTakenLine reports acceptance without claiming that the message
+// was seen in the turn. The sender supplies the host-qualified name.
+func CodexTakenLine(name string) string {
+	return fmt.Sprintf("taken by %s's running task; its pane is too short to show the message", name)
+}
+
 // sendFailureLine distinguishes a refusal to type from a withheld Enter
 // that cannot safely be retried. Local and relayed sends use the same line.
 func sendFailureLine(name, reason string) string {

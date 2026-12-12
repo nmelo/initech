@@ -856,6 +856,10 @@ func TestAgentSendSteerNeedsNewProof(t *testing.T) {
 				f.after = before
 				want := DeliveryUnconfirmed
 				switch outcome {
+				case "missing":
+					// The original task is still running. Its previous user turn
+					// predates the paste and cannot contradict this submission.
+					want = DeliverySteered
 				case "native queued":
 					f.after = agentCapture(t, "local-codex-0170-queued-two")
 					want = DeliveryQueued
@@ -866,6 +870,9 @@ func TestAgentSendSteerNeedsNewProof(t *testing.T) {
 					want = DeliverySteered
 				}
 				v := v69Send(t, app, p.name, msg, true)
+				if outcome == "missing" && v.Data != "taken by "+p.name+"'s running task; its pane is too short to show the message" {
+					t.Errorf("claimed a visible turn: %+v", v)
+				}
 				if v.Delivery != want || f.enters.Load() != 1 {
 					t.Fatalf("verdict %+v, submits %d", v, f.enters.Load())
 				}
@@ -1037,7 +1044,9 @@ func TestAgentSendCodexTransientUserTurn(t *testing.T) {
 			return true
 		}
 		reply := v69Send(t, app, p.name, msg, true)
-		if reply.Delivery != DeliveryUnconfirmed || child.enters.Load() != 1 {
+		// A single sighting cannot prove steering. Both samples do prove
+		// acceptance by the running task, even after the turn scrolls off.
+		if reply.Delivery != DeliverySteered || reply.Data != "taken by "+p.name+"'s running task; its pane is too short to show the message" || child.enters.Load() != 1 {
 			t.Fatalf("one transient user turn returned %+v after %d submits", reply, child.enters.Load())
 		}
 	})
@@ -1133,6 +1142,7 @@ func TestAgentSendCodexNextToolShelf(t *testing.T) {
 		{"different body", "short", false, 0},
 		{"one sample", "short", false, 0},
 		{"header only", "short", false, 0},
+		{"header with wrong echo", "short", false, 0},
 		{"empty screen", "short", false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1201,8 +1211,11 @@ func TestAgentSendCodexNextToolShelf(t *testing.T) {
 					after = header + older + row + preview
 				case "different body":
 					after = strings.Replace(after, row+msg, row+"Someone else's message", 1)
-				case "header only":
+				case "header only", "header with wrong echo":
 					after = strings.Replace(after, row+msg+"\n", "", 1)
+					if tc.name == "header with wrong echo" {
+						draft = strings.Replace(draft, msg, "Not the same draft", 1)
+					}
 				case "empty screen":
 					after = ""
 				}
@@ -1227,6 +1240,16 @@ func TestAgentSendCodexNextToolShelf(t *testing.T) {
 				}
 				reply := v69Send(t, app, p.name, msg, true)
 				want := DeliveryUnconfirmed
+				// Only the heading may fit. An item visible for one sample
+				// may already have been consumed on the next. Neither is
+				// evidence of queue placement, but both can prove acceptance.
+				switch tc.name {
+				case "header only", "one sample", "interrupted samples":
+					want = DeliverySteered
+					if reply.Data != "taken by "+p.name+"'s running task; its pane is too short to show the message" {
+						t.Errorf("unexpected placement claim: %+v", reply)
+					}
+				}
 				if tc.queued {
 					want = DeliveryQueued
 					if words := fmt.Sprintf("queued by %s: runs at the next step of its running task, %d ahead", p.name, tc.ahead); reply.Data != words {
@@ -1234,8 +1257,12 @@ func TestAgentSendCodexNextToolShelf(t *testing.T) {
 					}
 				}
 				writes, _, _ := child.stream()
-				if reply.Delivery != want || writes != string(bracketedBody(msg))+"\r" {
-					t.Fatalf("reply %+v, want %s after one submission; PTY %q", reply, want, writes)
+				wire := string(bracketedBody(msg))
+				if tc.name != "header with wrong echo" {
+					wire += "\r"
+				}
+				if reply.Delivery != want || writes != wire {
+					t.Fatalf("reply %+v, want %s, PTY %q want %q", reply, want, writes, wire)
 				}
 			})
 		})

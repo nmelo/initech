@@ -264,7 +264,7 @@ func TestReceipts_WithdrawWorksForEveryKind(t *testing.T) {
 	p, _, _ := dndPane(t, "a")
 	b, _ := fakeBook(p, time.Now())
 	p.startDND()
-	dnd, _ := p.holdIfDND("dnd", true, "eng1", "")
+	dnd, _ := p.holdIfDND("dnd", true, sendOrigin{From: "eng1"})
 	p.mu.Lock()
 	p.sendFrom = "eng1"
 	p.mu.Unlock()
@@ -378,7 +378,7 @@ func TestReceipts_AReSentMessageKeepsItsReceipt(t *testing.T) {
 	p, _, _ := dndPane(t, "a")
 	fakeBook(p, time.Now())
 	p.startDND()
-	if v, _ := p.holdIfDND("dnd", true, "eng1", "KEEP-DND"); v.Receipt != "KEEP-DND" || dndQueue(p)[0].Receipt != "KEEP-DND" {
+	if v, _ := p.holdIfDND("dnd", true, sendOrigin{From: "eng1", Receipt: "KEEP-DND"}); v.Receipt != "KEEP-DND" || dndQueue(p)[0].Receipt != "KEEP-DND" {
 		t.Fatalf("dnd re-hold minted %q", v.Receipt)
 	}
 	p.setSendReceipt("KEEP-DIALOG")

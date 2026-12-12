@@ -112,7 +112,7 @@ func (p *Pane) dndGate(text string, enter bool, o sendOrigin, broke *bool) (Send
 	case dndOriginRefused:
 		return v, true
 	}
-	return p.holdIfDND(text, enter, o.From, o.Receipt)
+	return p.holdIfDND(text, enter, o)
 }
 
 // dndOnlySuperReason is why an --urgent send from an agent other than super
@@ -308,7 +308,7 @@ func (p *Pane) endDND(now time.Time) (held int, was bool) {
 // is full. A drain's own message that meets do-not-disturb (set again while
 // the drain ran) goes back to the front with its time, and the drain stops
 // (the ini-1898 re-hold rule).
-func (p *Pane) holdIfDND(text string, enter bool, from, receipt string) (SendVerdict, bool) {
+func (p *Pane) holdIfDND(text string, enter bool, o sendOrigin) (SendVerdict, bool) {
 	defer p.heldChanged() // the held file follows every change (ini-8rkg)
 	native := 0
 	if p.agentReader() != noAgentReader && p.InDND() {
@@ -328,7 +328,7 @@ func (p *Pane) holdIfDND(text string, enter bool, from, receipt string) (SendVer
 		held.Reason = withReceipt(held.Reason, m.Receipt)
 		return held, true
 	}
-	m := QueuedMessage{Text: text, Enter: enter, Time: now, DND: true, From: from, Receipt: receipt}
+	m := QueuedMessage{Text: text, Enter: enter, Time: now, DND: true, From: o.From, Receipt: o.Receipt, After: o.After}
 	if limit := p.queueLimitLocked(m); limit != "" {
 		LogInfo("dnd", "SEND NOT DELIVERED: do-not-disturb queue at its limit", "pane", p.name, "queued", len(p.messageQueue), "limit", limit)
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: queueRefusal(p.name, limit, p.dndWhenLocked())}, true

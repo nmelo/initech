@@ -53,6 +53,7 @@ needs a retry), prints one line and exits with:
   0  sent to <agent>, unconfirmed: no delivery check for this agent type
      (generic commands other than agy and Grok Build)
   0  steered into <agent>'s running task
+  0  taken by <agent>'s running task; its pane is too short to show the message
   0  queued by <agent> behind its running task, N ahead (Codex)
   0  queued by <agent>: runs at the next step of its running task, N ahead (Codex or agy)
   0  held for <agent>: queued behind a running task, N ahead (receipt <id>)
@@ -356,6 +357,8 @@ func deliverRequestVia(w io.Writer, call ipcCaller, req tui.IPCRequest) (string,
 			break
 		}
 		fmt.Fprintf(w, "deferred to %s — target has a modal open; will deliver when it closes%s%s\n", name, end, removed)
+	case resp.Delivery == tui.DeliverySteered && resp.Data == tui.CodexTakenLine(req.Target):
+		fmt.Fprintln(w, tui.CodexTakenLine(name)+removed)
 	case resp.Delivery == tui.DeliverySteered:
 		fmt.Fprintf(w, "steered into %s's running task%s\n", name, removed)
 	case resp.Delivery == tui.DeliveryHeld || resp.Delivery == tui.DeliveryQueued:
