@@ -42,6 +42,8 @@ make check        # Run the static checks and short suite
 
 ### How CI runs the tests
 
+`make check-fast` and the Go checks on the shared Mac use `-trimpath` so checkouts in different directories can reuse compiled packages. Panic traces show module paths in place of checkout paths. The app workflow applies the flag only to its Go load gate. Release builds keep their own settings.
+
 CI runs the full suite in six shards. Each shard runs `internal/tui` alongside the other packages, which run one at a time. Race and profile runs stay serial.
 
 The log streams TUI test output first, then prints the other packages together. The shard waits for both groups and records every result. If a package fails or the buffered log cannot be written, the shard reports the error and exits unsuccessfully. The census checks that each test ran exactly once.

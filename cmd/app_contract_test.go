@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -30,18 +29,8 @@ import (
 
 var updateContract = flag.Bool("update-contract", false, "write the app's contract fixtures instead of comparing them")
 
-// contractDir is the app's contract fixtures folder, found from this file so
-// a test that changes directory still writes there.
-var contractDir = func() string {
-	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "..", "app", "InitechAppTests", "Contract")
-}()
-
-// contractTestdata is the recorded transcript and pane list.
-var contractTestdata = func() string {
-	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "testdata", "appcontract")
-}()
+var contractDir = fixturePath("../app/InitechAppTests/Contract")
+var contractTestdata = fixturePath("testdata/appcontract")
 
 // contractRoot stands for the temp rig folder in the fixtures, so they do
 // not change from run to run.

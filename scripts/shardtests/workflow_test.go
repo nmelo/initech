@@ -21,11 +21,13 @@ import (
 // run once, in the shards.
 
 type workflow struct {
+	Env  map[string]string `yaml:"env"`
 	Jobs map[string]struct {
-		Name   string      `yaml:"name"`
-		RunsOn interface{} `yaml:"runs-on"`
-		Needs  interface{} `yaml:"needs"`
-		If     string      `yaml:"if"`
+		Env    map[string]string `yaml:"env"`
+		Name   string            `yaml:"name"`
+		RunsOn interface{}       `yaml:"runs-on"`
+		Needs  interface{}       `yaml:"needs"`
+		If     string            `yaml:"if"`
 		Steps  []struct {
 			Name string            `yaml:"name"`
 			If   string            `yaml:"if"`

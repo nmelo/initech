@@ -40,6 +40,9 @@ on:
         type: boolean
         default: false
 
+env:
+  GOFLAGS: "-trimpath"
+
 permissions:
   contents: read
 

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -138,12 +137,17 @@ func (f *progressFake) RunContext(ctx context.Context, name string, args ...stri
 	return "", nil
 }
 
-// progressTestdata is testdata/progress, found from this file so that a
-// test that changes directory still reads it.
-var progressTestdata = func() string {
-	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "testdata", "progress")
-}()
+// Go runs tests in the package directory. Resolve fixture paths before any
+// test changes directory, even when -trimpath removes checkout paths.
+func fixturePath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		panic(err)
+	}
+	return abs
+}
+
+var progressTestdata = fixturePath("testdata/progress")
 
 func readFixture(parts ...string) (string, error) {
 	b, err := os.ReadFile(filepath.Join(parts...))

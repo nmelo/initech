@@ -59,7 +59,7 @@ defaults:
 # group below), and logs what it used: peak memory, process count, disk.
 env:
   GOMAXPROCS: "4"
-  GOFLAGS: "-p=2"
+  GOFLAGS: "-p=2 -trimpath"
 
 # Concurrency: only main pushes would share a group and cancel each other; rigs
 # never run on push, so every schedule and dispatch run has its own group and

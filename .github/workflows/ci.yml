@@ -46,6 +46,7 @@ permissions:
 # runner.
 env:
   INITECH_CI_SANDBOX: "1"
+  GOFLAGS: "-trimpath"
 
 # RUNNER SELECTION (ini-8k1o). Push and dispatch jobs run on the
 # operator's Mac -- self-hosted runners labelled nmbp14, arm64 macOS, the same

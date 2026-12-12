@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -220,8 +221,10 @@ func TestRigsWorkflow_EveryJobIsBoundedMainOnlyAndReportsItsResources(t *testing
 	if err := yaml.Unmarshal(src, &w); err != nil {
 		t.Fatal(err)
 	}
-	if w.Env["GOMAXPROCS"] != "4" || w.Env["GOFLAGS"] != "-p=2" {
-		t.Errorf("rigs.yml env %v, want GOMAXPROCS=4 and GOFLAGS=-p=2 for every job", w.Env)
+	flags := strings.Fields(w.Env["GOFLAGS"])
+	slices.Sort(flags)
+	if w.Env["GOMAXPROCS"] != "4" || !slices.Equal(flags, []string{"-p=2", "-trimpath"}) {
+		t.Errorf("rigs.yml env %v, want GOMAXPROCS=4 and both -p=2 and -trimpath for every job", w.Env)
 	}
 	if len(w.Jobs) == 0 {
 		t.Fatal("rigs.yml parsed to no jobs: this test is not reading it")

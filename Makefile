@@ -160,6 +160,13 @@ short-census:
 # and exempting it would have recorded the gap instead of closing it.
 check: hooks-check gofmt-check vet vet-windows vet-linux test-census rig-census template-census short-census lint-test-names lint-test-names-self-test test
 
+# Share the Go cache across checkout directories. The target-specific
+# addition reaches check-fast's prerequisites and preserves caller flags.
+export GOFLAGS
+ifeq ($(filter -trimpath,$(GOFLAGS)),)
+check-fast: override GOFLAGS += -trimpath
+endif
+
 # check-fast is what the pre-commit hook runs (ini-7ts2): everything in
 # `check` that is static -- gofmt, compile, the three vets, the two lints, the
 # four censuses -- and NO product tests. Seconds, not minutes. The suite is not
