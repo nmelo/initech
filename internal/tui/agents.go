@@ -306,8 +306,8 @@ func (t *TUI) handleAgentsSearchKey(ev *tcell.EventKey) bool {
 		return false
 
 	case ev.Key() == tcell.KeyEnter:
-		// Into the list, on the FIRST agent in reading order — the first
-		// match when a term is set — and the panel stays open.
+		// Enter the list on the best match. Reading order breaks ties
+		// and supplies the first agent when the box is empty.
 		if mc := t.agentsMatchCells(cells); len(mc) > 0 {
 			t.agents.selected = cells[mc[0]].paneIdx
 		}

@@ -16,10 +16,12 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/gdamore/tcell/v2"
 
@@ -296,6 +298,7 @@ type gridCell struct {
 	line    int
 	col     int
 	colRow  int
+	dimmed  bool // set for this frame's search, without changing layout
 }
 
 // colHeader is a rendered group column header: its label and where it sits.
@@ -370,7 +373,7 @@ type tierGroup struct {
 // row holding every column's "─ name ─" rule, blank gap, then as many cell
 // rows as its tallest group (minimum one, so an empty group still reserves a
 // landing slot). Cells are emitted in reading order -- column-row, column,
-// row -- which is the order search steps through matches.
+// row -- which breaks ties between equally good search matches.
 //
 // tiers carries the window grouping. When tiersActive is false it holds
 // exactly one entry whose groups are rendered with no tier header.
@@ -705,10 +708,6 @@ func (t *TUI) agentsFlatInsertionForEmptyBand(members map[string][]int, targetLa
 
 // ---------- search ----------
 
-// agentsMatched reports whether the pane at paneIdx matches the current
-// search buffer. Empty buffer (or not searching) matches everything. Names
-// match by case-insensitive substring; pane numbers by prefix, so typing
-// "1" reaches pane 1 and 10-19 before a second digit disambiguates.
 // agentsGridNumber returns the number the grid shows (and search accepts) for
 // t.panes[idx], zero-based, through paneNumber, which the pane ribbons also
 // read: in the main window the stamp is the agent's place in this grid
@@ -719,25 +718,75 @@ func (t *TUI) agentsFlatInsertionForEmptyBand(members map[string][]int, targetLa
 // which collided with a stamped agent's number (ini-ap3i: support:super and
 // local super both showed "1"; a shared number with a different agent breaks
 // number-addressed search and grab). One function serves both the number cell
-// and agentsMatched because search and display disagreeing on what "3" means
+// and agentsMatchRank because search and display disagreeing on what "3" means
 // would be worse than either bug — same sentence as the search site's comment,
 // now enforced by a shared code path instead of a shared intention.
 func (t *TUI) agentsGridNumber(idx int) int {
 	return paneNumber(t.panes, idx)
 }
 
-func (t *TUI) agentsMatched(paneIdx int) bool {
-	// The filter is the BUFFER, not the box (ini-hxtg): it stays applied
-	// after Down/Enter leaves the box for the list.
-	if !t.agentsFilterActive() {
-		return true
+const (
+	agentExact = iota
+	agentPrefix
+	agentSubstring
+	agentTypo
+	agentNoMatch
+)
+
+// agentNameTypo allows one changed, extra or missing letter. Compare the
+// tails after the first difference. Digits stay literal (eng1 and eng2 are
+// different agents), and a single letter alone must match literally.
+func agentNameTypo(a, b string) bool {
+	short, long := []rune(a), []rune(b)
+	if len(short) > len(long) {
+		short, long = long, short
 	}
-	q := strings.ToLower(string(t.agents.searchBuf))
+	if len(short) < 2 || len(long)-len(short) > 1 {
+		return false
+	}
+	for i, r := range long {
+		if i < len(short) && r == short[i] {
+			continue
+		}
+		if !unicode.IsLetter(r) {
+			return false
+		}
+		if len(short) == len(long) {
+			return unicode.IsLetter(short[i]) && slices.Equal(short[i+1:], long[i+1:])
+		}
+		return slices.Equal(short[i:], long[i+1:])
+	}
+	return false
+}
+
+// agentsMatchRank uses the displayed name and number. A number is always
+// literal, so "1" reaches pane 1 and 10-19 until another digit narrows it.
+func (t *TUI) agentsMatchRank(paneIdx int, q string) int {
+	if q == "" {
+		return agentExact
+	}
 	p := t.panes[paneIdx]
-	// Same number the cell displays (the FLEET number, ini-6m4) -- search and
-	// display disagreeing on what "3" means would be worse than either bug.
-	return strings.Contains(strings.ToLower(paneDisplayName(p)), q) ||
-		strings.HasPrefix(strconv.Itoa(t.agentsGridNumber(paneIdx)+1), q)
+	name := strings.ToLower(paneDisplayName(p))
+	var number string
+	if q[0] >= '1' && q[0] <= '9' {
+		number = strconv.Itoa(t.agentsGridNumber(paneIdx) + 1)
+	}
+	switch {
+	case name == q || number == q:
+		return agentExact
+	case strings.HasPrefix(name, q) || strings.HasPrefix(number, q):
+		return agentPrefix
+	case strings.Contains(name, q):
+		return agentSubstring
+	case agentNameTypo(q, name) || (paneIsRemoteMachine(p) && agentNameTypo(q, strings.ToLower(p.Name()))):
+		return agentTypo
+	default:
+		return agentNoMatch
+	}
+}
+
+func (t *TUI) agentsMatched(paneIdx int) bool {
+	return t.agentsMatchRank(paneIdx, strings.ToLower(string(t.agents.searchBuf))) != agentNoMatch
 }
 
 // agentsFilterActive reports whether a search term is set. Since ini-hxtg the
@@ -753,32 +802,46 @@ func (t *TUI) agentsBarRow() bool {
 	return t.agents.searching || t.agentsFilterActive() || t.agents.creatingGroup
 }
 
-// agentsMatchCells returns indices into cells (grid order) whose pane
-// matches the current search. Computed from the cells slice passed in, never
-// cached -- see the package doc: a stale cell list is exactly the bug this
-// spec calls out by name.
+// agentsMatchCells ranks this frame's cell indices without moving the cells.
+// Ties and an empty search keep grid order.
 func (t *TUI) agentsMatchCells(cells []gridCell) []int {
-	var out []int
+	q := strings.ToLower(string(t.agents.searchBuf))
+	var matches [agentNoMatch][]int
 	for i, c := range cells {
-		if t.agentsMatched(c.paneIdx) {
-			out = append(out, i)
+		if rank := t.agentsMatchRank(c.paneIdx, q); rank != agentNoMatch {
+			matches[rank] = append(matches[rank], i)
 		}
 	}
-	return out
+	return slices.Concat(matches[:]...)
 }
 
-// agentsEnsureMatchSelected snaps the selection to the first match if the
-// current selection no longer matches (buffer just changed).
-func (t *TUI) agentsEnsureMatchSelected(cells []gridCell) {
-	if t.agents.selected >= 0 && t.agents.selected < len(t.panes) && t.agentsMatched(t.agents.selected) {
-		return
+// agentsEnsureMatchSelected marks dimmed cells and picks a match in one pass.
+// While typing, move only to a better rank. In the list, keep the user's
+// choice until it stops matching. Enter always takes the first ranked cell.
+func (t *TUI) agentsEnsureMatchSelected(cells []gridCell) bool {
+	q := strings.ToLower(string(t.agents.searchBuf))
+	best, selected := agentNoMatch, agentNoMatch
+	first := -1
+	for i, c := range cells {
+		rank := t.agentsMatchRank(c.paneIdx, q)
+		cells[i].dimmed = rank == agentNoMatch
+		if rank < best {
+			best, first = rank, c.paneIdx
+		}
+		if c.paneIdx == t.agents.selected {
+			selected = rank
+		}
 	}
-	if mc := t.agentsMatchCells(cells); len(mc) > 0 {
-		t.agents.selected = cells[mc[0]].paneIdx
+	if first < 0 {
+		return false
 	}
+	if selected == agentNoMatch || (t.agents.searching && best < selected) {
+		t.agents.selected = first
+	}
+	return true
 }
 
-// agentsMatchNav steps the selection through matches in grid order.
+// agentsMatchNav steps the selection through matches in rank order.
 func (t *TUI) agentsMatchNav(cells []gridCell, delta int) {
 	mc := t.agentsMatchCells(cells)
 	if len(mc) == 0 {
@@ -1471,7 +1534,7 @@ func (t *TUI) renderAgentsGrid() {
 	// frame. The no-matches verdict below reads THIS cells slice, from the
 	// same walk, which is the fix for the exact bug the spec names (ini-2rc).
 	cells := geo.cells
-	t.agentsEnsureMatchSelected(cells)
+	hasMatch := t.agentsEnsureMatchSelected(cells)
 
 	if t.agents.creatingGroup {
 		bar := fmt.Sprintf(" g %s_", string(t.agents.groupNameBuf))
@@ -1498,7 +1561,7 @@ func (t *TUI) renderAgentsGrid() {
 			}
 			x++
 		}
-		if len(t.agents.searchBuf) > 0 && len(t.agentsMatchCells(cells)) == 0 {
+		if t.agentsFilterActive() && !hasMatch {
 			for _, ch := range "   no matches" {
 				if x >= startX+1 && x < startX+boxW-1 {
 					s.SetContent(x, startY+1, ch, nil, labelStyle)
@@ -1587,7 +1650,6 @@ func (t *TUI) renderAgentsGrid() {
 		p := t.panes[c.paneIdx]
 		pk := agentKey(p)
 		isSel := c.paneIdx == t.agents.selected
-		dimmed := t.agentsFilterActive() && !t.agentsMatched(c.paneIdx)
 		hidden := t.layoutState.Hidden[pk]
 		protected := t.layoutState.Protected[pk]
 		_, livePinned := t.layoutState.LivePinned[pk]
@@ -1635,7 +1697,7 @@ func (t *TUI) renderAgentsGrid() {
 				nameStyle = nameStyle.Foreground(tcell.ColorGray)
 			}
 		}
-		if dimmed {
+		if c.dimmed {
 			nameStyle, numStyle, boxStyle, pStyle, prStyle = dimStyle, dimStyle, dimStyle, dimStyle, dimStyle
 			if hidden {
 				nameStyle = dimStyle.Italic(true)

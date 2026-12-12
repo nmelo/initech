@@ -151,7 +151,9 @@ An agent tile with fewer than six content rows shows the last rows of a 40-row t
 
 ### Agents grid
 
-Press Alt+a to open the grid, then an arrow key to enter the list. The footer reads `Spc hide  ↵ grab  p pin  P protect  s/S suspend  / find  g group  < > band  m monitor  A all  R reset  Esc close`. With multiple windows, `m` moves the selected agent’s whole group to the next window.
+Press Alt+a to open the grid and type a name or the first digits of a pane number. The picker ignores case and dims agents that don’t match. Exact matches come first, followed by prefixes, matches elsewhere in a name, and names with one wrong, missing or extra letter. For example, `cadex` finds `codex` and `clodops` finds `cloudops`. For an agent on another machine, you can type its name with or without the host prefix. Single-letter searches and digits match literally.
+
+Press Enter to select the best match in the list. The arrow keys step through matches in that order. Enter and the arrows break ties in grid order. The footer reads `Spc hide  ↵ grab  p pin  P protect  s/S suspend  / find  g group  < > band  m monitor  A all  R reset  Esc close`. With multiple windows, `m` moves the selected agent’s whole group to the next window.
 
 In the main window, an agent's number is its place in the grid: down each column, the columns left to right, each window's columns in the order the grid shows them, and agents on other machines after this machine's. The main window lays its panes out in that order, Option+arrows step through it, and `initech status`, `initech patrol` and the app list agents in it. Moving an agent, grabbing it into another group or moving a column renumbers at once, and the numbers hold across a restart; a hidden agent keeps its number.
 

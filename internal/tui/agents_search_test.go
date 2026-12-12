@@ -224,6 +224,120 @@ func agentsType(tui *TUI, s string) {
 }
 func agentsSelName(tui *TUI) string { return tui.panes[tui.agents.selected].Name() }
 
+func TestAgentsSearch_TypoSelectsAgentAndClearsNoMatches(t *testing.T) {
+	for _, tc := range []struct{ query, want string }{
+		{"cadex", "codex"},
+		{"clodops", "cloudops"},
+		{"CoDdEx", "codex"},
+		{"exx1", ""}, // two letters changed
+		{"eng2", ""}, // a different agent number
+		{"emg1", "eng1"},
+		{"z", ""}, // a single letter must match literally
+		{"zzzz", ""},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			tui, _ := newTestTUIWithScreen("canvas", "clock", "codex", "cloudops", "eng1", "x")
+			tui.openAgentsModal()
+			agentsType(tui, tc.query)
+			tui.render()
+			grid := screenText(t, tui)
+			if !strings.Contains(grid, tc.query) || strings.Contains(grid, "no matches") != (tc.want == "") {
+				t.Errorf("search for %q, want match %q, got:\n%s", tc.query, tc.want, grid)
+			}
+			if tc.want == "" {
+				return
+			}
+			if got := agentsSelName(tui); got != tc.want {
+				t.Errorf("typing selected %q, want %q", got, tc.want)
+			}
+			agentsKey(tui, tcell.KeyEnter)
+			if tui.agents.searching || agentsSelName(tui) != tc.want {
+				t.Errorf("Enter left searching=%v selected=%q, want list on %q", tui.agents.searching, agentsSelName(tui), tc.want)
+			}
+		})
+	}
+}
+
+func TestAgentsSearch_RanksExactPrefixSubstringThenTypo(t *testing.T) {
+	// Put weaker matches first and the two prefixes in reverse alphabetical order.
+	tui, _ := newTestTUIWithScreen("codex", "pre-cadex", "cadex-beta", "cadex-alpha", "cadex")
+	tui.openAgentsModal()
+	agentsType(tui, "cadex")
+	if got := agentsSelName(tui); got != "cadex" {
+		t.Errorf("typing selected %q, want exact match cadex", got)
+	}
+	agentsType(tui, "-b")
+	if got := agentsSelName(tui); got != "cadex-beta" {
+		t.Fatalf("narrowing selected %q, want cadex-beta", got)
+	}
+	agentsKey(tui, tcell.KeyBackspace2)
+	agentsKey(tui, tcell.KeyBackspace2)
+	if got := agentsSelName(tui); got != "cadex" {
+		t.Errorf("backspace selected %q, want cadex", got)
+	}
+	agentsKey(tui, tcell.KeyEnter)
+	for i, want := range []string{"cadex", "cadex-beta", "cadex-alpha", "pre-cadex", "codex"} {
+		if i > 0 {
+			agentsKey(tui, tcell.KeyDown)
+		}
+		tui.render()
+		if got := agentsSelName(tui); got != want {
+			t.Errorf("match %d after redraw = %q, want %q", i+1, got, want)
+		}
+	}
+}
+
+func TestAgentsSearch_TypoFindsRemoteWithOrWithoutHost(t *testing.T) {
+	for _, query := range []string{"supar", "east:supar"} {
+		tui, _ := newTestTUIWithScreen("local")
+		remote := &RemotePane{name: "super", host: "east", alive: true}
+		tui.panes = append(tui.panes, remote)
+		tui.openAgentsModal()
+		agentsType(tui, query)
+		tui.renderAgentsGrid()
+		grid := screenText(t, tui)
+		if !strings.Contains(grid, "east:super") || strings.Contains(grid, "no matches") || tui.panes[tui.agents.selected] != remote {
+			t.Errorf("%q did not highlight east:super, selected %s:\n%s", query, agentsSelName(tui), grid)
+		}
+		agentsKey(tui, tcell.KeyEnter)
+		if tui.panes[tui.agents.selected] != remote {
+			t.Errorf("Enter on %q selected %s, want east:super", query, agentsSelName(tui))
+		}
+	}
+}
+
+func TestAgentsSearch_EnterKeepsFirstLiteralAheadOfEarlierTypo(t *testing.T) {
+	tui, screen := newTestTUIWithScreen("codex", "pre-cadex-a", "pre-cadex-b", "clock")
+	tui.openAgentsModal()
+	agentsType(tui, "cadex-b")
+	agentsKey(tui, tcell.KeyBackspace2)
+	agentsKey(tui, tcell.KeyBackspace2)
+	tui.render()
+	if got := agentsSelName(tui); got != "pre-cadex-b" {
+		t.Errorf("backspace moved off a still-matching literal to %q", got)
+	}
+	agentsKey(tui, tcell.KeyEnter)
+	if got := agentsSelName(tui); got != "pre-cadex-a" {
+		t.Errorf("Enter selected %q, want first literal pre-cadex-a", got)
+	}
+
+	// The unselected typo and literal both stay lit. Only clock dims.
+	tui.render()
+	colors := map[string]tcell.Color{}
+	for _, c := range tui.agentsCurrentCells() {
+		name := tui.panes[c.paneIdx].Name()
+		offset := strings.Index(gridRowText(screen, c), name)
+		if offset < 0 {
+			t.Fatalf("%s missing from its cell", name)
+		}
+		_, style, _ := screen.Get(c.x+offset, c.y)
+		colors[name], _, _ = style.Decompose()
+	}
+	if len(colors) != 4 || colors["codex"] != colors["pre-cadex-b"] || colors["codex"] == colors["clock"] {
+		t.Errorf("want only clock dimmed, got %v", colors)
+	}
+}
+
 // Item 1: the panel opens with the box focused and empty, so typing filters
 // straight away; reopening resets a term left from last time.
 func TestAgentsSearch_OpensInTheBoxAndTypingFilters(t *testing.T) {
