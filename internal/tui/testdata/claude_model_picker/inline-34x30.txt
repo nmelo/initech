@@ -1,0 +1,29 @@
+
+──────────────────────────────────
+  Select model
+  Your pick is the default for
+  new sessions. For other
+  models, use --model.
+    ↑ 2 more
+    3.  Fable 5.2       For your
+
+                        toughest
+                        challen
+                        ges
+    4.  Sonnet 5.5      Most eff
+                        icient
+                        for
+                        simpler
+                        tasks
+  ❯ 5.  Haiku 5.5 ✔     Fastest
+                        for
+                        quick
+                        answers
+    ↓ 1 more
+
+
+  ◐ Medium effort (default) ←/→
+  to adjust
+
+  s to use this session only ·
+  enter to save · esc to cancel

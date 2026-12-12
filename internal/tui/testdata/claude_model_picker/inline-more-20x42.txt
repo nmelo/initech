@@ -1,0 +1,41 @@
+
+────────────────────
+  Select model
+  Your pick is the
+  default for new
+  sessions. For
+  other models,
+  use --model.
+    ↑ 5 more
+  ❯ ▸   More …
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  enter to expand
+  · esc to cancel

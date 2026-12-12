@@ -1,0 +1,41 @@
+
+────────────────────
+  Select model
+  Your pick is the
+  default for new
+  sessions. For
+  other models,
+  use --model.
+    ↑ 4 more
+  ❯ 5.  Hai… ✔  Fa
+                st
+                es
+                t
+                fo
+                r
+                qu
+                ic
+                k
+                an
+                sw
+                er
+                s
+    ↓ 1 more
+
+
+
+
+
+
+
+
+
+
+  ◐ Medium effort
+  (default) ←/→ to
+  adjust
+
+  s to use this
+  session only ·
+  enter to save ·
+  esc to cancel

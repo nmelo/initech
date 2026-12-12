@@ -204,12 +204,15 @@ func screenShowsModal(rows []string) bool {
 var moreModelsRow = regexp.MustCompile(`^\s*❯\s+[▸▾]\s+\S`)
 
 // claudeModelPicker reads the last dialog frame in the live region. Claude
-// Code 2.1.346 drops the navigation hint on a short tile. At 12 columns the
-// heading wraps, and at three rows only the top border fits. When the bottom
-// edge cuts off the choices, keep mail held without claiming to see a choice.
+// Code 2.1.346 draws ▔ in fullscreen mode and ─ inline. The inline rule is
+// also an input box border, so it needs the heading and selected option.
+// Only fullscreen clips the choices at the bottom and marks the cut with ↓.
 func claudeModelPicker(live []string) string {
 	for i := len(live) - 1; i >= 0; i-- {
-		if live[i] == "" || strings.Trim(live[i], "▔") != "" {
+		clippedBanner := ""
+		if live[i] != "" && strings.Trim(live[i], "▔") == "" {
+			clippedBanner = bannerUnreadable
+		} else if !isRegionRule(live[i]) {
 			continue
 		}
 		// liveDialogRows also admits older prompts above a composer. This
@@ -219,7 +222,7 @@ func claudeModelPicker(live []string) string {
 		}
 		body := live[i+1:]
 		if len(body) == 0 {
-			return bannerUnreadable
+			return clippedBanner
 		}
 		heading := strings.TrimSpace(body[0])
 		if heading == "Select" && len(body) > 1 {
@@ -230,7 +233,7 @@ func claudeModelPicker(live []string) string {
 		if strings.HasSuffix(heading, "↓") {
 			title := strings.TrimSpace(strings.TrimSuffix(heading, "↓"))
 			if title == "Select" || title == "Select model" {
-				return bannerUnreadable
+				return clippedBanner
 			}
 		}
 		if heading != "Select model" {
@@ -242,7 +245,7 @@ func claudeModelPicker(live []string) string {
 			}
 		}
 		if strings.HasSuffix(strings.TrimSpace(body[len(body)-1]), "↓") {
-			return bannerUnreadable
+			return clippedBanner
 		}
 		return ""
 	}

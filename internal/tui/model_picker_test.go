@@ -27,6 +27,17 @@ func TestClaudeModelPickerCaptures(t *testing.T) {
 		more-12x20 more-20x14 more-29x16 more-40x9 more-40x16 more-120x40 expanded-40x16 expanded-120x40`) {
 		t.Run(size, func(t *testing.T) { checkModelPicker(t, size, "model picker") })
 	}
+	// The inline renderer uses the same rule as the input box. Use taller
+	// terminals at narrow widths so the heading stays on screen.
+	for _, size := range strings.Fields(`
+		56x24 44x30 100x30 240x50 70x30 56x30 34x30 30x30 24x30
+		12x60 16x60 20x42 23x42 29x48 32x48 36x48 37x48 38x48 39x48
+		40x20 40x48 49x16 54x16 55x30 56x16 60x20 73x16 80x30
+		89x16 90x16 94x16 98x16 100x16 109x16 118x16 120x40 160x40 200x50
+		more-12x60 more-20x42 more-29x16 more-40x27 more-40x16 more-120x40 expanded-40x16 expanded-120x40`) {
+		name := "inline-" + size
+		t.Run(name, func(t *testing.T) { checkModelPicker(t, name, "model picker") })
+	}
 }
 
 func TestClaudeModelPickerClipped(t *testing.T) {
@@ -35,14 +46,20 @@ func TestClaudeModelPickerClipped(t *testing.T) {
 	}
 }
 
-// Exercise both screen reads. Maintenance determines activity, while the
-// detailed list for status --json and the app reads the banner independently.
-func checkModelPicker(t *testing.T, name, want string) {
+func modelPickerSize(t *testing.T, name string) (int, int) {
 	t.Helper()
 	var cols, height int
 	if _, err := fmt.Sscanf(name[strings.LastIndex(name, "-")+1:], "%dx%d", &cols, &height); err != nil {
 		t.Fatal(err)
 	}
+	return cols, height
+}
+
+// Exercise both screen reads. Maintenance determines activity, while the
+// detailed list for status --json and the app reads the banner independently.
+func checkModelPicker(t *testing.T, name, want string) {
+	t.Helper()
+	cols, height := modelPickerSize(t, name)
 	tu, p := x7f3Pane(cols, height)
 	defer p.emu.Close()
 	x7f3Tick(tu, p, modelPickerFixture(t, name), time.Unix(100, 0))
@@ -68,6 +85,7 @@ func checkModelPicker(t *testing.T, name, want string) {
 
 func TestClaudeModelPickerControls(t *testing.T) {
 	border := strings.Repeat("▔", 120)
+	plain := strings.Repeat("─", 120)
 	option := "  ❯ 5.  Haiku 5.5"
 	quoted := modelPickerFixture(t, "after-esc")
 	// A transcript quoting the picker down to its selected option, right
@@ -85,6 +103,13 @@ func TestClaudeModelPickerControls(t *testing.T) {
 		"full quote above input":     quote("120x40"),
 		"more quote above input":     quote("more-120x40"),
 		"expanded quote above input": quote("expanded-120x40"),
+		"inline quote above input":   quote("inline-120x40"),
+		"plain rule at bottom":       append(make([]string, 39), plain),
+		"inline other heading":       {plain, "  Select model details", option},
+		"inline short separator":     {"───", "  Select model", option},
+		"inline no cursor":           {plain, "  Select model", "    5. Haiku"},
+		"inline cursor above":        {option, plain, "  Select model"},
+		"inline other dialog below":  {plain, "  Select model", plain, "  Another list", option},
 		"unframed words":             {"  Select model", option},
 		"other heading":              {border, "  Select model details", option},
 		"no cursor":                  {border, "  Select model", "    5. Haiku"},
@@ -132,14 +157,15 @@ func TestClaudeModelPickerEscClearsWait(t *testing.T) {
 }
 
 func TestClaudeModelPickerSend(t *testing.T) {
-	for _, height := range []int{16, 8} {
-		t.Run(fmt.Sprintf("40x%d", height), func(t *testing.T) {
+	for _, name := range []string{"40x16", "40x8", "inline-56x24"} {
+		t.Run(name, func(t *testing.T) {
+			cols, height := modelPickerSize(t, name)
 			sendBubble(t, func(t *testing.T) {
 				f := &pkinFake{body: "status please", after: "❯ ", takes: func(int) bool { return true }}
-				p, _ := pkinSendRigSized(t, f, 40, height)
+				p, _ := pkinSendRigSized(t, f, cols, height)
 				p.startupSettled = true
 				book, _ := fakeBook(p, time.Now())
-				lvxwPaint(p, modelPickerFixture(t, fmt.Sprintf("40x%d", height)))
+				lvxwPaint(p, modelPickerFixture(t, name))
 				before := screenOf(p.emu)
 				reply := v69Send(t, newTestTUI(p), p.Name(), f.body, true)
 				// The IPC line counts messages ahead, sampled before enqueue.

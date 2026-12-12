@@ -1,0 +1,29 @@
+
+──────────────────────────────
+  Select model
+  Your pick is the default
+  for new sessions. For
+  other models, use --model.
+    ↑ 3 more
+    4.  Sonnet 5.5    Most
+                      effici
+                      ent
+                      for si
+                      mpler
+                      tasks
+  ❯ 5.  Haiku 5.5 ✔   Fastes
+                      t for
+                      quick
+                      answer
+                      s
+    ↓ 1 more
+
+
+
+
+  ◐ Medium effort (default)
+  ←/→ to adjust
+
+  s to use this session only
+  · enter to save · esc to
+  cancel

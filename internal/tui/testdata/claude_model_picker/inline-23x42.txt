@@ -1,0 +1,41 @@
+
+───────────────────────
+  Select model
+  Your pick is the
+  default for new
+  sessions. For other
+  models, use
+  --model.
+    ↑ 3 more
+    4.  Sonnet…  Most
+                 eff
+                 icie
+                 nt
+                 for
+                 simp
+                 ler
+                 task
+                 s
+  ❯ 5.  Haik… ✔  Fast
+                 est
+                 for
+                 quic
+                 k
+                 answ
+                 ers
+    ↓ 1 more
+
+
+
+
+
+
+
+  ◐ Medium effort
+  (default) ←/→ to
+  adjust
+
+  s to use this
+  session only ·
+  enter to save · esc
+  to cancel

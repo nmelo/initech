@@ -1,0 +1,47 @@
+
+
+
+
+
+
+─────────────────────────────
+  Select model
+  Your pick is the default
+  for new sessions. For
+  other models, use
+  --model.
+
+    1.  Default (r…  Opus
+                     5.5
+    2.  Opus 5.5     For co
+                     mplex
+                     work
+                     and ev
+                     eryday
+                     tasks
+    3.  Fable 5.2    For
+                     your
+                     toughe
+                     st
+                     challe
+                     nges
+    4.  Sonnet 5.5   Most
+                     effici
+                     ent
+                     for si
+                     mpler
+                     tasks
+  ❯ 5.  Haiku 5.5 ✔  Fastes
+                     t for
+                     quick
+                     answer
+                     s
+    ▸   More models
+
+
+  ◐ Medium effort (default)
+  ←/→ to adjust
+
+  s to use this session
+  only · enter to save ·
+  esc to cancel
