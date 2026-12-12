@@ -567,6 +567,10 @@ set to zero, your input waits during the send itself. When replaying a standalon
 Initech waits 120 ms before the next key so the two keys stay separate. For example,
 Esc followed by `b` would otherwise become Alt+B. An intentional Alt+B stays one shortcut.
 
+In a Codex pane, when Initech replays text followed by Enter, it waits 350 ms after
+writing the text before sending Enter. This lets Enter submit your words instead of
+adding a line to a paste. A line break inside a paste stays part of the paste.
+
 In Claude Code, if the message never appears in the box, Initech withholds Enter and releases
 your input after waiting 1.5 seconds for the text, up to 4.5 seconds under load. Once your
 keys reach the pane, a later redraw of that message cannot trigger the withheld Enter.

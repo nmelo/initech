@@ -25,6 +25,7 @@ type operatorItem struct {
 	key           uv.KeyEvent
 	mouse         uv.MouseEvent
 	raw           []byte
+	paste         bool // Embedded CRs are paste content, not Enter keys.
 	call          func()
 }
 
@@ -62,6 +63,8 @@ func (p *Pane) writeOperatorItem(it operatorItem) {
 		p.emu.SendMouse(it.mouse)
 	case it.call != nil:
 		it.call()
+	case it.paste:
+		p.pushInput(&inputItem{data: bytes.Clone(it.raw), paste: true})
 	default:
 		p.writeInput(it.raw)
 	}
@@ -102,17 +105,16 @@ func (p *Pane) holdOperatorInput() (release func()) {
 // app key must never make the main goroutine wait on its write verdict.
 func (p *Pane) releaseOperatorInput() {
 	h := &p.opHold
-	for {
-		h.mu.Lock()
+	h.mu.Lock()
+	// An Enter arriving during replay can follow text from the previous
+	// batch. Keep the same replay until we stop accepting held keys.
+	if len(h.held) > 0 {
+		p.input.beginReplay()
+	}
+	for len(h.held) > 0 {
 		batch := h.held
 		h.held = nil
-		if len(batch) == 0 {
-			h.on = false
-			h.mu.Unlock()
-			return
-		}
 		h.mu.Unlock()
-		p.input.beginReplay()
 		for _, it := range batch {
 			if it.typing {
 				p.operatorKeys.Add(1)
@@ -122,14 +124,17 @@ func (p *Pane) releaseOperatorInput() {
 				p.awaitEncodedInput()
 			}
 		}
-		p.input.endReplay()
+		h.mu.Lock()
 	}
+	p.input.endReplay()
+	h.on = false
+	h.mu.Unlock()
 }
 
 // SendKey and SendMouse return when responseLoop reads the encoding,
 // just before it queues it. An empty io.Pipe write waits for the next
 // read without sending a byte. This keeps the next direct write behind
-// the encoded one. Only the send goroutine waits here.
+// the encoded one, including when readLoop delivers a late Enter.
 func (p *Pane) awaitEncodedInput() {
 	_, _ = p.emu.InputPipe().Write(nil)
 }

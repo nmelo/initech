@@ -888,7 +888,7 @@ func (p *Pane) FlushPaste(content []byte) {
 	// One write, so nothing lands inside the paste. A send typing into this
 	// pane holds it with the operator's keys, in arrival order, until its
 	// Enter, so it never lands between a body and its Enter.
-	p.operatorInput(operatorItem{typing: true, raw: item})
+	p.operatorInput(operatorItem{typing: true, raw: item, paste: true})
 }
 
 // resizeSettleCount is the number of render frames to skip after a resize.

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"errors"
 	"sync"
 	"time"
@@ -39,6 +40,10 @@ const (
 	// Claude interprets ESC plus the next byte as Alt. At 120 ms a
 	// separately pressed Esc followed by b leaves the b in the draft.
 	replayEscapeGap = 120 * time.Millisecond
+	// After a send Codex 0.177.3 can treat even "yes" as a paste and
+	// the following Enter as a newline. At 350 ms it submitted both
+	// three and nineteen characters. At 200 ms it still added a line.
+	replayCodexEnterGap = 350 * time.Millisecond
 )
 
 // stoppedReadingVerdictReason is the sender's verdict for a body partly handed
@@ -58,12 +63,20 @@ const (
 	childPartial                      // It reached the drain and did not finish: never resend.
 )
 
+// A replay can need a pause after Esc or before Enter, even at offset
+// zero when the text has already moved to a different write.
+type replayPause struct {
+	offset int
+	delay  time.Duration
+}
+
 // inputItem is one write to the child.
 type inputItem struct {
 	current  func() bool    // An agent key expires if its screen or operator input changed in the queue.
 	withheld *pendingSubmit // A manual Enter must claim this send just before writing.
 	data     []byte
-	escEnds  []int         // Byte offsets just after standalone Esc keys in a replay.
+	paste    bool // One complete operator paste, including any literal CRs.
+	pauses   []replayPause
 	done     chan struct{} // Closed when the write ended; nil when nobody waits.
 	n        int           // Bytes written. Read after done is closed.
 	err      error         // Read after done is closed.
@@ -81,6 +94,7 @@ type paneInput struct {
 	wedged     bool       // Set by a full queue or a send's bound; cleared when the stuck write returns.
 	dropped    int        // Items dropped this wedge. Keys and emulator replies share the pipe, so one count.
 	replayTail *inputItem // Last queued item in the current replay, nil outside replay.
+	replayText bool       // A Codex Enter would immediately follow replayed text.
 }
 
 // A hold releases a burst of already accepted input. Let adjacent bytes
@@ -95,7 +109,40 @@ func (in *paneInput) beginReplay() {
 func (in *paneInput) endReplay() {
 	in.mu.Lock()
 	in.replayTail = nil
+	in.replayText = false
 	in.mu.Unlock()
+}
+
+// Record boundaries before the individual input events are lost to
+// batching. A viewer stream read can itself contain several keys.
+func (in *paneInput) recordReplay(dst, event *inputItem, codex bool) {
+	b := event.data
+	start := len(dst.data) - len(b)
+	if codex && event.paste {
+		in.replayText = true
+		return
+	}
+	if len(b) == 1 && b[0] == 0x1b {
+		dst.pauses = append(dst.pauses, replayPause{start + 1, replayEscapeGap})
+		in.replayText = false
+		return
+	}
+	if !codex || bytes.HasPrefix(b, []byte("\x1b[200~")) {
+		return
+	}
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		// An arrow, focus report or terminal reply can end in a
+		// printable byte. Skip the sequence, not the next stream key.
+		if c == 0x1b && i+1 < len(b) && b[i+1] == '[' {
+			i += 1 + csiTail(string(b[i+2:]))
+			continue
+		}
+		if c == '\r' && in.replayText {
+			dst.pauses = append(dst.pauses, replayPause{start + i, replayCodexEnterGap})
+		}
+		in.replayText = c >= ' ' && c != 0x7f
+	}
 }
 
 // writeInput queues data for the child and returns at once. It never blocks, so
@@ -180,21 +227,15 @@ func (p *Pane) pushInput(it *inputItem) bool {
 		return false
 	}
 	if in.replayTail != nil {
-		// Preserve the event boundary before merging. An Alt chord or a
-		// terminal sequence starts with ESC but is not a standalone Esc.
-		esc := len(it.data) == 1 && it.data[0] == 0x1b
+		codex := p.agentReader() == codexReader
 		if n := len(in.q); it.done == nil && n > 0 && in.q[n-1] == in.replayTail {
 			tail := in.replayTail
 			tail.data = append(tail.data, it.data...)
-			if esc {
-				tail.escEnds = append(tail.escEnds, len(tail.data))
-			}
+			in.recordReplay(tail, it, codex)
 			in.mu.Unlock()
 			return true
 		}
-		if esc {
-			it.escEnds = []int{1}
-		}
+		in.recordReplay(it, it, codex)
 		if it.done == nil {
 			in.replayTail = it
 		}
@@ -290,13 +331,13 @@ func (p *Pane) drainInput() {
 	}
 }
 
-// Wait in the single writer, after the PTY took Esc. Waiting while
-// queueing would lose the gap if the child was slow to read. The pause
-// also covers a key that arrives just after the replay ends.
+// Wait in the single writer, after the PTY took the preceding bytes.
+// Waiting while queueing would lose the gap on a slow child. A pause
+// after Esc also covers a key that arrives just after replay ends.
 func (p *Pane) writeInputItem(it *inputItem) (int, error) {
 	written := 0
-	for _, end := range it.escEnds {
-		n, err := p.writeChild(it.data[written:end])
+	for _, pause := range it.pauses {
+		n, err := p.writeChild(it.data[written:pause.offset])
 		written += n
 		if err != nil {
 			return written, err
@@ -306,7 +347,7 @@ func (p *Pane) writeInputItem(it *inputItem) (int, error) {
 			if written < len(it.data) {
 				return written, errInputClosed
 			}
-		case <-time.After(replayEscapeGap):
+		case <-time.After(pause.delay):
 		}
 	}
 	if written == len(it.data) {

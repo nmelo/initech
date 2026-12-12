@@ -617,8 +617,9 @@ func resumedSendReply(agent string, ahead int) IPCResponse {
 // and newlines in a message with paste markers and check the submit.
 //
 // Codex uses typeAgentMessage: bracketed paste, visible echo, separate Enter.
-// Older versions could turn a fast Enter after raw text into a newline.
-// Codex 0.177.3 submitted both 3 and 19 characters plus Enter in one write.
+// Replayed operator keys use the pane input writer instead. Codex can
+// accept text plus Enter at idle but read the same burst after a send
+// as a paste ending in a newline.
 //
 // Safe to call from any goroutine.
 //
