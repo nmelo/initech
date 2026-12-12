@@ -323,6 +323,7 @@ func TestDraftScrolledCorpus(t *testing.T) {
 // holds. Across the captures status must agree, preserving row boundaries
 // for text and withholding any box with rows hidden above it.
 func TestDraftAgentCorpus(t *testing.T) {
+	codexDraft := strings.Split(agentCapture(t, "local-codex-0170-w32-draft"), "\n")
 	for _, pattern := range []string{"testdata/agent_send/*.txt", "testdata/codex/*/*.txt"} {
 		files, err := filepath.Glob(pattern)
 		if err != nil || len(files) == 0 {
@@ -350,6 +351,19 @@ func TestDraftAgentCorpus(t *testing.T) {
 				if strings.Contains(file, "-agy") {
 					p.agentType = config.AgentTypeGeneric
 					p.cfg.Command = []string{"agy"}
+				}
+				if strings.Contains(file, "-opencode-") {
+					p.agentType = config.AgentTypeOpenCode
+					// OpenCode can show a scrolled tail without a marker.
+					// A Codex pane would also give nil on these rows, so
+					// check the reader selection with a known Codex draft.
+					if p.statusDraft(codexDraft, 32) != nil {
+						t.Error("OpenCode pane exposed a Codex draft")
+					}
+					if p.statusDraft(rows, 0) != nil {
+						t.Error("exposed an unverified OpenCode draft")
+					}
+					return
 				}
 				frame := p.agentReader().read(rows)
 				got := p.statusDraft(rows, 0)
