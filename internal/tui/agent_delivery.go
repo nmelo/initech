@@ -192,6 +192,15 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "empty message"}
 	}
 	r := p.agentReader()
+	if r == grokReader {
+		// Restored mail may predate the slash refusal.
+		if why := p.slashPasteRefusal(text); why != "" {
+			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: why}
+		}
+		if !before.free() {
+			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "Grok's input box was not empty before the paste"}
+		}
+	}
 	start := time.Now()
 	defer p.holdOperatorInput()()
 	keys := p.operatorKeys.Load()
@@ -219,12 +228,21 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	proofText := newMessageProof(want)
 	seenQueued := proofText.queueIndex(r, before.queued) != -1
 	seenAbove := seenQueued || proofText.userTurn(r, before.transcript)
-	wide := (r == agyReader || r == codexReader) && hasWideGlyph(want)
-	// A scrolled Codex echo hides the start of the paste. Only rely on
-	// the visible suffix when this paste alone could have filled the box.
+	wide := r.usesMessageRows() && hasWideGlyph(want)
+	// A folded or scrolled echo needs evidence from before the paste.
 	ours := func(f agentFrame) bool {
-		if f.codexScrolled && (!before.box || before.draft != "" || keys != p.operatorKeys.Load() ||
-			utf8.RuneCountInString(strings.Join(f.draftRows, "")) < 12) {
+		if r == grokReader {
+			if keys != p.operatorKeys.Load() {
+				return false
+			}
+			if strings.HasPrefix(f.draft, "[Pasted: ") {
+				return f.draftHidden == 0 && len(f.visibleRows) == 1 &&
+					f.visibleRows[0] == fmt.Sprintf("[Pasted: %d lines]", 1+strings.Count(text, "\n"))
+			}
+		}
+		if (f.codexScrolled || r == grokReader && f.draftHidden > 0) &&
+			(!before.box || before.draft != "" ||
+				keys != p.operatorKeys.Load() || utf8.RuneCountInString(strings.Join(f.draftRows, "")) < 12) {
 			return false
 		}
 		if wide {
@@ -256,6 +274,9 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 			state = frame.codexPasteState(state)
 		}
 		changed := frame.box && frame.busy != before.busy
+		if changed && r == grokReader {
+			return notSubmitted()
+		}
 		if frame.box && !frame.dialog && !p.dialogLatched() && ours(frame) {
 			if changed && (r != codexReader || (!frame.codexScrolled && !r.matchesUntakenDraft(frame.paddedRows, text))) {
 				return p.unknownAgentSend(start)
@@ -271,6 +292,9 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 			return p.leaveAgyMenu(text, want, start)
 		}
 		if (changed && r != codexReader) || frame.dialog || p.isClosing() || !time.Now().Before(deadline) {
+			if r == grokReader {
+				return notSubmitted()
+			}
 			// No Enter went out. Report a retained draft only while the
 			// same box still shows text and no operator key intervened.
 			if wide && frame.box && frame.draft != "" && !frame.dialog && frame.busy == before.busy &&
@@ -284,6 +308,9 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	}
 	if !enter {
 		return SendVerdict{Outcome: DeliveryDelivered}
+	}
+	if r == grokReader && keys != p.operatorKeys.Load() {
+		return notSubmitted()
 	}
 	pressEnter := func() bool {
 		if r == codexReader && keys != p.operatorKeys.Load() {

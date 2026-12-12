@@ -1,0 +1,22 @@
+  main sand… 1.3k / 256k │ [Dashboard]
+
+
+
+
+
+
+
+    Tight on space? Try a new session
+
+  ╭──────────────────────────────────╮
+  │ ❯ whole line and keep the        │
+  │   reply short. Part 4. Check     │
+  │   the visible text across the    │
+  │   whole line and keep the        │
+  │   reply short. Part 5. Check   █ │
+  │   the visible text across the  █ │
+  │   whole line and keep the      █ │
+  │   reply short.                 █ │
+  ╰── Grok 4.7 (high) · auto-review ─╯
+
+  Enter:send  │  Opt+Enter:newline

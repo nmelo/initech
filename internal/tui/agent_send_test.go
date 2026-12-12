@@ -256,9 +256,23 @@ func TestAgentSendCapturedStates(t *testing.T) {
 	expected["idle"] = append(expected["idle"], "local-grok-w24-idle", "local-grok-w32-idle", "local-grok-w40-idle",
 		"local-grok-w60-idle", "local-grok-w100-idle", "local-grok-w40-landed", "local-grok-w100-landed")
 	expected["busy"] = append(expected["busy"], "local-grok-w39-busy", "local-grok-w40-busy", "local-grok-w100-busy")
-	expected["draft"] = append(expected["draft"], "local-grok-w40-draft", "local-grok-w40-wrap", "local-grok-w100-draft")
+	expected["draft"] = append(expected["draft"], "local-grok-w40-draft", "local-grok-w40-wrap", "local-grok-w100-draft", "local-grok-w40h9-short")
 	expected["dialog"] = append(expected["dialog"], "local-grok-w39-trust", "local-grok-w40-trust", "local-grok-w100-trust")
 	expected["unreadable"] = append(expected["unreadable"], "local-grok-w39-idle")
+	for _, size := range []string{"w100h24", "w40h24", "w100h9", "w40h9"} {
+		base := "local-grok-" + size + "-"
+		expected["draft"] = append(expected["draft"], base+"long", base+"five", base+"bang", base+"at", base+"hash", base+"emoji", base+"cjk", base+"symbols")
+		expected["dialog"] = append(expected["dialog"], base+"slash")
+		expected["busy"] = append(expected["busy"], base+"working")
+	}
+	for _, width := range []string{"32", "47", "80", "100"} {
+		base := "local-grok-w" + width + "h24-"
+		expected["draft"] = append(expected["draft"], base+"wall", base+"gap")
+	}
+	expected["draft"] = append(expected["draft"], "local-grok-w100h24-smile", "local-grok-w100h24-japan", "local-grok-w100h24-variation")
+	expected["busy"] = append(expected["busy"], "local-grok-w40h9-typing", "local-grok-w100h9-typing")
+	expected["dialog"] = append(expected["dialog"], "local-grok-w100h24-approve", "local-grok-w40h19-approve")
+	expected["unreadable"] = append(expected["unreadable"], "local-grok-w40h9-approve", "local-grok-w100h9-approve", "local-grok-w39h6-approve")
 	// OpenCode sends only use the composer state. Working and answered
 	// frames both show an empty box below the previous user turn.
 	for _, width := range []string{"32", "47", "80"} {

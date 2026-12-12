@@ -63,6 +63,8 @@ func TestSendVerdict_EachVerdictPrintsItsLineAndExitStatus(t *testing.T) {
 			"not submitted: your text is in eng1's box", 1},
 		{"short withheld", "eng1", tui.IPCResponse{Error: "not submitted: too short to prove it is ours; your text is in eng1's box, peek eng1", Delivery: tui.DeliveryNotDelivered},
 			"not submitted: too short to prove it is ours; your text is in eng1's box, peek eng1", 1},
+		{"Grok command", "eng1", tui.IPCResponse{Error: "not delivered: the message starts with /, which Grok reads as a command; put a word before it", Delivery: tui.DeliveryNotDelivered},
+			"not delivered: the message starts with /, which Grok reads as a command; put a word before it", 1},
 		{"could not confirm", "eng1", tui.IPCResponse{OK: true, Delivery: tui.DeliveryUnconfirmed, Data: "no composer visible"},
 			"could not confirm delivery to eng1: no composer visible; peek the pane", 2},
 		{"no delivery check", "eng3", tui.IPCResponse{OK: true, Delivery: tui.DeliveryUnchecked, Data: "no delivery check for this agent type"},

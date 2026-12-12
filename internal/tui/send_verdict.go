@@ -79,7 +79,7 @@ func CodexTakenLine(name string) string {
 // sendFailureLine distinguishes a refusal to type from a withheld Enter
 // that cannot safely be retried. Local and relayed sends use the same line.
 func sendFailureLine(name, reason string) string {
-	if strings.HasPrefix(reason, "not submitted: ") {
+	if reason == grokSlashRefusal || strings.HasPrefix(reason, "not submitted: ") {
 		return reason
 	}
 	return fmt.Sprintf("not delivered to %s: %s", name, reason)

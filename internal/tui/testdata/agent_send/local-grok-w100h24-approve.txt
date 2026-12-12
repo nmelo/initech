@@ -1,0 +1,22 @@
+  main sandbox:workspace /work/sample                17k / 256k │ [Dashboard]
+
+
+     ❯ Run this exact command only: printf VIOLET                                        09:00 AM
+
+
+
+
+   ◆ Print the exact string VIOLET… 0.4s                                     2.3s ⇣17.0k [↓][stop]
+
+  ┃
+  ┃  ›  Print the exact string VIOLET
+  ┃  │ printf VIOLET
+  ┃  A permission rule asks before this action.
+  ┃  → narrow scope · e edit pattern
+  ┃  1 (○) Always allow: printf
+  ┃  3 (●) Yes, proceed
+  ┃  4 (○) No, reject (type to add feedback)
+  ┃  5 (○) Never allow: printf
+  ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+
+  1/5:select  │  Tab:next option  │  →:scope  │  e:edit pattern  │  Ctrl+c:cancel

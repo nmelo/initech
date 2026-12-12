@@ -1,0 +1,9 @@
+ main ╭──────────────────────────╮demo…
+      │Reply only VIOLET. Use no…│
+      │Part 2. Check the visible…│
+      │Part 3. Check the visible…│
+      ╰─ paste again or double… ─╯
+ ╭────────────────────────────────────╮
+ │ ❯ [Pasted: 5 lines]                │
+ ╰──── Grok 4.7 (high) · auto-review ─╯
+ Ctrl+x:shortcuts

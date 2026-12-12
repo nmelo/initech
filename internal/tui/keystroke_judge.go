@@ -254,7 +254,7 @@ func (s keystrokeScreenRead) ownsUntakenText(p *Pane) bool {
 // A real newline must end a row, and an empty row needs a real newline.
 // The final row must exhaust the original body exactly.
 func (r agentReader) matchesUntakenDraft(rows []string, body string) bool {
-	wide := (r == agyReader || r == codexReader) && hasWideGlyph(body)
+	wide := r.usesMessageRows() && hasWideGlyph(body)
 	if wide && r.outsideMargin(rows) {
 		return false
 	}

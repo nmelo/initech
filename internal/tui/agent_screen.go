@@ -53,7 +53,7 @@ type agentFrame struct {
 	visibleRows   []string // draft without the prompt and padding, preserving indentation
 	paddedRows    []string // right padding distinguishes a wrap from a break in the draft
 	codexScrolled bool     // ↑ at the right edge of Codex’s prompt row
-	draftHidden   int      // rows of the draft agy scrolled above its box ("↑ N more lines")
+	draftHidden   int      // hidden rows: agy's count, or a lower bound of one for Grok's scroll thumb
 	queued        []string
 	nextTool      bool // Codex will submit these items at its next tool call.
 	busy, dialog  bool
@@ -595,11 +595,18 @@ func matchesRowTail(rows []string, body string, matches func([]string, string) b
 	return false
 }
 
-// Measured at 32, 47, 80 and 100 columns. The two-column prompt is
-// already stripped. Both tools reserve one more column on the right.
+// These readers compare a draft against text without the padding
+// cells of wide glyphs, including for a later manual Enter.
+func (r agentReader) usesMessageRows() bool {
+	return r == agyReader || r == codexReader || r == grokReader
+}
+
+// Measured at 32, 47, 80 and 100 columns after removing the prompt
+// and any side walls. Grok Build 1.0.92 leaves one blank before │.
 const (
 	agy1530RightMargin    = 1
 	codex01773RightMargin = 1
+	grok1092RightMargin   = 1
 )
 
 func (r agentReader) draftMargin() int {
@@ -608,6 +615,8 @@ func (r agentReader) draftMargin() int {
 		return agy1530RightMargin
 	case codexReader:
 		return codex01773RightMargin
+	case grokReader:
+		return grok1092RightMargin
 	}
 	return 0
 }

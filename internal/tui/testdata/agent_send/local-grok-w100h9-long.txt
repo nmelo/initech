@@ -1,0 +1,9 @@
+ main sandbox:workspace /work/sample
+
+
+
+
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ ❯ the whole line and keep the reply short.                                                   █ │
+ ╰──────────────────────────────────────────────────────────────── Grok 4.7 (high) · auto-review ─╯
+ Ctrl+x:shortcuts

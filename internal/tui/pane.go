@@ -1332,7 +1332,7 @@ func (p *Pane) deliverClean(text string, enter, hold bool, o sendOrigin) SendVer
 	// below: held or queued, it would paste later, the same silent no-op. The
 	// operator's own paste (hold false) is typing, and is not judged.
 	if hold {
-		if why := slashPasteRefusal(p.AgentType(), text); why != "" {
+		if why := p.slashPasteRefusal(text); why != "" {
 			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: why}
 		}
 	}

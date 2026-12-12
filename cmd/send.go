@@ -48,6 +48,7 @@ needs a retry), prints one line and exits with:
      than run as a command, so it is refused before anything is typed)
   1  not submitted: your text is in <agent>'s box
   1  not submitted: too short to prove it is ours; your text is in <agent>'s box, peek <agent>
+  1  not delivered: the message starts with /, which Grok reads as a command; put a word before it
   2  submit withheld, awaiting composer repaint: not confirmed; peek <agent>; receipt <id>
   2  could not confirm delivery to <agent>: <reason>; peek the pane
   0  sent to <agent>, unconfirmed: no delivery check for this agent type
