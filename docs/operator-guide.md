@@ -73,6 +73,7 @@ When initech changes `initech.yaml` (the hooks answer, `initech add-agent`, `ini
 | `numbers` | Thresholds for the rig's numbers, such as `gate_red_max: 1` or `idle_engineers_min: 2`; each crossing sends super one line. None when absent; an unknown key or a value below zero fails the load naming the key. See [Rig numbers](#rig-numbers). | You want super told when a number leaves its range. |
 | `telemetry` | `false` turns off the daily anonymous usage ping. On when absent. See [Usage data](#usage-data). | You do not want initech to send it. |
 | `ceiling` | Not a rig key. The machine ceiling is the whole Mac's and lives in its own file; a `ceiling:` key in `initech.yaml` fails the load and names that file. See [The machine ceiling](#the-machine-ceiling). | Never: no rig can set or raise it. |
+| `watches.max_waiting_per_owner` | Each agent in each rig can hold 20 waiting watches by default. | To change the limit for every rig, set a positive whole number in the [second document of `machine.yaml`](#the-machine-ceiling). |
 
 ## The Dispatch Cycle
 
@@ -361,7 +362,7 @@ If you roll back to a build without stale watches, it keeps waiting watches in t
 
 Only a held send has a receipt to name. `--why` is the line you get back: one line, at most 200 characters, written so it makes sense after you have been cleared. `--until` is the deadline in local time: a duration (`45m`, `2h`), a clock time today (`14:30`; a time already past is refused, never moved to tomorrow) or an RFC 3339 time. `--hold-if-asleep` holds the line while you are suspended instead of waking you. `set` prints the watch's id (`w12`); ids are never reused. The owner is the agent whose pane runs the command, worked out from the connection, so `set` and `cancel` run from inside an agent's pane.
 
-Every refusal exits 1 with one line and sets nothing: no `--why`, no `--until`, a deadline already past, a half or double condition (`--bead` without one of `--status`, `--comment-by` or `--stale`, `--mine` without `--stale`, `--stale` without exactly one of `--bead <id>` and `--mine`, `--to` without `--receipt`, both a bead and a send condition), a bead condition in a rig without bd, a bead bd does not know (checked once window 1 has read its beads, seconds after a start), a status that is not a bead status, a bead already in that status, a comment you would write yourself, a send to yourself, no held send with that receipt to that agent, a send that is not yours, a 21st waiting watch (an agent holds at most 20), the same condition you already wait for, another agent's watch on `cancel`, and running `set` or `cancel` outside an agent's pane (known as for `initech strip`; an agent initech cannot tell is refused with why, never taken for the operator) or in a window that keeps no watches (a second window, `initech serve`). Against an initech without watches, every subcommand prints `older initech running; restart it for watches` and exits 2.
+Every refusal exits 1 with one line and sets nothing: no `--why`, no `--until`, a deadline already past, a half or double condition (`--bead` without one of `--status`, `--comment-by` or `--stale`, `--mine` without `--stale`, `--stale` without exactly one of `--bead <id>` and `--mine`, `--to` without `--receipt`, both a bead and a send condition), a bead condition in a rig without bd, a bead bd does not know (checked once window 1 has read its beads, seconds after a start), a status that is not a bead status, a bead already in that status, a comment you would write yourself, a send to yourself, no held send with that receipt to that agent, a send that is not yours, a watch over the [per-agent waiting limit](#the-machine-ceiling) (20 by default), the same condition you already wait for, another agent's watch on `cancel`, and running `set` or `cancel` outside an agent's pane (known as for `initech strip`; an agent initech cannot tell is refused with why, never taken for the operator) or in a window that keeps no watches (a second window, `initech serve`). Against an initech without watches, every subcommand prints `older initech running; restart it for watches` and exits 2.
 
 `initech watch list` shows your watches: id, state, deadline, condition (for a send, `my send to <agent> (<receipt>)`) and why, with the other agents whose watches share its check and `wakes` when its line will wake you from suspension. `--all` lists every watch in the rig with its owner; it is for super, and for the operator outside any pane. `initech watch cancel <id>` withdraws your own waiting watch; nothing is sent. `initech clear` and `initech restart` keep the agent's watches and say so: `kept 2 watches for eng1`.
 
@@ -475,7 +476,7 @@ To point a job at it, make the first entry of its `ProgramArguments` that path, 
 
 ## Configuration
 
-Settings live in `initech.yaml` at the project root and are read at startup.
+Rig settings live in `initech.yaml` at the project root and are read at startup. The [machine ceiling and watch limit](#the-machine-ceiling) live in `machine.yaml`.
 
 ### Agent types and Grok Build
 
@@ -581,7 +582,11 @@ A held message, including a Codex, agy or Grok Build message held with `--after`
 When initech cannot keep a message it says so, never silently. A message that was being typed when initech stopped is not typed again; its sender gets `[from initech] the message to <agent> held since <time> may or may not have arrived`. A message to an agent that no longer exists: `held message to <agent> since <time> was not delivered: <agent> no longer exists`. More held for one agent than the held-mail limit takes: the oldest are kept and the sender of each other one is told `held message to <agent> since <time> was not delivered: <agent> is holding 500 messages (its limit); do not retry in a loop: send again after it has typed what it holds` (or `1 MiB of messages`). A held file that does not parse is renamed to `held.yaml.bad-<time>`, never deleted, and super is told. If the file cannot be written (disk full, permissions), the log says so once, and when window 1 exits it prints one line per agent with held mail, its count and senders, that could not be kept. Lines owed to an agent go to its pane through the send path; yours appear as a notice in window 1; anyone else's go to super. An older initech does not read the file: after a downgrade, held mail is lost as it was before, and the file waits for the next newer start.
 ### Watches across a restart
 
-Window 1 keeps every watch in `.initech/watches.yaml` (readable only by you, 0600), written whole on every change and read at start before the first bead poll; a second window and `initech serve` keep none. A watch stays waiting across a restart of its agent's pane and of window 1: clearing or restarting a pane never removes its watches. An ending that came while window 1 was down (a deadline that passed, or a condition that became true) is marked late at the next start. An agent holds at most 20 waiting watches, a reason is one line of at most 200 characters, and an ended watch stays listed for one hour after its line is delivered or it is cancelled, never before its line is delivered. Every ending is written to the file before its line goes out, so a crash neither loses an ending nor delivers it twice; while the file cannot be written, endings wait, and after five minutes the rig's super is told once, naming the file. A file that does not parse, has another version, or holds a malformed watch is set aside as `watches.yaml.bad-<time>`, never deleted, super is told in one line, and window 1 starts with no watches. A watch whose condition this initech does not know is kept and listed, and never ends by a guess.
+Window 1 keeps every watch in `.initech/watches.yaml` (readable only by you, 0600), written whole on every change and read at start before the first bead poll; a second window and `initech serve` keep none. A watch stays waiting across a restart of its agent's pane and of window 1: clearing or restarting a pane never removes its watches. An ending that came while window 1 was down (a deadline that passed, or a condition that became true) is marked late at the next start.
+
+An agent can hold 20 waiting watches by default. The [machine setting `watches.max_waiting_per_owner`](#the-machine-ceiling) changes that limit for each agent. Ended watches do not count. A reason is one line of at most 200 characters. An ended watch stays listed for one hour after its line is delivered or it is cancelled, never before its line is delivered.
+
+Every ending is written to the file before its line goes out, so a crash neither loses an ending nor delivers it twice; while the file cannot be written, endings wait, and after five minutes the rig's super is told once, naming the file. A file that does not parse, has another version, or holds a malformed watch is set aside as `watches.yaml.bad-<time>`, never deleted, super is told in one line, and window 1 starts with no watches. A watch whose condition this initech does not know is kept and listed, and never ends by a guess.
 
 ### Damaged state files
 
@@ -621,16 +626,29 @@ To turn it off, set `telemetry: false` in `initech.yaml`, or set `DO_NOT_TRACK=1
 
 ### The machine ceiling
 
-One Mac runs every rig on it, so initech reads the Mac as a whole and refuses to start or wake one more agent when it is full. The ceiling is three numbers in one file, `~/Library/Application Support/initech/machine.yaml` (the `initech` folder in your user config folder on other systems; `INITECH_MACHINE_DIR` names another folder outright, which is for test rigs, so a rig's initech reads a scratch ceiling while its agents keep your real home and login):
+One Mac runs every rig on it, so initech reads the Mac as a whole and refuses to start or wake one more agent when it is full. The settings file is `~/Library/Application Support/initech/machine.yaml` on macOS and `machine.yaml` in the `initech` folder of your user config folder on other systems. Test rigs can set `INITECH_MACHINE_DIR` to use a separate folder while their agents keep your real home and login.
+
+The first YAML document sets the ceiling. The optional second document sets the watch limit for each agent.
 
 ```yaml
 ceiling:
   sessions: 40        # awake Claude sessions, across every rig
   free_memory_gb: 8   # reclaimable memory, in GB
   load: 30            # the 5-minute load average
+---
+watches:
+  max_waiting_per_owner: 40
 ```
 
-When the file is absent the ceiling is 40 sessions, load 30 and free memory of the lower of 8 GB and 20% of total memory; a key left out keeps its default, and a key set is used as written. A value that is not a number (or, for `sessions`, not a whole number above 0), or a key that is not one of these three, fails the read naming the key, such as `ceiling.sessions`; initech then keeps the last good ceiling (the defaults before one) and logs the error once. The file is the machine owner's, written by hand; no rig can set or raise it, and a `ceiling:` key in a rig's `initech.yaml` fails that rig's load.
+Keep the `---` separator on its own line. To change only the watch limit, use `ceiling: {}` as the first document. Only releases that support the watch limit read the second document. Earlier releases read the first document and keep their limit of 20.
+
+Each rig reads the file at startup and once a minute. `watches.max_waiting_per_owner` takes a whole number above zero and defaults to 20 when omitted. Lowering the limit keeps existing watches. An agent at or above the limit must drop below it before setting another watch. With the example above, the 41st watch fails with `an agent holds at most 40 waiting watches (machine.yaml, watches.max_waiting_per_owner)` and exit code 1.
+
+A bad second document fails the whole read. The log names the file, key and line once, and both the ceiling and watch limit keep their last good values or their defaults on first load.
+
+The default ceiling is 40 sessions, load 30 and free memory of the lower of 8 GB and 20% of total memory. Each omitted key keeps its default. The session count must be a whole number above zero. An unknown ceiling key or invalid number in the first document also fails the whole read. The log names the key once, such as `ceiling.sessions`, and the same fallback applies to both documents.
+
+The machine owner edits the file by hand. No rig can set or raise the ceiling. A `ceiling:` key in a rig's `initech.yaml` fails that rig's load.
 
 An awake session is an agent pane whose Claude process is alive and not suspended: running, background, idle, waiting on a dialog and pending input all count. A suspended agent, a dead one, a pane with no process and a pane running a plain shell do not, and neither does a Claude session initech did not start. Agents an `initech serve` daemon starts are not counted, and the ceiling does not refuse them. Window 1 of every rig writes its awake count once a minute to `~/Library/Application Support/initech/fleet/<rig>.json` (the folder 0700, the file 0600, with window 1's pid and the time); every window reads every rig's file at the same cadence and adds them, skipping a file whose pid is gone or that is three minutes old or more, so a rig that quit or crashed drops out by itself. It reads free memory and the 5-minute load from the system at the same time. Free memory means reclaimable memory, what the system can hand out now: free, inactive and speculative pages on macOS (`vm_stat`), `MemAvailable` on Linux. A number initech cannot read never engages the ceiling, and is logged once.
 

@@ -2,12 +2,15 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nmelo/initech/internal/machine"
 	"github.com/nmelo/initech/internal/watch"
 )
 
@@ -41,6 +44,92 @@ func watchIPC(t *testing.T, tui *TUI, req IPCRequest) IPCResponse {
 func setIPC(from string, r WatchSetRequest) IPCRequest {
 	body, _ := json.Marshal(r)
 	return IPCRequest{Action: "watch_set", From: from, Text: string(body)}
+}
+
+// Exercise the normal machine refresh and the real watch_set handler. Only
+// the machine readings, the connection identity and the clock are faked.
+func watchMachine(t *testing.T) (*TUI, func(string)) {
+	t.Helper()
+	stubAfter(t)
+	tu := watchTUI(t)
+	watchValidatorFor = func(t *TUI) watchValidator { return t.watchValidate }
+	fm := ceilingAt(t, 5)
+	tu.ceiling.reads = fm.reads()
+	return tu, func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(fm.dir, machine.FileName), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		tu.stepCeiling(nil, opsT0)
+	}
+}
+
+func setDeadline(t *testing.T, tu *TUI, owner string, n int) IPCResponse {
+	t.Helper()
+	return watchIPC(t, tu, setIPC(owner, WatchSetRequest{
+		Kind: watch.KindDeadline, Why: "check back", Deadline: opsT0.Add(time.Duration(n) * time.Hour),
+	}))
+}
+
+func TestWatchIPC_MachineLimit(t *testing.T) {
+	const first = "ceiling: {sessions: 17}\n"
+	const both = first + "---\nwatches:\n  max_waiting_per_owner: "
+	for _, tc := range []struct {
+		name, body string
+		limit      int
+	}{
+		{"forty", both + "40", 40},
+		{"no_setting", first, 20},
+		{"bad_first_load", both + "0", 20},
+		{"one", both + "1", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tu, read := watchMachine(t)
+			read(tc.body)
+			for n := 1; n <= tc.limit; n++ {
+				if r := setDeadline(t, tu, "super", n); !r.OK {
+					t.Fatalf("watch %d refused: %s", n, r.Error)
+				}
+			}
+			r := setDeadline(t, tu, "super", tc.limit+1)
+			want := fmt.Sprintf("an agent holds at most %d waiting watches (machine.yaml, watches.max_waiting_per_owner)", tc.limit)
+			if r.OK || r.Error != want || tu.watches.WaitingFor("super") != tc.limit {
+				t.Fatalf("watch %d: %+v, waiting %d, want refusal %q", tc.limit+1, r, tu.watches.WaitingFor("super"), want)
+			}
+			if r := setDeadline(t, tu, "eng6", 1); !r.OK {
+				t.Fatalf("second owner refused: %s", r.Error)
+			}
+		})
+	}
+}
+
+func TestWatchIPC_MachineLimitReload(t *testing.T) {
+	tu, read := watchMachine(t)
+	logs := captureLogs(t)
+	read("ceiling: {sessions: 17}\n---\nwatches: {max_waiting_per_owner: 2}")
+	const broken = "ceiling: {sessions: 99}\n---\nwatches:\n  max_waiting_per_owner: ["
+	read(broken)
+	read(broken)
+	if _, c, _, _ := tu.ceiling.gate.Snapshot(); c.Sessions != 17 {
+		t.Errorf("bad second document changed the ceiling to %+v", c)
+	}
+	log := logs.String()
+	if strings.Count(log, "watches.max_waiting_per_owner") != 1 ||
+		!strings.Contains(log, "machine.yaml") || !strings.Contains(log, "line 4") ||
+		!strings.Contains(log, "keeping the last good settings") {
+		t.Errorf("want one machine.yaml warning with key and line, got %q", log)
+	}
+	if !setDeadline(t, tu, "super", 1).OK || !setDeadline(t, tu, "super", 2).OK || setDeadline(t, tu, "super", 3).OK {
+		t.Fatal("failed read lost the last good limit of two")
+	}
+	read("ceiling: {}\n---\nwatches: {max_waiting_per_owner: 1}")
+	if r := setDeadline(t, tu, "super", 3); r.OK || !strings.Contains(r.Error, "at most 1 ") || tu.watches.WaitingFor("super") != 2 {
+		t.Fatalf("lowering must preserve both existing watches and refuse additions: %+v", r)
+	}
+	read("ceiling: {}")
+	if r := setDeadline(t, tu, "super", 3); !r.OK {
+		t.Fatalf("removing the setting did not restore the default: %s", r.Error)
+	}
 }
 
 // Through the real handler: the owner is the connection's, set stores it,

@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,6 +16,10 @@ import (
 // has no lock. Every change is written whole before the call returns (see
 // file.go); what a failed write does is per call, below.
 type Store struct {
+	// WaitingLimit applies per owner to new watches only. Zero uses
+	// MaxWaitingPerOwner. Lowering the limit never removes existing watches.
+	WaitingLimit int
+
 	path   string
 	loaded time.Time // when this window 1 read the file: an ending older than this is late
 	nextID int
@@ -45,7 +50,7 @@ type Trouble struct {
 // Add sets a new waiting watch for w.Owner and returns its id. It refuses,
 // with one line and nothing set: no owner, no kind, no reason, a reason over
 // MaxWhy characters or with a line break, no deadline or one not after now,
-// an owner already at MaxWaitingPerOwner waiting watches, or a duplicate of
+// an owner already at or over the waiting limit, or a duplicate of
 // the owner's own waiting watch (same kind and params), named. A failed write
 // is a refusal too: the watch is not kept.
 func (s *Store) Add(w Watch, now time.Time) (string, error) {
@@ -77,8 +82,8 @@ func (s *Store) Add(w Watch, now time.Time) (string, error) {
 			return "", fmt.Errorf("%s already waits for this (%s)", o.ID, o.Why)
 		}
 	}
-	if waiting >= MaxWaitingPerOwner {
-		return "", fmt.Errorf("%s already has %d waiting watches, the most one agent may hold", w.Owner, MaxWaitingPerOwner)
+	if limit := cmp.Or(s.WaitingLimit, MaxWaitingPerOwner); waiting >= limit {
+		return "", fmt.Errorf("an agent holds at most %d waiting watches (machine.yaml, watches.max_waiting_per_owner)", limit)
 	}
 	nw := copyWatch(w)
 	nw.ID = fmt.Sprintf("w%d", s.nextID)

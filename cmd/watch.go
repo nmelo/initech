@@ -235,7 +235,7 @@ func watchCall(cmd *cobra.Command, req tui.IPCRequest) (*tui.IPCResponse, error)
 }
 
 func runWatchSet(cmd *cobra.Command, _ []string) error {
-	cmd.SilenceUsage = true
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true // Execute prints the refusal once.
 	req, err := watchRequest(watchNow())
 	if err != nil {
 		return err

@@ -75,9 +75,8 @@ func startWatchFake(t *testing.T, answer func(tui.IPCRequest) tui.IPCResponse) *
 // watchClock is 10:00 local on a fixed day: no test reads the real clock.
 var watchClock = time.Date(2026, 11, 19, 10, 0, 0, 0, time.Local)
 
-// runWatch runs initech watch with args at watchClock, and returns stdout,
-// the error and its exit code (0, 1, or the error's own).
-func runWatch(t *testing.T, args ...string) (string, error, int) {
+// prepareWatch resets the command's flags and fixes its clock.
+func prepareWatch(t *testing.T, args ...string) {
 	t.Helper()
 	watchBead, watchStatus, watchCommentBy = "", "", ""
 	watchTo, watchReceipt, watchHeldFor = "", "", ""
@@ -90,11 +89,22 @@ func runWatch(t *testing.T, args ...string) (string, error, int) {
 	orig := watchNow
 	watchNow = func() time.Time { return watchClock }
 	t.Cleanup(func() { watchNow = orig })
+	rootCmd.SetArgs(append([]string{"watch"}, args...))
+	t.Cleanup(func() {
+		rootCmd.SetArgs(nil)
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+	})
+}
+
+// runWatch runs initech watch with args at watchClock, and returns stdout,
+// the error and its exit code (0, 1, or the error's own).
+func runWatch(t *testing.T, args ...string) (string, error, int) {
+	t.Helper()
+	prepareWatch(t, args...)
 	var out bytes.Buffer
 	rootCmd.SetOut(&out)
 	rootCmd.SetErr(&bytes.Buffer{})
-	rootCmd.SetArgs(append([]string{"watch"}, args...))
-	defer rootCmd.SetArgs(nil)
 	err := rootCmd.Execute()
 	code := 0
 	if err != nil {
@@ -105,6 +115,28 @@ func runWatch(t *testing.T, args ...string) (string, error, int) {
 		}
 	}
 	return out.String(), err, code
+}
+
+// Execute prints the returned error. Cobra must not print a second copy.
+func TestWatchSet_LimitRefusalPrintsOnce(t *testing.T) {
+	const refusal = "an agent holds at most 40 waiting watches (machine.yaml, watches.max_waiting_per_owner)"
+	t.Setenv("INITECH_AGENT", "")
+	f := startWatchFake(t, func(tui.IPCRequest) tui.IPCResponse {
+		return tui.IPCResponse{Error: refusal}
+	})
+	prepareWatch(t, "set", "--why", "check back", "--until", "1h")
+	var out bytes.Buffer
+	var code int
+	t.Cleanup(stubExitRoot(t, func(n int) { code = n }))
+	restore, stderr := captureStderr(t)
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(os.Stderr)
+	Execute()
+	restore()
+	setRequest(t, f)
+	if code != 1 || out.Len() != 0 || stderr.String() != refusal+"\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q, want exit 1 and just the refusal on stderr", code, out.String(), stderr.String())
+	}
 }
 
 func setOK(id string) func(tui.IPCRequest) tui.IPCResponse {

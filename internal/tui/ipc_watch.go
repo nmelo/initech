@@ -95,6 +95,7 @@ func (t *TUI) handleIPCWatch(conn net.Conn, req IPCRequest) {
 		}
 		switch req.Action {
 		case "watch_set":
+			t.watches.WaitingLimit = t.ceiling.watchLimit()
 			id, err := watchAdd(t.watches, owner, set, now)
 			if err == nil {
 				t.armWatchTimer(now) // 2B: a deadline nearer than the pass's next one

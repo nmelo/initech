@@ -67,12 +67,20 @@ type ceilingState struct {
 	last  time.Time   // main loop only: when the last step started
 	busy  atomic.Bool // a step is running; a second never starts beside it
 
-	mu      sync.Mutex
-	reads   *ceilingReads   // nil until first use: the defaults
-	ceiling machine.Ceiling // the last ceiling machine.yaml gave
-	loaded  bool            // ceiling holds a good load
-	logged  map[string]bool // what was unreadable and already logged once
-	waking  atomic.Bool     // a wake of held mail is running
+	mu       sync.Mutex
+	reads    *ceilingReads    // nil until first use: the defaults
+	settings machine.Settings // last complete machine.yaml reading
+	loaded   bool             // settings holds a good load
+	logged   map[string]bool  // what was unreadable and already logged once
+	waking   atomic.Bool      // a wake of held mail is running
+}
+
+// watchLimit reads the last good limit without racing the machine refresh.
+// Before a good read, zero selects the store's default.
+func (c *ceilingState) watchLimit() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.settings.MaxWaitingPerOwner
 }
 
 // ErrAtCeiling is a start or wake the machine ceiling refused. Words is the
@@ -145,6 +153,10 @@ func (c *ceilingState) noteUnreadable(what string, err error) {
 		return
 	}
 	c.logged[what] = true
+	if what == machine.FileName {
+		LogWarn("ceiling", "keeping the last good settings or the defaults on first load", "err", err)
+		return
+	}
 	LogWarn("ceiling", "a machine number is unreadable; the ceiling does not engage on it", "number", what, "err", err)
 }
 
@@ -191,14 +203,14 @@ func (t *TUI) stepCeiling(sightings []paneSighting, now time.Time) (engaged, cle
 	}
 	ceiling := machine.CeilingFor(totalGB)
 	if dirErr == nil {
-		got, err := machine.LoadCeiling(dir, totalGB)
-		c.noteUnreadable("machine.yaml", err)
+		got, err := machine.LoadSettings(dir, totalGB)
+		c.noteUnreadable(machine.FileName, err)
 		c.mu.Lock()
 		if err == nil {
-			c.ceiling, c.loaded = got, true
+			c.settings, c.loaded = got, true
 		}
 		if c.loaded {
-			ceiling = c.ceiling
+			ceiling = c.settings.Ceiling
 		}
 		c.mu.Unlock()
 	}

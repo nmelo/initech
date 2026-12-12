@@ -51,7 +51,7 @@ const (
 
 // The bounds, named in the operator guide.
 const (
-	// MaxWaitingPerOwner is how many waiting watches one agent may hold;
+	// MaxWaitingPerOwner is the default limit on one agent's waiting watches;
 	// ended ones do not count.
 	MaxWaitingPerOwner = 20
 	// MaxWhy is the longest reason, in characters, on one line.

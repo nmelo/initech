@@ -100,8 +100,8 @@ func TestStore_TheCapAndDuplicates(t *testing.T) {
 			t.Fatalf("watch %d: %v", i+1, err)
 		}
 	}
-	if _, err := s.Add(aWatch("eng8", "ini-zz"), t0); err == nil {
-		t.Fatal("the 21st waiting watch was set")
+	if _, err := s.Add(aWatch("eng8", "ini-zz"), t0); err == nil || err.Error() != "an agent holds at most 20 waiting watches (machine.yaml, watches.max_waiting_per_owner)" {
+		t.Fatalf("the 21st waiting watch: %v, want the default limit and its setting", err)
 	}
 	if _, err := s.Add(aWatch("eng2", "ini-zz"), t0); err != nil {
 		t.Errorf("another owner was capped by eng8's watches: %v", err)

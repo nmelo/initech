@@ -1,7 +1,7 @@
-// Package machine is the machine ceiling: what the whole Mac can carry,
-// across every rig on it. One file, machine.yaml in the user's initech
-// config folder, sets three numbers (awake Claude sessions, free memory and
-// the 5-minute load); each rig's window 1 writes its own awake count to the
+// Package machine reads the machine ceiling and the per-agent watch limit
+// from machine.yaml in the user's initech config folder. The ceiling covers
+// awake Claude sessions, free memory and the 5-minute load across every rig
+// on the Mac. Each rig's window 1 writes its own awake count to the
 // fleet folder beside it once a minute; and a Gate reads the sum with the
 // system's numbers and says whether one more agent may start or wake.
 //
@@ -10,11 +10,14 @@
 package machine
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -81,28 +84,72 @@ func Dir() (string, error) {
 	return filepath.Join(base, "initech"), nil
 }
 
-// LoadCeiling reads dir/machine.yaml on a machine of totalGB. An absent file
-// is CeilingFor(totalGB); a key left out keeps that value; a key set is used
-// as written; an unknown key or a bad value fails the load with an error
-// naming the key.
+// LoadCeiling reads the same file as LoadSettings for a caller that needs
+// only the ceiling. Either document can fail the load.
 func LoadCeiling(dir string, totalGB float64) (Ceiling, error) {
-	c := CeilingFor(totalGB)
+	s, err := LoadSettings(dir, totalGB)
+	return s.Ceiling, err
+}
+
+// Settings holds one complete machine.yaml reading. A zero watch limit
+// leaves the store's default in effect.
+type Settings struct {
+	Ceiling            Ceiling
+	MaxWaitingPerOwner int
+}
+
+// LoadSettings reads both documents together. Older readers unmarshal only
+// the first document and reject unknown keys there, so watches go after ---.
+// An absent file or omitted key keeps its default.
+func LoadSettings(dir string, totalGB float64) (Settings, error) {
+	defaults := Settings{Ceiling: CeilingFor(totalGB)}
 	path := filepath.Join(dir, FileName)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return c, nil
+		return defaults, nil
 	}
 	if err != nil {
-		return c, fmt.Errorf("read %s: %w", path, err)
+		return defaults, fmt.Errorf("read %s: %w", path, err)
 	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return c, fmt.Errorf("%s: %w", path, err)
+	if err := dec.Decode(&doc); err == io.EOF {
+		return defaults, nil
+	} else if err != nil {
+		return defaults, fmt.Errorf("%s: %w", path, err)
 	}
-	if len(doc.Content) == 0 {
-		return c, nil // an empty file is the defaults
+	ceiling, err := parseCeiling(path, doc.Content[0], defaults.Ceiling)
+	if err != nil {
+		return defaults, err
 	}
-	top := doc.Content[0]
+	limit, err := readWatchLimit(dec)
+	if err != nil {
+		if !strings.Contains(err.Error(), "line ") {
+			err = fmt.Errorf("line %d: %w", watchSettingLine(data), err)
+		}
+		return defaults, fmt.Errorf("%s: watches.max_waiting_per_owner: %w", path, err)
+	}
+	return Settings{Ceiling: ceiling, MaxWaitingPerOwner: limit}, nil
+}
+
+// yaml.v3 omits the line for some errors, such as an undefined alias.
+// Point to the setting or, if absent, the last non-comment line.
+func watchSettingLine(data []byte) int {
+	line, last := 0, 1
+	for raw := range bytes.Lines(data) {
+		line++
+		content, _, _ := bytes.Cut(raw, []byte("#"))
+		if bytes.Contains(content, []byte("max_waiting_per_owner")) {
+			return line
+		}
+		if len(bytes.TrimSpace(content)) > 0 {
+			last = line
+		}
+	}
+	return last
+}
+
+func parseCeiling(path string, top *yaml.Node, c Ceiling) (Ceiling, error) {
 	if top.Kind != yaml.MappingNode {
 		return c, fmt.Errorf("%s: must be a map with one key, ceiling:", path)
 	}
@@ -145,4 +192,42 @@ func LoadCeiling(dir string, totalGB float64) (Ceiling, error) {
 		}
 	}
 	return c, nil
+}
+
+func readWatchLimit(dec *yaml.Decoder) (int, error) {
+	var doc yaml.Node
+	if err := dec.Decode(&doc); err == io.EOF {
+		return 0, nil
+	} else if err != nil {
+		return 0, err
+	}
+	node := doc.Content[0]
+	for _, key := range []string{"watches", "max_waiting_per_owner"} {
+		if node.Kind != yaml.MappingNode {
+			return 0, fmt.Errorf("line %d: expected a map containing %s", node.Line, key)
+		}
+		if len(node.Content) == 0 {
+			node = nil
+			break
+		}
+		if k := node.Content[0]; k.Value != key {
+			return 0, fmt.Errorf("line %d: unexpected key %q, want %s", k.Line, k.Value, key)
+		}
+		if len(node.Content) > 2 {
+			k := node.Content[2]
+			return 0, fmt.Errorf("line %d: unexpected additional key %q", k.Line, k.Value)
+		}
+		node = node.Content[1]
+	}
+	var n int
+	if node != nil && (node.ShortTag() != "!!int" || node.Decode(&n) != nil || n <= 0) {
+		return 0, fmt.Errorf("line %d: expected a whole number above 0", node.Line)
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); err == nil {
+		return 0, fmt.Errorf("line %d: unexpected third document", extra.Content[0].Line)
+	} else if err != io.EOF {
+		return 0, err
+	}
+	return n, nil
 }
