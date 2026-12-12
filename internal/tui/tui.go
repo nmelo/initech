@@ -283,6 +283,7 @@ type TUI struct {
 
 	// Project root for .initech/layout.yaml persistence. Empty disables auto-save.
 	projectRoot string
+	logWarning  string // held log failure, visible for the rest of the session
 
 	// assignment is the group-to-window store (ini-9ka.4), loaded once and
 	// cached for the modal's tier rendering and the m/grab interactions.
@@ -974,7 +975,7 @@ func Run(cfg Config) error {
 	if cfg.ProjectRoot != "" && !isViewerSession(cfg) {
 		reportSessionRecordStart(os.Stderr, cfg.Version, cfg.ProjectRoot)
 	}
-	stderrCleanup := redirectStderr(cfg.ProjectRoot)
+	terminalErr, stderrCleanup := redirectStderr(cfg.ProjectRoot)
 	defer stderrCleanup()
 
 	// A secondary window is a VIEWER: it renders another window's agents and
@@ -1030,7 +1031,8 @@ func Run(cfg Config) error {
 	if cfg.Verbose {
 		logLevel = slog.LevelDebug
 	}
-	logCleanup := InitLogger(cfg.ProjectRoot, logLevel)
+	logAlerts := newLogAlerts(terminalErr)
+	logCleanup := initLogger(cfg.ProjectRoot, logLevel, logAlerts)
 	defer logCleanup()
 	copyNotice := windowCopyNotice(cfg.WindowCopyErr)
 
@@ -1695,6 +1697,8 @@ func Run(cfg Config) error {
 			}
 		case ae := <-t.agentEvents:
 			t.handleAgentEvent(ae)
+		case warning := <-logAlerts.messages:
+			t.showLogFailure(warning)
 		case op := <-t.ipcCh:
 			LogInfo("main-loop", "processing ipcCh op")
 			op.fn()

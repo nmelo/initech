@@ -438,6 +438,17 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	header += ")"
 	fmt.Fprintf(out, "\n%s\n\n", color.Bold(header))
 
+	// INITECH_SOCKET can point at a different rig from this directory.
+	root := ""
+	if resp.Project != nil && resp.Project.Root != "" {
+		root = resp.Project.Root
+	} else if p != nil && !socketIsAnotherProject(sockPath, p) {
+		root = p.Root
+	}
+	if line := tui.LogHoldStatus(root); line != "" {
+		fmt.Fprintln(out, line)
+	}
+
 	if resp.WindowPort != nil {
 		fmt.Fprintln(out, resp.WindowPort.Summary(time.Now()))
 		fmt.Fprintln(out)

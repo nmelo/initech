@@ -107,8 +107,11 @@ func TestQARedirectStderr_CreatesFile(t *testing.T) {
 		t.Skip("redirectStderr is a no-op on Windows")
 	}
 	dir := t.TempDir()
-	cleanup := redirectStderr(dir)
+	terminal, cleanup := redirectStderr(dir)
 	defer cleanup()
+	if terminal == os.Stderr {
+		t.Fatal("log failure warnings would go to the redirected file")
+	}
 
 	path := filepath.Join(dir, ".initech", "stderr.log")
 	if _, err := os.Stat(path); err != nil {
@@ -118,6 +121,9 @@ func TestQARedirectStderr_CreatesFile(t *testing.T) {
 
 // redirectStderr is a no-op when projectRoot is empty.
 func TestQARedirectStderr_NoopOnEmptyRoot(t *testing.T) {
-	cleanup := redirectStderr("")
+	terminal, cleanup := redirectStderr("")
+	if terminal != os.Stderr {
+		t.Fatal("empty project changed stderr")
+	}
 	cleanup() // must not panic
 }

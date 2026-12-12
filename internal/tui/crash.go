@@ -75,17 +75,25 @@ func appendCrashLog(projectRoot, report string) string {
 	dir := filepath.Join(projectRoot, ".initech")
 	os.MkdirAll(dir, 0700)
 	path := filepath.Join(dir, "crash.log")
-	if fi, err := os.Stat(path); err == nil && fi.Size() > crashLogCap {
+	_, held := logHoldMarker()
+	if fi, err := os.Stat(path); !held && err == nil && fi.Size() > crashLogCap {
 		if err := os.Rename(path, path+".1"); err != nil {
 			report = fmt.Sprintf("crash.log not rotated: %v\n", err) + report
 		}
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if err != nil {
-		return ""
+	if err == nil {
+		_, err = f.WriteString(report)
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
 	}
-	defer f.Close()
-	if _, err := f.WriteString(report); err != nil {
+	if err != nil {
+		if held {
+			if alerts := appLogger.alerts.Load(); alerts != nil {
+				alerts.failed("crash.log")
+			}
+		}
 		return ""
 	}
 	return path

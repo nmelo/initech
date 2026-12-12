@@ -448,6 +448,8 @@ func (t *TUI) renderStatusBar() {
 		t.renderCmdError()
 	} else if time.Now().Before(t.cmd.noticeUntil) {
 		t.renderBarMessage(t.cmd.notice, tcell.StyleDefault.Background(trueBlack).Foreground(tcell.ColorWhite))
+	} else if t.logWarning != "" {
+		t.renderBarMessage(t.logWarning, tcell.StyleDefault.Background(trueBlack).Foreground(tcell.ColorRed))
 	} else {
 		t.renderHints()
 	}

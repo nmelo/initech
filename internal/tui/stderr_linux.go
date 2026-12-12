@@ -20,15 +20,15 @@ import (
 )
 
 // redirectStderr opens .initech/stderr.log for append and redirects fd 2 to
-// it. Returns a cleanup func that restores the original stderr fd. Cleanup
+// it. Returns the original stderr for log failures and a cleanup func. Cleanup
 // runs after screen.Fini() so error messages printed by cobra/main after the
 // TUI exits still reach the terminal.
 //
 // The original stderr fd is preserved via dup so the cleanup can restore it.
 // No-op (returns empty cleanup) when projectRoot is empty or if any step fails.
-func redirectStderr(projectRoot string) func() {
+func redirectStderr(projectRoot string) (*os.File, func()) {
 	if projectRoot == "" {
-		return func() {}
+		return os.Stderr, func() {}
 	}
 	dir := filepath.Join(projectRoot, ".initech")
 	os.MkdirAll(dir, 0700)
@@ -36,14 +36,14 @@ func redirectStderr(projectRoot string) func() {
 
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
-		return func() {}
+		return os.Stderr, func() {}
 	}
 
 	// Save the original stderr fd so we can restore it on cleanup.
 	origFd, err := syscall.Dup(int(os.Stderr.Fd()))
 	if err != nil {
 		f.Close()
-		return func() {}
+		return os.Stderr, func() {}
 	}
 
 	// Atomically point fd 2 at our log file. Use Dup3 (flags=0) instead of
@@ -51,15 +51,16 @@ func redirectStderr(projectRoot string) func() {
 	if err := syscall.Dup3(int(f.Fd()), int(os.Stderr.Fd()), 0); err != nil {
 		syscall.Close(origFd)
 		f.Close()
-		return func() {}
+		return os.Stderr, func() {}
 	}
 	// The log file fd is now aliased via fd 2; close the original fd we got
 	// from OpenFile so we don't leak it.
 	f.Close()
 
-	return func() {
+	original := os.NewFile(uintptr(origFd), "terminal stderr")
+	return original, func() {
 		// Restore fd 2 to the saved original (terminal).
 		syscall.Dup3(origFd, int(os.Stderr.Fd()), 0)
-		syscall.Close(origFd)
+		original.Close()
 	}
 }

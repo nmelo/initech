@@ -83,6 +83,7 @@ func TestInitLogger_EmptyProjectRoot(t *testing.T) {
 }
 
 func TestInitLogger_Rotation(t *testing.T) {
+	logHoldHome(t)
 	dir := t.TempDir()
 	initechDir := filepath.Join(dir, ".initech")
 	os.MkdirAll(initechDir, 0755)

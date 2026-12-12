@@ -94,6 +94,7 @@ func TestWatchdog_NoRenderYetIsNotAFreeze(t *testing.T) {
 // and returns its path. The rest is a hole, so a 20 MB file costs no disk.
 func sizedCrashLog(t *testing.T, dir string, size int64, marker string) string {
 	t.Helper()
+	logHoldHome(t)
 	root := filepath.Join(dir, ".initech")
 	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)

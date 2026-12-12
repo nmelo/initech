@@ -435,7 +435,8 @@ func RunDaemon(cfg DaemonConfig) error {
 	if cfg.Verbose {
 		logLevel = slog.LevelDebug
 	}
-	logCleanup := InitLogger(cfg.Project.Root, logLevel)
+	logAlerts := newLogAlerts(os.Stderr)
+	logCleanup := initLogger(cfg.Project.Root, logLevel, logAlerts)
 	defer logCleanup()
 	applyTypingHold(cfg.Project)
 
@@ -585,6 +586,8 @@ func RunDaemon(cfg DaemonConfig) error {
 
 	for {
 		select {
+		case warning := <-logAlerts.messages:
+			d.showLogFailure(warning)
 		case sig := <-sigCh:
 			LogInfo("daemon", "shutdown", "signal", sig.String())
 			d.consolef("[%s] Shutting down (%s)...\n",

@@ -781,6 +781,20 @@ There is no override from a rig or a flag, no per-rig share of the ceiling, and 
 
 ## Troubleshooting
 
+### Application logs and legal holds
+
+Each rig appends to `.initech/initech.log`. At startup, a log of 10 MiB or more replaces `initech.log.1` and a fresh log starts. When `.initech/crash.log` exceeds 20 MiB, the next panic or watchdog report moves it to `crash.log.1`, replacing the previous backup.
+
+Only the operator decides when to set or lift a legal hold. On the operator’s instruction, an agent creates a private, regular file at `~/.config/initech/log-hold` in the account that runs the rigs. Its first line records who requested the hold, when and why. Keep that line suitable for display in `initech status`. The marker covers every rig using that home directory, including manual starts, extra windows and `initech serve`. Set it in each account and on each machine in scope. **Older versions ignore the marker. Do not start one during a hold.**
+
+While the marker exists or Initech cannot determine whether it exists, both logs grow by appending and both backups stay in place. Initech checks before rotation. Each startup records `log hold on` or `log hold off` in the application log when writable. The hold covers only these two logs and their backups.
+
+Plain `initech status` shows `Log hold ON`, the first line of the marker, the total bytes in the rig’s four log files and the free space on their volume. It warns below 1 GiB free and labels unavailable measurements unknown. Check each rig and add space before the disk fills. Initech never prunes these logs to make room during a hold.
+
+If the application log cannot open or a write fails, the rig continues running. A warning appears in the window or server console, goes to standard error and goes once to the local super pane when present. A failed crash report has its own warning. Failed writes are not replayed. Restore write access or free space immediately and verify new entries.
+
+**Before lifting the hold**, copy both logs and both backups from every affected rig to the approved archive and verify the copies. On the operator’s instruction, an agent removes only the marker. The next start can replace `initech.log.1`, and the next crash report can replace `crash.log.1`.
+
 ### Agent Not Responding
 
 1. Check the overlay. Is the dot green (active) or gray (idle)?
@@ -807,7 +821,7 @@ Restart from the `top` modal (select agent, press `r`) or via the command bar (`
 ### TUI Crash
 
 If the TUI itself crashes:
-1. Check `.initech/crash.log` for panic stack traces and render watchdog dumps. While the screen is frozen the watchdog writes one dump past ten seconds, then at most one every five minutes, each saying how long the freeze has lasted. Past 20 MB the file moves to `crash.log.1`, replacing the previous one, and a new `crash.log` starts
+1. Check `.initech/crash.log` for panic stack traces and render watchdog dumps. While the screen is frozen the watchdog writes one dump past ten seconds, then at most one every five minutes, each saying how long the freeze has lasted. See [Application logs and legal holds](#application-logs-and-legal-holds) for rotation and retention.
 2. Check `.initech/stderr.log` for native crash output
 3. Check `.initech/initech.log` for application-level errors
 

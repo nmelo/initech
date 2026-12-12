@@ -1,5 +1,5 @@
 // logger.go provides structured application logging for the TUI.
-// Writes to .initech/initech.log with automatic rotation at 10MB.
+// Writes to .initech/initech.log, normally rotating at 10 MiB on startup.
 // Uses log/slog for leveled, structured output.
 package tui
 
@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -24,6 +25,7 @@ var appLogger struct {
 	logger *slog.Logger
 	file   *os.File
 	path   string
+	alerts atomic.Pointer[logAlerts] // panic reporting must not take mu
 }
 
 // InitLogger sets up the application logger writing to .initech/initech.log.
@@ -31,6 +33,10 @@ var appLogger struct {
 // for normal). Safe to call multiple times; subsequent calls replace the logger.
 // Returns a cleanup function that closes the log file.
 func InitLogger(projectRoot string, level slog.Level) func() {
+	return initLogger(projectRoot, level, newLogAlerts(os.Stderr))
+}
+
+func initLogger(projectRoot string, level slog.Level, alerts *logAlerts) func() {
 	if projectRoot == "" {
 		return func() {}
 	}
@@ -39,18 +45,16 @@ func InitLogger(projectRoot string, level slog.Level) func() {
 	os.MkdirAll(dir, 0700)
 
 	logPath := filepath.Join(dir, logFileName)
-	rotateIfNeeded(logPath)
+	held := rotateIfNeeded(logPath)
 
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if err != nil {
-		// Can't open log file. Use a discard logger so callers don't nil-check.
-		appLogger.mu.Lock()
-		appLogger.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-		appLogger.mu.Unlock()
-		return func() {}
+	var out io.Writer = io.Discard
+	if err == nil {
+		out = logWriter{f, alerts}
+	} else if held {
+		alerts.failed(logFileName)
 	}
-
-	handler := slog.NewTextHandler(f, &slog.HandlerOptions{
+	handler := slog.NewTextHandler(out, &slog.HandlerOptions{
 		Level: level,
 	})
 
@@ -61,28 +65,48 @@ func InitLogger(projectRoot string, level slog.Level) func() {
 	}
 	appLogger.logger = slog.New(handler)
 	appLogger.file = f
-	appLogger.path = logPath
+	appLogger.path = ""
+	if f != nil {
+		appLogger.path = logPath
+	}
+	appLogger.alerts.Store(alerts)
 	appLogger.mu.Unlock()
+
+	// Each start records the decision that actually governed rotation. No
+	// second state file, and no operator details copied into the log.
+	if held {
+		LogInfo("logger", "log hold on")
+	} else {
+		LogInfo("logger", "log hold off")
+	}
 
 	return func() {
 		appLogger.mu.Lock()
 		defer appLogger.mu.Unlock()
+		if !appLogger.alerts.CompareAndSwap(alerts, nil) {
+			return
+		}
 		if appLogger.file != nil {
 			appLogger.file.Close()
 			appLogger.file = nil
 		}
+		appLogger.logger = nil
+		appLogger.path = ""
 	}
 }
 
-// rotateIfNeeded renames the log file to .1 if it exceeds logMaxBytes.
-func rotateIfNeeded(path string) {
+// rotateIfNeeded returns the hold decision for the startup log. Only a
+// definite absence of the marker permits replacing the backup.
+func rotateIfNeeded(path string) (held bool) {
 	info, err := os.Stat(path)
-	if err != nil || info.Size() < logMaxBytes {
-		return
+	_, held = logHoldMarker()
+	if held || err != nil || info.Size() < logMaxBytes {
+		return held
 	}
 	backup := path + ".1"
 	os.Remove(backup)
 	os.Rename(path, backup)
+	return false
 }
 
 // getLogger returns the current logger, or nil if not initialized.
