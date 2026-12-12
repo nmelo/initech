@@ -196,20 +196,21 @@ release-wait:
 	$(REQUIRE_RELEASE_VERSION); \
 	run_id=""; \
 	attempt=0; \
-	while [ $$attempt -lt 30 ]; do \
+	sleep 15; \
+	while [ $$attempt -lt 4 ]; do \
 		run_id=$$(gh run list --repo "$(REPO)" --workflow "$(RELEASE_WORKFLOW)" --branch "$(VERSION)" --limit 1 --json databaseId --jq '.[0].databaseId'); \
 		if [ -n "$$run_id" ] && [ "$$run_id" != "null" ]; then \
 			break; \
 		fi; \
 		attempt=$$((attempt + 1)); \
-		sleep 2; \
+		sleep 180; \
 	done; \
 	if [ -z "$$run_id" ] || [ "$$run_id" = "null" ]; then \
 		echo "no $(RELEASE_WORKFLOW) workflow found for $(VERSION)" >&2; \
 		exit 1; \
 	fi; \
 	echo "Watching workflow $$run_id for $(VERSION)"; \
-	gh run watch "$$run_id" --repo "$(REPO)" --exit-status
+	gh run watch "$$run_id" --repo "$(REPO)" --interval 180 --exit-status
 
 release-assets:
 	@set -eu; \
