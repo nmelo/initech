@@ -20,9 +20,10 @@ on:
 permissions:
   contents: read
 
-# The workbench runners run in a sandbox that denies every private address
-# range; the one test that binds the host's own LAN address reads this and
-# stops with a skip that names where it runs instead (rigs.yml's darwin job).
+# The one test that binds the host's own LAN address reads this and stops with
+# a skip that names where it runs instead (rigs.yml's darwin job), so the
+# shards here never bind a LAN address, on the shared Mac or on a hosted
+# runner.
 env:
   INITECH_CI_SANDBOX: "1"
 
@@ -74,20 +75,19 @@ concurrency:
 #      variant, or a short-only life, that no job here would run. make check
 #      still runs the -short suite locally.
 #
-# ON THE WORKBENCH (ini-c5a.7, the operator via the chief of staff): every job runs on
-# the Linux runners registered as initech-ci on 192.0.2.100 (label
-# initech-wb, eight runners, in a sandbox at nice 10: no sudo, no Docker, no
-# LAN); a pull request falls back to GitHub-hosted ubuntu-latest, so a fork's
-# code never reaches that machine. Tests that need macOS run in rigs.yml's
-# darwin job, off this path. Nothing here runs on the shared Mac
-# (192.0.2.207), so no job waits at its load gate. Seven jobs start
-# together (build-and-test, full-suite-1..6) on seven of the eight runners,
-# so none waits for a second wave, and the census follows. The wall is the
-# longest of build-and-test and the shards, plus full-suite-census. Six
-# shards keep a push under two minutes with every test on it, with a rigs run
-# going: rigs jobs run on their own two runners (initech-rigs, never these
-# eight) at the lowest CPU priority (rigs.yml).
-#
+# ON THE SHARED MAC (the operator via the chief of staff, 2026-12-12: initech
+# tests leave the workbench): every job runs on the self-hosted runners
+# labelled nmbp14 on the QA Mac (192.0.2.207) through the guarded selector
+# above; a pull request runs on GitHub-hosted macos-latest, so a fork's code
+# never reaches that machine. The Mac is shared with two rigs, so the run
+# starts with the gate job, which waits at the load gate
+# (.github/actions/load-gate) holding one runner; build-and-test and the six
+# shards need it, so a waiting run holds exactly one runner and its other
+# jobs wait in GitHub's queue holding none, and full-suite-census follows the
+# shards. The seven work jobs share however many nmbp14 runners are free, so
+# the wall is the gate plus as many waves of them as the runners need, plus
+# the census.
+
 # THE CENSUS is what keeps the faster gate from running less. full-suite-census
 # needs all six shards, runs even when one failed, and is red unless every
 # shard passed AND the shards' own records show that their selections are
@@ -101,8 +101,28 @@ concurrency:
 # matrix), or that set-equality breaks.
 
 jobs:
+  # THE LOAD GATE, one small job first: it waits for the shared Mac host
+  # (.github/actions/load-gate) while holding one runner, and every job that
+  # starts the work needs it, so a waiting run holds exactly one runner and its
+  # other jobs wait in GitHub's queue holding none. Gating inside each job had
+  # a waiting run hold six runners and filled the host at a load of 4.8.
+  gate:
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
+    timeout-minutes: 25  # the gate's 20-minute cap, then it lets the run go
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: ${{ github.event_name == 'pull_request' }}
+
+      - name: Wait for the shared Mac host (load gate)
+        uses: ./.github/actions/load-gate
+
   build-and-test:
-    runs-on: ${{ github.event_name != 'pull_request' && 'initech-wb' || 'ubuntu-latest' }}
+    needs: gate
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     # 25, not 15: this job also runs the census steps, bounded at 900 s.
     timeout-minutes: 25
     steps:
@@ -132,7 +152,7 @@ jobs:
 
       # THE SLOW STEPS, SIDE BY SIDE (ini-c5a.7): the release install suite (fake
       # brew, temp prefix, no network, no real Cellar; its two tests that re-sign
-      # a binary with macOS codesign skip here), the publish suite (fake gh and
+      # a binary with codesign run here, on macOS), the publish suite (fake gh and
       # codesign, a local repository as the tap), and the
       # census leg (was its own job, census-leg): the env-gated census and
       # window-CLI integration tests, which no shard runs (their gate is off
@@ -236,7 +256,8 @@ jobs:
   # so these legs do not spawn Claude sessions. The six shards together run
   # what `make test-full` runs (see SPEED above); full-suite-census proves it.
   full-suite-1:
-    runs-on: ${{ github.event_name != 'pull_request' && 'initech-wb' || 'ubuntu-latest' }}
+    needs: gate
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
@@ -257,7 +278,8 @@ jobs:
           if-no-files-found: error
 
   full-suite-2:
-    runs-on: ${{ github.event_name != 'pull_request' && 'initech-wb' || 'ubuntu-latest' }}
+    needs: gate
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
@@ -278,7 +300,8 @@ jobs:
           if-no-files-found: error
 
   full-suite-3:
-    runs-on: ${{ github.event_name != 'pull_request' && 'initech-wb' || 'ubuntu-latest' }}
+    needs: gate
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
@@ -299,7 +322,8 @@ jobs:
           if-no-files-found: error
 
   full-suite-4:
-    runs-on: ${{ github.event_name != 'pull_request' && 'initech-wb' || 'ubuntu-latest' }}
+    needs: gate
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
@@ -320,7 +344,8 @@ jobs:
           if-no-files-found: error
 
   full-suite-5:
-    runs-on: ${{ github.event_name != 'pull_request' && 'initech-wb' || 'ubuntu-latest' }}
+    needs: gate
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
@@ -341,7 +366,8 @@ jobs:
           if-no-files-found: error
 
   full-suite-6:
-    runs-on: ${{ github.event_name != 'pull_request' && 'initech-wb' || 'ubuntu-latest' }}
+    needs: gate
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
@@ -364,7 +390,7 @@ jobs:
   full-suite-census:
     needs: [full-suite-1, full-suite-2, full-suite-3, full-suite-4, full-suite-5, full-suite-6]
     if: always()
-    runs-on: ${{ github.event_name != 'pull_request' && 'initech-wb' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5

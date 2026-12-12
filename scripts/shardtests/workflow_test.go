@@ -174,8 +174,9 @@ func TestWorkflows_SetupGoCachesOnlyOnPullRequests(t *testing.T) {
 }
 
 // The job set the release gate expects, exactly (ini-p2ve.2, ini-c5a.3,
-// ini-c5a.7): seven start together, one per workbench runner, so none waits
-// for a second wave, and the census follows. build-and-test runs
+// ini-c5a.7): the gate job starts the run alone and waits at the shared
+// Mac's load gate holding one runner; the seven work jobs need it and then
+// share the Mac's runners, and the census follows. build-and-test runs
 // go test in two steps only: the witness -list of the whole tui package, and
 // the side-by-side step, whose only go test lines are the -list of the census
 // selector and that one env-gated selector (TestCensus_, TestRolesLessBoot_,
@@ -184,9 +185,9 @@ func TestWorkflows_SetupGoCachesOnlyOnPullRequests(t *testing.T) {
 // release suites in it run on a pull request too, and the census inside it is
 // push-only, which sidebyside_test.go proves by running it. It runs the short
 // census, which is what makes dropping its -short run safe.
-func TestCIWorkflow_TheGateIsTheSevenJobs(t *testing.T) {
+func TestCIWorkflow_TheJobSetIsTheGateThenTheWork(t *testing.T) {
 	w := readCI(t)
-	want := []string{"build-and-test", "full-suite-1", "full-suite-2", "full-suite-3", "full-suite-4", "full-suite-5", "full-suite-6", "full-suite-census"}
+	want := []string{"build-and-test", "full-suite-1", "full-suite-2", "full-suite-3", "full-suite-4", "full-suite-5", "full-suite-6", "full-suite-census", "gate"}
 	var got []string
 	for key := range w.Jobs {
 		got = append(got, key)
@@ -195,20 +196,24 @@ func TestCIWorkflow_TheGateIsTheSevenJobs(t *testing.T) {
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("ci.yml jobs are %v, want %v: the release gate reads this set (fleet/reference.md)", got, want)
 	}
-	var started int
+	var started []string
 	for _, key := range got {
-		if w.Jobs[key].Needs == nil {
-			started++
+		switch needs := w.Jobs[key].Needs; {
+		case needs == nil:
+			started = append(started, key)
+		case key != "full-suite-census" && needs != "gate":
+			t.Errorf("%s needs %v, want the gate job: every job doing the work waits behind the load gate", key, needs)
 		}
 	}
-	if started != 7 {
-		t.Errorf("%d jobs start without needs, want 7, one per runner: the six shards and build-and-test", started)
+	if strings.Join(started, " ") != "gate" {
+		t.Errorf("jobs %v start without needs, want only the gate job: a waiting run holds one runner", started)
 	}
-	// Main CI is Linux only, on the workbench (the operator via the chief of staff): every
-	// job, the census included, runs on its guarded selector.
+	// Main CI runs on the shared Mac (initech tests left the workbench, the
+	// operator via the chief of staff, 2026-12-12): every job, the census
+	// included, runs on its guarded selector.
 	for _, key := range got {
-		if w.Jobs[key].RunsOn != linuxGuard {
-			t.Errorf("ci.yml %s runs on %v, want the workbench's guarded selector: main CI runs on Linux only", key, w.Jobs[key].RunsOn)
+		if w.Jobs[key].RunsOn != macGuard {
+			t.Errorf("ci.yml %s runs on %v, want the Mac's guarded selector %s", key, w.Jobs[key].RunsOn, macGuard)
 		}
 	}
 	job := w.Jobs["build-and-test"]

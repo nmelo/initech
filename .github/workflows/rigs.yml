@@ -11,13 +11,14 @@ name: Rigs
 # nightly holds the next cut until super has read it. This takes the rigs off
 # the landing-to-release path.
 #
-# ON THE WORKBENCH (ini-c5a.7, the operator via the chief of staff): the race job and the
-# four rig shards run on the two runners labelled initech-rigs on
-# 192.0.2.100 (user initech-ci, sandboxed), never on main CI's eight; the
+# ON THE SHARED MAC (the operator via the chief of staff, 2026-12-12: initech
+# tests leave the workbench): every job runs on the self-hosted runners
+# labelled nmbp14 on the QA Mac (192.0.2.207), through the guarded selector,
+# and each job that starts the run waits at the Mac's load gate first; the
 # rigs build their own binaries under t.TempDir and start no Claude. The
-# runners share one Go build cache, so setup-go's cache is on for pull
-# requests only. What cannot run there (macOS-only, or needing a LAN address
-# the sandbox denies) runs in the darwin job on the shared Mac, below.
+# runners share one Go build cache on that host, so setup-go's cache is on for
+# pull requests only. The darwin job, below, runs what only macOS can run
+# (signing, codesign, pmset) and the LAN-bind test, which the shards skip.
 #
 # A SEPARATE FILE, not jobs in ci.yml behind an event condition: shipper's
 # release gate derives the expected job set from ci.yml and asserts a push run
@@ -31,7 +32,7 @@ on:
   workflow_dispatch:
     inputs:
       race_rigs:
-        description: Also run the env-gated rigs under the race detector, after every other workbench job
+        description: Also run the env-gated rigs under the race detector, after every other rigs job
         type: boolean
         default: false
       race_profile:
@@ -42,17 +43,15 @@ on:
 permissions:
   contents: read
 
-# ON ITS OWN RUNNERS, AT LOW PRIORITY (ini-c5a.7, the chief of staff's conditions): the
-# five workbench jobs run on the two runners labelled initech-rigs, never on
-# main's eight (initech-wb), so a rigs run never takes a runner a main push
-# needs; one rigs run at a time (the group below); and every step runs in a
-# shell at the lowest CPU priority, its children inheriting it, so main CI
-# and the other projects' work on the workbench come first.
+# AT LOW PRIORITY (ini-c5a.7, the chief of staff's conditions): one rigs run
+# at a time (the group below), and every step but the darwin job's runs in a
+# shell at the lowest CPU priority, its children inheriting it, so main CI and
+# the rigs' agents on the shared Mac come first.
 defaults:
   run:
     shell: nice -n 19 bash -e {0}
 
-# BOUNDED ON THE SHARED WORKBENCH (ini-c5a.7, the chief of staff's conditions, after a
+# BOUNDED ON A SHARED HOST (ini-c5a.7, the chief of staff's conditions, after a
 # rigs race job ran beside another project's nightly at a load of 479): every
 # Go process here uses at most 4 OS threads for Go code, and go test runs at
 # most 2 packages at once. Every job runs only from main (a dispatch on
@@ -71,7 +70,7 @@ concurrency:
 
 jobs:
   race:
-    runs-on: ${{ github.event_name != 'pull_request' && 'initech-rigs' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 60  # make test-race bounds each package at 30 minutes
     if: github.ref == 'refs/heads/main'
     steps:
@@ -84,6 +83,9 @@ jobs:
 
       - name: Start the resource sampler (peak memory, processes)
         run: scripts/rigs-resources.sh start
+
+      - name: Wait for the shared Mac host (load gate)
+        uses: ./.github/actions/load-gate
 
       # ini-4cfl: `make test-race` existed, unrun by any gate, and 7 data
       # races accumulated invisibly in the suspend/wake path -- resumePane's
@@ -138,7 +140,7 @@ jobs:
   # t.TempDir, so no shard shares a temp dir or a binary name with another.
   composed-rigs-shard1:
     # ~189s measured: X5OB 108.7s + FN77 54.9s + A9D8 25.2s
-    runs-on: ${{ github.event_name != 'pull_request' && 'initech-rigs' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     # ini-8k1o: every job carries a timeout, or a wedged rig holds a runner to
     # GitHub's 6h cap. Measured ~3 min on the Mac host; 20 allows for a
     # 3-core hosted runner. (shipper caught this missing on 2d2f909.)
@@ -154,6 +156,9 @@ jobs:
 
       - name: Start the resource sampler (peak memory, processes)
         run: scripts/rigs-resources.sh start
+
+      - name: Wait for the shared Mac host (load gate)
+        uses: ./.github/actions/load-gate
 
       # ini-0lko: name what this shard selected, before running it.
       - name: Witness which rigs this shard selected
@@ -175,7 +180,7 @@ jobs:
 
   composed-rigs-shard2:
     # ~183s measured: SuspendGuard 98.1s + AQY 55.9s + UZ42 29.2s
-    runs-on: ${{ github.event_name != 'pull_request' && 'initech-rigs' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     # ini-8k1o: every job carries a timeout, or a wedged rig holds a runner to
     # GitHub's 6h cap. Measured ~3 min on the Mac host; 20 allows for a
     # 3-core hosted runner. (shipper caught this missing on 2d2f909.)
@@ -191,6 +196,9 @@ jobs:
 
       - name: Start the resource sampler (peak memory, processes)
         run: scripts/rigs-resources.sh start
+
+      - name: Wait for the shared Mac host (load gate)
+        uses: ./.github/actions/load-gate
 
       # ini-0lko: name what this shard selected, before running it.
       - name: Witness which rigs this shard selected
@@ -212,7 +220,7 @@ jobs:
 
   composed-rigs-shard3:
     # ~179s measured: 9ISX 79.7s + Dr03 56.0s + 9GVN 35.6s + Z5UW 7.2s
-    runs-on: ${{ github.event_name != 'pull_request' && 'initech-rigs' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     # ini-8k1o: every job carries a timeout, or a wedged rig holds a runner to
     # GitHub's 6h cap. Measured ~3 min on the Mac host; 20 allows for a
     # 3-core hosted runner. (shipper caught this missing on 2d2f909.)
@@ -228,6 +236,9 @@ jobs:
 
       - name: Start the resource sampler (peak memory, processes)
         run: scripts/rigs-resources.sh start
+
+      - name: Wait for the shared Mac host (load gate)
+        uses: ./.github/actions/load-gate
 
       # ini-0lko: name what this shard selected, before running it.
       - name: Witness which rigs this shard selected
@@ -250,7 +261,7 @@ jobs:
 
   composed-rigs-shard4:
     # ~139s measured: Attention 73.0s + SuspendFate 65.7s
-    runs-on: ${{ github.event_name != 'pull_request' && 'initech-rigs' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     # ini-8k1o: every job carries a timeout, or a wedged rig holds a runner to
     # GitHub's 6h cap. Measured ~3 min on the Mac host; 20 allows for a
     # 3-core hosted runner. (shipper caught this missing on 2d2f909.)
@@ -266,6 +277,9 @@ jobs:
 
       - name: Start the resource sampler (peak memory, processes)
         run: scripts/rigs-resources.sh start
+
+      - name: Wait for the shared Mac host (load gate)
+        uses: ./.github/actions/load-gate
 
       # ini-0lko: name what this shard selected, before running it.
       - name: Witness which rigs this shard selected
@@ -289,18 +303,18 @@ jobs:
   # them. This job sets the gates, and scripts/rigcensus asserts it covers them
   # (.github/rig-race-exemptions.txt names what it does not).
   #
-  # AFTER EVERY OTHER WORKBENCH JOB, NEVER BESIDE ONE: the two initech-rigs
-  # runners share one memory slice, so waiting on the race job alone could still
-  # stack this on a shard. Its own job, not a step of the race job, so the
+  # AFTER EVERY OTHER RIGS JOB, NEVER BESIDE ONE: the runners share one Mac's
+  # memory, so waiting on the race job alone could still stack this on a
+  # shard. Its own job, not a step of the race job, so the
   # resource log gives its peak apart from the main race run's.
   #
   # ON DEMAND UNTIL ITS MEMORY IS READ: gh workflow run rigs.yml --ref main -f
-  # race_rigs=true. It joins the gate only when its peak fits the slice.
+  # race_rigs=true. It joins the gate only when its peak fits the host.
   #
   # The detector sees the test process. A rig's real binaries are built without
   # -race, so a race inside one of those is not found here.
   race-rigs:
-    runs-on: ${{ github.event_name != 'pull_request' && 'initech-rigs' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 60  # the go test below is bounded at 45
     needs: [race, composed-rigs-shard1, composed-rigs-shard2, composed-rigs-shard3, composed-rigs-shard4]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.race_rigs }}
@@ -338,14 +352,13 @@ jobs:
         if: always()
         run: scripts/rigs-resources.sh report
 
-  # DARWIN-ONLY (ini-c5a.7): the tests that need macOS or a host outside the
-  # workbench sandbox, off main's path, on the shared Mac behind its load gate,
-  # nightly and at a cut with the rigs: the release signing suite (codesign
-  # and notarytool), the whole install suite (two of its tests re-sign a binary
-  # with codesign and skip on Linux), the Go tests that read code signatures or
-  # pmset output, the one test that binds the host's LAN address (the sandbox
-  # denies private ranges), and the suspend and send rigs, which run on Linux
-  # in the shards above too, so each runs on both systems.
+  # DARWIN-ONLY (ini-c5a.7): the tests that need macOS tools or the host's LAN
+  # address, off main's path, on the shared Mac behind its load gate, nightly
+  # and at a cut with the rigs: the release signing suite (codesign and
+  # notarytool), the whole install suite, the Go tests that read code
+  # signatures or pmset output, the one test that binds the host's LAN address
+  # (main CI sets INITECH_CI_SANDBOX, so its shards skip it), and the suspend
+  # and send rigs, which the shards above run too.
   darwin:
     runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 50  # 30 plus the load gate's 20-minute cap

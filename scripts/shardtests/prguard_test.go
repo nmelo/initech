@@ -25,13 +25,11 @@ import (
 // GitHub-hosted macos-latest and every other event to the Mac runners.
 const macGuard = "${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}"
 
-// linuxGuard is the same guard for the workbench runners (initech-ci on
-// 192.0.2.100): a pull_request run goes to GitHub-hosted ubuntu-latest.
+// linuxGuard is the guard the workbench runners used (initech-wb, until
+// initech tests left the workbench, the operator via the chief of staff,
+// 2026-12-12). No workflow may use it now; it stays here so the check below
+// proves it is refused.
 const linuxGuard = "${{ github.event_name != 'pull_request' && 'initech-wb' || 'ubuntu-latest' }}"
-
-// rigsGuard is the same guard for the two workbench runners labelled
-// initech-rigs, which only rigs.yml uses.
-const rigsGuard = "${{ github.event_name != 'pull_request' && 'initech-rigs' || 'ubuntu-latest' }}"
 
 // hostedLabel is a GitHub-hosted image name: ubuntu-, macos- or windows-
 // followed by a version or latest.
@@ -119,8 +117,8 @@ func prMacJobs(src []byte) ([]string, error) {
 		for _, l := range labels {
 			switch {
 			case hostedLabel.MatchString(l):
-			case (l == macGuard || l == linuxGuard || l == rigsGuard) && !prTarget:
-			case l == macGuard || l == linuxGuard || l == rigsGuard:
+			case l == macGuard && !prTarget:
+			case l == macGuard:
 				bad = append(bad, name+": the guarded expression under pull_request_target, where it picks the Mac")
 			default:
 				bad = append(bad, fmt.Sprintf("%s: runs-on %q is not a GitHub-hosted image", name, l))
@@ -174,6 +172,7 @@ func TestWorkflows_PullRequestCheckCatchesEachUnsafeShape(t *testing.T) {
 		"the guard under pull_request_target":     job("[pull_request_target]", "\""+macGuard+"\""),
 		"the Linux guard under a PR target":       job("[pull_request_target]", "\""+linuxGuard+"\""),
 		"the Linux variable on pull_request":      job("[pull_request]", "${{ vars.LINUX_RUNNER }}"),
+		"the workbench guard on a PR":             job("[push, pull_request]", "\""+linuxGuard+"\""),
 		"the runner label":                        job("{pull_request: {branches: [main]}}", "nmbp14"),
 		"self-hosted in a list":                   job("pull_request", "[self-hosted, macOS]"),
 		"a runner group":                          job("[pull_request]", "{group: mac, labels: [macos-latest]}"),
@@ -187,7 +186,6 @@ func TestWorkflows_PullRequestCheckCatchesEachUnsafeShape(t *testing.T) {
 	}
 	for name, src := range map[string]string{
 		"the guard on pull_request":    job("[push, pull_request, workflow_dispatch]", "\""+macGuard+"\""),
-		"the Linux guard on a PR":      job("[push, pull_request]", "\""+linuxGuard+"\""),
 		"a hosted image on a PR":       job("[pull_request]", "macos-latest"),
 		"the Mac with no PR trigger":   job("[push, workflow_dispatch]", "${{ vars.MAC_RUNNER }}"),
 		"the label on schedule":        job("{schedule: [{cron: '0 7 * * *'}]}", "nmbp14"),

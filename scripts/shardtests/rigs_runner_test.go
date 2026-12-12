@@ -9,17 +9,18 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Rigs run on the workbench beside main CI (ini-c5a.7, the operator via
-// the chief of staff): every rigs.yml job but darwin runs on the two rigs runners (label
-// initech-rigs, never main's initech-wb), through the guarded selector, and every
-// step runs at the lowest CPU priority (the workflow's default shell is
-// nice -n 19 bash, and no step names another shell), so main CI's jobs and the
-// other projects' work come first. No job waits at the Mac's
-// load gate, setup-go's cache is on for pull requests only (the runners share
-// one Go build cache), and every job keeps a timeout. The darwin job runs the
-// tests that need macOS on the shared Mac, behind its load gate, and every Go
-// test it names exists (a stale name would select nothing and pass).
-func TestRigsWorkflow_EveryJobRunsOnTheWorkbenchAtLowPriority(t *testing.T) {
+// Rigs run on the shared Mac beside main CI (initech tests left the workbench,
+// the operator via the chief of staff, 2026-12-12): every rigs.yml job runs on
+// the Mac's runners through the guarded selector, every job that starts the
+// run (no needs) waits at the Mac's load gate and a job that follows others
+// never does, and every step but the darwin job's runs at the lowest CPU
+// priority (the workflow's default shell is nice -n 19 bash, and no step names
+// another shell), so main CI and the rigs' agents on that host come first.
+// setup-go's cache is on for pull requests only (the runners share one Go
+// build cache), and every job keeps a timeout. The darwin job runs the tests
+// that need macOS tools, and every Go test it names exists (a stale name would
+// select nothing and pass).
+func TestRigsWorkflow_EveryJobRunsOnTheMacAtLowPriority(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join(repoRootForWorkflows(t), ".github", "workflows", "rigs.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +33,7 @@ func TestRigsWorkflow_EveryJobRunsOnTheWorkbenchAtLowPriority(t *testing.T) {
 		} `yaml:"defaults"`
 		Jobs map[string]struct {
 			RunsOn  interface{} `yaml:"runs-on"`
+			Needs   interface{} `yaml:"needs"`
 			Timeout int         `yaml:"timeout-minutes"`
 			Steps   []struct {
 				Uses  string            `yaml:"uses"`
@@ -55,15 +57,16 @@ func TestRigsWorkflow_EveryJobRunsOnTheWorkbenchAtLowPriority(t *testing.T) {
 		if key == "darwin" {
 			continue // TestRigsWorkflow_TheDarwinJobRunsOnTheMacBehindItsGate
 		}
-		if job.RunsOn != rigsGuard {
-			t.Errorf("%s runs on %v, want the rigs runners' guarded selector %s: never main's runners", key, job.RunsOn, rigsGuard)
+		if job.RunsOn != macGuard {
+			t.Errorf("%s runs on %v, want the Mac's guarded selector %s", key, job.RunsOn, macGuard)
 		}
 		if job.Timeout <= 0 {
 			t.Errorf("%s has no timeout-minutes", key)
 		}
+		var gated int
 		for _, s := range job.Steps {
 			if s.Uses == "./.github/actions/load-gate" {
-				t.Errorf("%s waits at the Mac's load gate: it runs on the workbench", key)
+				gated++
 			}
 			// The test steps: go test with -count (a -list witness runs
 			// nothing) or make test-race.
@@ -74,6 +77,11 @@ func TestRigsWorkflow_EveryJobRunsOnTheWorkbenchAtLowPriority(t *testing.T) {
 			if s.Run != "" && s.Shell != "" {
 				t.Errorf("%s runs %q in shell %q, not the workflow's nice'd default", key, s.Run, s.Shell)
 			}
+		}
+		// A job that starts the run waits once; one that follows others never
+		// does, so a run is never held by the load it made itself.
+		if want := map[bool]int{true: 1, false: 0}[job.Needs == nil]; gated != want {
+			t.Errorf("%s waits at the Mac's load gate %d times, want %d (needs: %v)", key, gated, want, job.Needs)
 		}
 	}
 	if tests < len(w.Jobs)-1 {
@@ -144,8 +152,8 @@ func TestRigsWorkflow_TheDarwinJobRunsOnTheMacBehindItsGate(t *testing.T) {
 			t.Errorf("darwin runs %s, which no test file defines: it would select nothing", n)
 		}
 	}
-	// Every test a workbench rigs job skips runs here: a skip moves a test to
-	// the Mac, it never drops one.
+	// Every test another rigs job skips runs here: a skip moves a test to the
+	// darwin job, it never drops one.
 	runHere := map[string]bool{}
 	for _, n := range names {
 		runHere[n] = true
@@ -181,14 +189,14 @@ func TestRigsWorkflow_TheDarwinJobRunsOnTheMacBehindItsGate(t *testing.T) {
 			}
 		}
 	}
-	// The workbench jobs skip nothing today (ini-933, ini-dyv), so the proof
-	// that this test reads them is their go test selections, not a skip.
+	// The other jobs skip nothing today (ini-933, ini-dyv), so the proof that
+	// this test reads them is their go test selections, not a skip.
 	if read == 0 {
-		t.Error("found no go test -run step in the workbench rigs jobs: this test is not reading them")
+		t.Error("found no go test -run step in the other rigs jobs: this test is not reading them")
 	}
 }
 
-// The rigs run bounded on the shared workbench (ini-c5a.7, the chief of staff's
+// The rigs run bounded on a shared host (ini-c5a.7, the chief of staff's
 // conditions): every Go process at GOMAXPROCS=4 and go test at -p 2 for the
 // whole workflow; every job only from main; and every job samples its own
 // memory and process count from its start and reports them, with its disk
