@@ -2,26 +2,10 @@
 
 package machine
 
-import (
-	"errors"
-	"os"
-)
+import "errors"
 
 // Load5 is unreadable here; an unreadable load never engages the ceiling.
 func Load5() (float64, error) { return 0, errors.New("load average: not read on this platform") }
-
-// PIDAlive reports whether a process with pid can be found.
-func PIDAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	_ = p.Release()
-	return true
-}
 
 // ReclaimableKB is unreadable here; it never engages the ceiling.
 func ReclaimableKB() (int64, error) { return 0, errors.New("memory: not read on this platform") }

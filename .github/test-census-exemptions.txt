@@ -47,6 +47,7 @@ internal/tui/clickbadge_live_test.go          windows  # NewPane starts a PTY-ba
 internal/tui/liveregion_probe_test.go         windows  # NewPane starts a PTY-backed child process
 
 # ── Unix-only OS surfaces ────────────────────────────────────────────
+internal/machine/fleet_zombie_test.go        windows  # SIGCHLD identifies an exited, unreaped Unix child. Live, exited and reused PID tests run on all platforms.
 internal/config/config_perms_unix_test.go     windows  # asserts 0600 file modes and Chmod semantics that Windows does not implement
 internal/tui/foldback_test.go                 windows  # unix-domain socket plumbing plus syscall-level process control
 internal/tui/window_wedge_test.go             windows  # unix-domain socket plumbing plus syscall-level process control

@@ -2,7 +2,8 @@ package machine
 
 import (
 	"os"
-	"syscall"
+	"strconv"
+	"strings"
 )
 
 // Load5 is the machine's 5-minute load average.
@@ -14,13 +15,23 @@ func Load5() (float64, error) {
 	return parseLoad5(string(data))
 }
 
-// PIDAlive reports whether a process with pid exists (signal 0).
-func PIDAlive(pid int) bool {
-	if pid <= 0 {
-		return false
+// /proc/pid/stat starts with pid, (comm), state. The command itself
+// may contain spaces and parentheses, so use the final closing paren.
+func liveProcessName(pid int) string {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return ""
 	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || err == syscall.EPERM
+	stat := string(data)
+	start, end := strings.IndexByte(stat, '('), strings.LastIndexByte(stat, ')')
+	if start < 0 || end <= start || end+2 >= len(stat) {
+		return ""
+	}
+	switch stat[end+2] {
+	case 'Z', 'X', 'x': // zombie or dead
+		return ""
+	}
+	return stat[start+1 : end]
 }
 
 func readMeminfo() (string, error) {

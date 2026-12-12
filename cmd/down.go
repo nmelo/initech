@@ -35,6 +35,9 @@ func runDown(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("%s", resp.Error)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Session '%s' stopped.\n", name)
+	for _, notice := range resp.Notices {
+		fmt.Fprintln(cmd.ErrOrStderr(), notice)
+	}
 	return nil
 }
 

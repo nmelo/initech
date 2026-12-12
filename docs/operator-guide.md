@@ -753,7 +753,9 @@ The machine owner edits the file by hand. No rig can set or raise the ceiling. A
 
 A Claude process that initech started in an agent pane counts as awake while it is alive and unsuspended. This includes background and idle agents, agents waiting on dialogs and agents with pending input. Suspended agents, dead agents, empty panes, plain shells and outside Claude sessions do not count. Agents started by `initech serve` are outside the ceiling.
 
-Window 1 of each rig writes its awake count, process ID and timestamp once a minute to `~/Library/Application Support/initech/fleet/<rig>.json` (folder mode 0700, file mode 0600). Every window sums the counts once a minute, skipping files at least three minutes old and those whose process has exited. Between readings, each window also counts the starts it admits.
+Once a minute, window 1 of each rig writes its awake count, process ID and the time to `~/Library/Application Support/initech/fleet/<rig>.json` (folder mode 0700, file mode 0600). On a clean shutdown it writes a final count of zero. Every window samples the fleet once a minute. A file counts only if it is less than three minutes old and its process ID still belongs to a running initech process. If a rig crashes or another program takes its process ID, the next sample ignores the file and leaves it in place. Between readings, each window also counts the starts it admits.
+
+`initech status` shows window 1's last sample. A change can take time to appear as rigs publish and read their counts. If window 1 has no sample yet, `status` reads the fleet directly.
 
 Free memory means memory the system can hand out now. On macOS it includes free, inactive and speculative pages from `vm_stat`. On Linux initech reads `MemAvailable`. An unreadable measure cannot engage the ceiling. The window logs a read error once until the measure recovers.
 
@@ -1160,6 +1162,8 @@ If an agent hasn't produced output in 15 minutes with a bead assigned, something
 At the end of a session, tell super: "landing the plane." Super will instruct all agents to commit, push, and update their bead status. Wait for confirmations before shutting down. This prevents lost work from agents that were mid-task.
 
 `initech down` stops the session and prints `Session '<name>' stopped.`, naming the project the stopped initech serves, which it asks that initech before stopping it. With `INITECH_SOCKET` pointing at another project's initech, that is the other project, not the folder you ran it from; an initech too old to say which project it serves is named by its socket path instead.
+
+Window 1 writes zero to its [machine count](#the-machine-ceiling) before acknowledging shutdown. If that write fails, it tries once to remove its own count file and logs the error. The rig still stops. `initech down` exits 0 and prints one line on stderr, `note: could not clear this rig's machine count (<error>); it stops counting within 3 minutes`.
 
 ### After a Crash
 

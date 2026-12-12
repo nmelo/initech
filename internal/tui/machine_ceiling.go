@@ -16,7 +16,9 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -80,6 +82,12 @@ type ceilingState struct {
 	loaded   bool             // settings holds a good load
 	logged   map[string]bool  // what was unreadable and already logged once
 	waking   atomic.Bool      // a wake of held mail is running
+
+	// Only the publishing window records a path, under mu. Quit can run
+	// on an IPC goroutine and must finish the same file as the last tick.
+	fleetDir, fleetRig string
+	fleetClosed        bool
+	fleetNotice        string
 }
 
 // watchLimit reads the last good limit without racing the machine refresh.
@@ -196,6 +204,42 @@ func (t *TUI) rigName() string {
 	return "initech"
 }
 
+// publishFleet serializes the rename with shutdown. A tick still reading
+// the machine at shutdown must never replace the final zero.
+func (t *TUI) publishFleet(dir, rig string, now time.Time, awake int) error {
+	c := &t.ceiling
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.fleetClosed {
+		return nil
+	}
+	if err := machine.WriteFleet(dir, machine.FleetFile{Rig: rig, PID: osGetpid(), Time: now, Awake: awake}); err != nil {
+		return err
+	}
+	c.fleetDir, c.fleetRig = dir, rig
+	return nil
+}
+
+// finishFleet runs before the IPC acknowledgement and on local quit.
+// Both paths can run, but only the first writes or logs a failure.
+func (c *ceilingState) finishFleet() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.fleetClosed {
+		return c.fleetNotice
+	}
+	c.fleetClosed = true
+	if c.fleetRig == "" {
+		return ""
+	}
+	if err := machine.ClearFleet(c.fleetDir, c.fleetRig, time.Now()); err != nil {
+		LogWarn("ceiling", "could not write the final awake count", "err", err)
+		c.fleetNotice = fmt.Sprintf("note: could not clear this rig's machine count (%s); it stops counting within 3 minutes",
+			strings.Join(strings.Fields(err.Error()), " "))
+	}
+	return c.fleetNotice
+}
+
 // readCPU leaves the load fallback active on any error, even with partial data.
 func (reads ceilingReads) readCPU(r *machine.Reading) error {
 	busy, err := reads.cpu()
@@ -301,14 +345,11 @@ func (t *TUI) stepCeiling(now time.Time) (engaged, cleared bool) {
 		r.Awake, r.AwakeOK = own, true
 		if dirErr == nil {
 			exclude := ""
-			if t.isFleetAuthority() {
+			// At boot a viewer has not loaded its window ID yet.
+			if !t.viewerProcess && t.isFleetAuthority() {
 				exclude = t.rigName()
-				werr := machine.WriteFleet(dir, machine.FleetFile{Rig: exclude, PID: osGetpid(), Time: now, Awake: own})
+				werr := t.publishFleet(dir, exclude, now, own)
 				c.noteUnreadable("fleet file write", werr)
-			} else {
-				// A later window's agents are not in window 1's file; its
-				// own count stands beside every rig's file.
-				exclude = ""
 			}
 			r.Awake += machine.SumOthers(dir, exclude, now, reads.alive)
 		}

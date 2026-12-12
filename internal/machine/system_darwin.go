@@ -5,10 +5,10 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	iexec "github.com/nmelo/initech/internal/exec"
+	"golang.org/x/sys/unix"
 )
 
 // CPU averages the busy percentage of all CPUs over two one-second intervals.
@@ -41,13 +41,15 @@ func Load5() (float64, error) {
 	return parseLoad5(string(out))
 }
 
-// PIDAlive reports whether a process with pid exists (signal 0).
-func PIDAlive(pid int) bool {
-	if pid <= 0 {
-		return false
+// Read state and command from the same kernel record. Signal 0 succeeds
+// even for an exited process waiting for its parent to reap it.
+func liveProcessName(pid int) string {
+	const zombie = 5 // SZOMB in sys/proc.h
+	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || info.Proc.P_stat == zombie {
+		return ""
 	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || err == syscall.EPERM
+	return unix.ByteSliceToString(info.Proc.P_comm[:])
 }
 
 // ReclaimableKB is the memory the system can hand out now, in KB: free,

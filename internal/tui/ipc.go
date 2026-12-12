@@ -2205,8 +2205,12 @@ func (t *TUI) findPane(name string) *Pane {
 }
 
 func (t *TUI) handleIPCQuit(conn net.Conn) {
-	writeIPCResponse(conn, IPCResponse{OK: true})
-	t.quitOnce.Do(func() { close(t.quitCh) })
+	resp := IPCResponse{OK: true}
+	if note := t.ceiling.finishFleet(); note != "" {
+		resp.Notices = []string{note}
+	}
+	writeIPCResponse(conn, resp)
+	t.requestQuit()
 }
 
 // ipcAction is a closure dispatched to the TUI main event loop for safe

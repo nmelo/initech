@@ -33,6 +33,30 @@ func TestRunDown_Success(t *testing.T) {
 	}
 }
 
+func TestRunDown_FleetNotice(t *testing.T) {
+	skipWindows(t)
+	t.Setenv("INITECH_AGENT", "")
+	const note = "note: could not clear this rig's machine count (disk full); it stops counting within 3 minutes"
+	sock, _ := downFake(t, map[string]tui.IPCResponse{
+		"list": {OK: true, Project: &tui.IPCProject{Name: "sample"}},
+		"quit": {OK: true, Notices: []string{note}},
+	})
+	t.Setenv("INITECH_SOCKET", sock)
+	var out, stderr bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(&stderr)
+	rootCmd.SetArgs([]string{"down"})
+	t.Cleanup(func() {
+		rootCmd.SetArgs(nil)
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+	})
+	err := rootCmd.Execute()
+	if code := v69Exit(err); code != 0 || out.String() != "Session 'sample' stopped.\n" || stderr.String() != note+"\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q, error %v", code, out.String(), stderr.String(), err)
+	}
+}
+
 func TestRunDown_IPCError(t *testing.T) {
 	skipWindows(t)
 	fakeProjectWithIPC(t, tui.IPCResponse{OK: false, Error: "session locked"})

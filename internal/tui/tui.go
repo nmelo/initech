@@ -1885,7 +1885,10 @@ func (t *TUI) deliverForwardedSend(target, text string, enter bool, o sendOrigin
 
 // requestQuit closes quitCh exactly once, from any goroutine.
 func (t *TUI) requestQuit() {
-	t.quitOnce.Do(func() { close(t.quitCh) })
+	t.quitOnce.Do(func() {
+		close(t.quitCh)
+		t.ceiling.finishFleet()
+	})
 }
 
 // sizeLoadedGridToVisible re-sizes a freshly loaded grid from the panes that

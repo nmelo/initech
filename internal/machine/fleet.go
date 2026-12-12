@@ -2,7 +2,9 @@ package machine
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,6 +54,10 @@ func fleetName(rig string) string {
 // 0600, through a temporary file and a rename so a reader never sees half
 // of it.
 func WriteFleet(dir string, f FleetFile) error {
+	return writeFleet(dir, f, false)
+}
+
+func writeFleet(dir string, f FleetFile, final bool) error {
 	folder := filepath.Join(dir, FleetDir)
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return fmt.Errorf("fleet folder: %w", err)
@@ -79,16 +85,66 @@ func WriteFleet(dir string, f FleetFile) error {
 		os.Remove(name)
 		return fmt.Errorf("fleet file: %w", err)
 	}
-	if err := os.Rename(name, filepath.Join(folder, fleetName(f.Rig))); err != nil {
+	path := filepath.Join(folder, fleetName(f.Rig))
+	if final {
+		// A replacement writer may already have published at this path.
+		if prev, ok := readFleet(path); ok && (prev.Rig != f.Rig || prev.PID != f.PID) {
+			return os.Remove(name)
+		}
+	}
+	if err := os.Rename(name, path); err != nil {
 		os.Remove(name)
 		return fmt.Errorf("fleet file: %w", err)
 	}
 	return nil
 }
 
+func readFleet(path string) (FleetFile, bool) {
+	var f FleetFile
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &f) != nil {
+		return FleetFile{}, false
+	}
+	return f, true
+}
+
+// ClearFleet publishes zero at shutdown. If the write fails, try to
+// remove only a record that still identifies this rig and this process.
+// The caller reports the failed write even if the removal succeeds.
+func ClearFleet(dir, rig string, now time.Time) error {
+	f := FleetFile{Rig: rig, PID: os.Getpid(), Time: now, Awake: 0}
+	err := writeFleet(dir, f, true)
+	if err == nil {
+		return nil
+	}
+	// Report the count file once, without the temporary rename source.
+	var rename *os.LinkError
+	if errors.As(err, &rename) {
+		err = rename.Err
+	}
+	path := filepath.Join(dir, FleetDir, fleetName(rig))
+	if prev, ok := readFleet(path); ok && prev.Rig == rig && prev.PID == f.PID {
+		if removeErr := os.Remove(path); removeErr != nil {
+			return fmt.Errorf("%s: %w (cleanup failed: %v)", path, err, removeErr)
+		}
+	}
+	return fmt.Errorf("%s: %w", path, err)
+}
+
+// PIDAlive reports whether pid still names a live fleet writer. A pid
+// alone can belong to an exited child or have passed to another program.
+// Accept the installed executable and this build's own kernel name (which
+// can be truncated). Never read arguments or match a substring.
+func PIDAlive(pid int) bool {
+	if pid <= 0 || pid > math.MaxInt32 {
+		return false
+	}
+	name := liveProcessName(pid)
+	return name == "initech" || (name != "" && name == liveProcessName(os.Getpid()))
+}
+
 // SumOthers is the awake count of every rig but rig (every rig when rig is
-// ""): the files in
-// dir/fleet whose pid is alive and whose time is under StaleAfter old. A
+// "") from files whose writer is alive and whose age is under StaleAfter. A
 // missing folder sums to 0; an unreadable or malformed file is skipped. The
 // caller adds its own count, which it knows without a file.
 func SumOthers(dir, rig string, now time.Time, alive func(pid int) bool) int {
@@ -107,12 +163,8 @@ func SumOthers(dir, rig string, now time.Time, alive func(pid int) bool) int {
 		if e.IsDir() || !strings.HasSuffix(n, ".json") || strings.HasPrefix(n, ".") || n == own {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(folder, n))
-		if err != nil {
-			continue
-		}
-		var f FleetFile
-		if json.Unmarshal(data, &f) != nil || f.Awake < 0 {
+		f, ok := readFleet(filepath.Join(folder, n))
+		if !ok || f.Awake < 0 {
 			continue
 		}
 		age := now.Sub(f.Time)
