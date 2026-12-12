@@ -1,9 +1,10 @@
 // Package machine reads the machine ceiling and the per-agent watch limit
 // from machine.yaml in the user's initech config folder. The ceiling covers
-// awake Claude sessions, free memory and the 5-minute load across every rig
-// on the Mac. Each rig's window 1 writes its own awake count to the
-// fleet folder beside it once a minute; and a Gate reads the sum with the
-// system's numbers and says whether one more agent may start or wake.
+// awake Claude sessions, free memory and CPU use across all rigs on the Mac.
+// The five-minute load applies when CPU use is unavailable. Each rig's
+// window 1 writes its awake count to the fleet folder once a minute.
+// A Gate combines the sum with the system readings to decide whether
+// one more agent may start or wake.
 //
 // The package holds no rig state and imports nothing from the TUI: the
 // numbers come in as a Reading, the decision goes out as a bool and words.
@@ -22,9 +23,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Ceiling is the three numbers a machine may not reach. At or above
-// Sessions awake sessions, at or below FreeMemoryGB free, or at or above
-// Load on the 5-minute average, no agent starts or wakes.
+// Ceiling holds the configurable limits. Sessions and FreeMemoryGB always
+// apply. Load replaces the fixed CPU limit only when CPU use is unavailable.
 type Ceiling struct {
 	Sessions     int     `yaml:"sessions"`
 	FreeMemoryGB float64 `yaml:"free_memory_gb"`

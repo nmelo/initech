@@ -2,7 +2,7 @@ package tui
 
 // machine_ceiling.go is the machine ceiling in the TUI: every window reads
 // the whole Mac once a minute (the awake Claude sessions of every rig, free
-// memory, the 5-minute load) and steps one gate; window 1 also writes this
+// memory, CPU and load) and steps one gate. Window 1 also writes this
 // rig's awake count for the other rigs to read. Every start and wake of an
 // agent asks the gate first, through admitAgent, and at the ceiling it is
 // refused with the words, in the pane and in status. The gate never stops,
@@ -38,6 +38,7 @@ type ceilingReads struct {
 	totalKB   func() (int64, error)   // total memory in KB
 	swapKB    func() (int64, error)   // swap in use in KB
 	load5     func() (float64, error) // the 5-minute load
+	cpu       func() (float64, error) // mean CPU use on macOS
 	alive     func(pid int) bool      // whether another rig's window 1 runs
 }
 
@@ -54,6 +55,7 @@ func defaultCeilingReads() ceilingReads {
 		totalKB:   machine.TotalKB,
 		swapKB:    machine.SwapUsedKB,
 		load5:     machine.Load5,
+		cpu:       machine.CPU,
 		alive:     machine.PIDAlive,
 	}
 }
@@ -179,16 +181,27 @@ func (t *TUI) rigName() string {
 	return "initech"
 }
 
-// stepCeiling reads the machine and steps the gate once. It may wait on ps,
-// vm_stat and sysctl, so it runs off the main loop except at boot, before
-// the first agent starts. sightings were read on main.
-func (t *TUI) stepCeiling(sightings []paneSighting, now time.Time) (engaged, cleared bool) {
+// readCPU leaves the load fallback active on any error, even with partial data.
+func (reads ceilingReads) readCPU(r *machine.Reading) error {
+	busy, err := reads.cpu()
+	if err == nil {
+		r.CPU, r.CPUOK = busy, true
+	}
+	return err
+}
+
+// stepCeiling reads the machine and steps the gate once. It waits for the
+// CPU window off the main loop except at boot, before the first agent starts.
+func (t *TUI) stepCeiling(now time.Time) (engaged, cleared bool) {
 	c := &t.ceiling
 	c.mu.Lock()
 	reads := c.readsLocked()
 	c.mu.Unlock()
 
 	r := machine.Reading{At: now}
+	if err := reads.readCPU(&r); !errors.Is(err, errors.ErrUnsupported) {
+		c.noteUnreadable("CPU", err)
+	}
 	dir, dirErr := reads.dir()
 	c.noteUnreadable("machine folder", dirErr)
 
@@ -215,7 +228,12 @@ func (t *TUI) stepCeiling(sightings []paneSighting, now time.Time) (engaged, cle
 		c.mu.Unlock()
 	}
 
-	// This rig's awake count from the process table, then the other rigs'.
+	// Count after the CPU window. Step resets admissions, so the count must
+	// include panes that woke during the sample. Only main reads the panes.
+	var sightings []paneSighting
+	if !t.runOnMain(func() { sightings = t.localSightings() }) {
+		return false, false
+	}
 	out, err := reads.procTable()
 	c.noteUnreadable("process table", err)
 	if err == nil {
@@ -275,13 +293,12 @@ func (t *TUI) refreshMachineCeiling(now time.Time) {
 		return
 	}
 	c.last = now
-	sightings := t.localSightings()
 	t.safeGo(func() {
 		defer c.busy.Store(false)
 		if c.quota != nil {
 			c.quota.Poll(now)
 		}
-		if _, cleared := t.stepCeiling(sightings, now); cleared {
+		if _, cleared := t.stepCeiling(now); cleared {
 			t.wakeCeilingHeld()
 		}
 	})
@@ -401,11 +418,12 @@ func FleetFromReading(r machine.Reading, c machine.Ceiling, engaged bool) *rignu
 }
 
 // ReadFleetNow reads the machine once, as a status call with no window 1
-// does: every rig's file, free memory and load, against machine.yaml. The
+// does: every rig's file, memory, CPU and load, against machine.yaml. The
 // result is not a gate: AtCeiling is whether this one reading is over.
 func ReadFleetNow(now time.Time) *rignumbers.Fleet {
 	reads := ceilingDefaults()
 	r := machine.Reading{At: now}
+	_ = reads.readCPU(&r)
 	totalGB := 0.0
 	if kb, err := reads.totalKB(); err == nil && kb > 0 {
 		totalGB = kbToGB(kb)

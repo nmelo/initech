@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nmelo/initech/internal/machine"
@@ -73,12 +74,13 @@ func (f *fakeMachine) reads() *ceilingReads {
 			defer f.mu.Unlock()
 			return f.load, f.ldErr
 		},
+		cpu:   func() (float64, error) { return 0, errors.ErrUnsupported },
 		alive: func(int) bool { return true },
 	}
 }
 
 // ceilingAt is a fake machine at load: 20 GB free, no other rigs, the
-// default ceiling (30 / 8 GB / 30).
+// default ceiling (40 / 8 GB / 30), CPU unavailable.
 func ceilingAt(t *testing.T, load float64) *fakeMachine {
 	t.Helper()
 	return &fakeMachine{dir: t.TempDir(), freeKB: 20 * 1024 * 1024, load: load}
@@ -90,7 +92,7 @@ func ceilingTUI(t *testing.T, fm *fakeMachine, now time.Time, panes ...*Pane) *T
 	tui := newTestTUI(panes...)
 	tui.agentEvents = make(chan AgentEvent, 64)
 	tui.ceiling.reads = fm.reads()
-	tui.stepCeiling(nil, now)
+	tui.stepCeiling(now)
 	return tui
 }
 
@@ -133,7 +135,7 @@ func captureSpawner(t *testing.T, calls *atomic.Int32, made *[]*capturePty, mu *
 	}
 }
 
-const ceilingWordsAtLoad99 = "not started: the Mac is at its ceiling: load 99 at or over 30 (0 awake sessions, 20.0 GB free)"
+const ceilingWordsAtLoad99 = "not started: the Mac is at its ceiling: load 99 at or over 30 (0 awake sessions, 20.0 GB free, CPU unreadable)"
 
 // AC1: what counts as awake.
 func TestCeiling_AwakeCountsEveryLiveClaudeStateAndNothingElse(t *testing.T) {
@@ -185,7 +187,7 @@ func TestCeiling_TheStepSumsTheOtherRigsAndWritesItsOwn(t *testing.T) {
 	tui := newTestTUI(p)
 	tui.ceiling.reads = fm.reads()
 	tui.windowID = WindowOne
-	tui.stepCeiling(tui.localSightings(), now)
+	tui.stepCeiling(now)
 
 	r, _, engaged, _ := tui.ceiling.gate.Snapshot()
 	if !r.AwakeOK || r.Awake != 8 || engaged {
@@ -212,14 +214,13 @@ func TestCeiling_TheTickStepsOnceAMinute(t *testing.T) {
 	tui.ceiling.reads = fm.reads()
 	var steps atomic.Int32
 	tui.ceiling.reads.load5 = func() (float64, error) { steps.Add(1); return 5, nil }
-	t0 := time.Now()
-	for _, d := range []time.Duration{0, time.Second, 30 * time.Second, 59 * time.Second, time.Minute, 90 * time.Second, 2 * time.Minute} {
-		tui.refreshMachineCeiling(t0.Add(d))
-		deadline := time.Now().Add(5 * time.Second)
-		for tui.ceiling.busy.Load() && time.Now().Before(deadline) {
-			time.Sleep(time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		t0 := time.Now()
+		for _, d := range []time.Duration{0, time.Second, 30 * time.Second, 59 * time.Second, time.Minute, 90 * time.Second, 2 * time.Minute} {
+			tui.refreshMachineCeiling(t0.Add(d))
+			synctest.Wait()
 		}
-	}
+	})
 	if n := steps.Load(); n != 3 {
 		t.Fatalf("%d steps over two minutes of ticks, want 3 (at 0, 1:00, 2:00)", n)
 	}
@@ -323,7 +324,7 @@ func TestCeiling_AddIsRefusedWithTheWords(t *testing.T) {
 	tui := ceilingTUI(t, ceilingAt(t, 99), time.Now())
 	dir := t.TempDir()
 	tui.paneConfigBuilder = func(name string) (PaneConfig, error) {
-		return PaneConfig{Name: name, Dir: dir, Command: []string{"sh", "-c", "sleep 5"}}, nil
+		return PaneConfig{Name: name, Dir: dir, Command: []string{"sh", "-c", "exit 0"}}, nil
 	}
 	err := tui.addPane("eng9")
 	if err == nil || err.Error() != ceilingWordsAtLoad99 {
@@ -382,10 +383,10 @@ func TestCeiling_ASendIsHeldAndDeliveredOnceAfterTheCeilingClears(t *testing.T) 
 
 		// Under for less than a minute: still held.
 		fm.set(5)
-		if _, cleared := tui.stepCeiling(nil, t0.Add(time.Minute)); cleared {
+		if _, cleared := tui.stepCeiling(t0.Add(time.Minute)); cleared {
 			t.Fatal("the first reading under cleared the ceiling")
 		}
-		if _, cleared := tui.stepCeiling(nil, t0.Add(time.Minute+59*time.Second)); cleared {
+		if _, cleared := tui.stepCeiling(t0.Add(time.Minute + 59*time.Second)); cleared {
 			t.Fatal("59 seconds under cleared the ceiling")
 		}
 		if parked.QueueLen() != 1 || spawned.Load() != 0 {
@@ -456,10 +457,11 @@ func TestCeiling_NothingReadableNeverEngagesIt(t *testing.T) {
 		totalKB:   func() (int64, error) { return 0, bad },
 		swapKB:    func() (int64, error) { return 0, bad },
 		load5:     func() (float64, error) { return 0, bad },
+		cpu:       func() (float64, error) { return 0, bad },
 		alive:     func(int) bool { return true },
 	}
-	tui.stepCeiling(nil, time.Now())
-	tui.stepCeiling(nil, time.Now().Add(time.Minute))
+	tui.stepCeiling(time.Now())
+	tui.stepCeiling(time.Now().Add(time.Minute))
 	if tui.ceiling.gate.Engaged() {
 		t.Fatal("unreadable numbers engaged the ceiling")
 	}
@@ -469,8 +471,8 @@ func TestCeiling_NothingReadableNeverEngagesIt(t *testing.T) {
 	tui.ceiling.mu.Lock()
 	logged := len(tui.ceiling.logged)
 	tui.ceiling.mu.Unlock()
-	if logged != 6 {
-		t.Fatalf("%d unreadable numbers recorded as logged, want 6 (folder, process table, total, free, swap, load)", logged)
+	if logged != 7 {
+		t.Fatalf("%d unreadable numbers recorded as logged, want 7 (folder, process table, total, free, swap, load, CPU)", logged)
 	}
 }
 
@@ -483,7 +485,7 @@ func TestCeiling_OneRigAloneCountsOnlyItself(t *testing.T) {
 	p.pid = 500
 	tui := newTestTUI(p)
 	tui.ceiling.reads = fm.reads()
-	tui.stepCeiling(tui.localSightings(), time.Now())
+	tui.stepCeiling(time.Now())
 	if r, _, _, _ := tui.ceiling.gate.Snapshot(); !r.AwakeOK || r.Awake != 1 {
 		t.Fatalf("reading = %+v, want 1 awake", r)
 	}
@@ -528,8 +530,11 @@ func TestCeiling_ClearingWipesTheWordsAndStartsNothing(t *testing.T) {
 		t.Fatal("the refused pane carries no words")
 	}
 	fm.set(5)
-	tui.stepCeiling(nil, t0.Add(time.Minute))
-	waitForAsyncWake(t, tui, func() { tui.refreshMachineCeiling(t0.Add(2 * time.Minute)) }, 5*time.Second)
+	tui.stepCeiling(t0.Add(time.Minute))
+	synctest.Test(t, func(t *testing.T) {
+		tui.refreshMachineCeiling(t0.Add(2 * time.Minute))
+		synctest.Wait()
+	})
 	if quiet.ceilingNoteText() != "" {
 		t.Fatalf("after the ceiling cleared the pane still says %q", quiet.ceilingNoteText())
 	}
@@ -545,14 +550,14 @@ func TestCeiling_TheStepUsesTheDefaultForThisMachinesMemory(t *testing.T) {
 	fm.totalKB, fm.freeKB = 16*1024*1024, 4*1024*1024
 	tui := newTestTUI()
 	tui.ceiling.reads = fm.reads()
-	if engaged, _ := tui.stepCeiling(nil, time.Now()); engaged {
+	if engaged, _ := tui.stepCeiling(time.Now()); engaged {
 		t.Fatal("4 GB reclaimable on a 16 GB machine engaged the ceiling: its limit is 3.2 GB")
 	}
 	if got := tui.FleetSnapshot().Line; !strings.Contains(got, "ceiling 40 / 3.2 GB (20% of 16 GB) / 30") {
 		t.Fatalf("fleet line %q does not name the value and its source", got)
 	}
 	fm.freeKB = 3 * 1024 * 1024
-	if engaged, _ := tui.stepCeiling(nil, time.Now()); !engaged {
+	if engaged, _ := tui.stepCeiling(time.Now()); !engaged {
 		t.Fatal("3 GB reclaimable on a 16 GB machine did not engage the ceiling")
 	}
 }
@@ -564,7 +569,7 @@ func TestCeiling_SwapIsShownAndNeverEngagesIt(t *testing.T) {
 	fm.swapKB = 500 * 1024 * 1024
 	tui := newTestTUI()
 	tui.ceiling.reads = fm.reads()
-	if engaged, _ := tui.stepCeiling(nil, time.Now()); engaged {
+	if engaged, _ := tui.stepCeiling(time.Now()); engaged {
 		t.Fatal("swap engaged the ceiling")
 	}
 	f := tui.FleetSnapshot()

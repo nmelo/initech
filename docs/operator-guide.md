@@ -672,7 +672,13 @@ To turn it off, set `telemetry: false` in `initech.yaml`, or set `DO_NOT_TRACK=1
 
 ### The machine ceiling
 
-One Mac runs every rig on it, so initech reads the Mac as a whole and refuses to start or wake one more agent when it is full. The settings file is `~/Library/Application Support/initech/machine.yaml` on macOS and `machine.yaml` in the `initech` folder of your user config folder on other systems. Test rigs can set `INITECH_MACHINE_DIR` to use a separate folder while their agents keep your real home and login.
+The machine ceiling applies across all rigs on one Mac. Before starting or waking an agent, initech checks the latest reading. It holds the wake if any of these limits is reached.
+
+- The number of awake Claude sessions reaches the session limit.
+- Reclaimable memory falls to or below the memory floor.
+- On macOS, average CPU use reaches 90%. When CPU use is unavailable, the five-minute load must stay below the configured load limit.
+
+The CPU limit is fixed. The machine owner can set the other three values in `~/Library/Application Support/initech/machine.yaml` on macOS or the `initech` folder in the user config folder on other systems. Test rigs can use `INITECH_MACHINE_DIR` to select a scratch folder while keeping their agents' home and login.
 
 The first YAML document sets the ceiling. The optional second document sets the watch limit for each agent.
 
@@ -680,7 +686,7 @@ The first YAML document sets the ceiling. The optional second document sets the 
 ceiling:
   sessions: 40        # awake Claude sessions, across every rig
   free_memory_gb: 8   # reclaimable memory, in GB
-  load: 30            # the 5-minute load average
+  load: 30            # fallback 5-minute load when CPU is unreadable
 ---
 watches:
   max_waiting_per_owner: 40
@@ -696,17 +702,29 @@ The default ceiling is 40 sessions, load 30 and free memory of the lower of 8 GB
 
 The machine owner edits the file by hand. No rig can set or raise the ceiling. A `ceiling:` key in a rig's `initech.yaml` fails that rig's load.
 
-An awake session is an agent pane whose Claude process is alive and not suspended: running, background, idle, waiting on a dialog and pending input all count. A suspended agent, a dead one, a pane with no process and a pane running a plain shell do not, and neither does a Claude session initech did not start. Agents an `initech serve` daemon starts are not counted, and the ceiling does not refuse them. Window 1 of every rig writes its awake count once a minute to `~/Library/Application Support/initech/fleet/<rig>.json` (the folder 0700, the file 0600, with window 1's pid and the time); every window reads every rig's file at the same cadence and adds them, skipping a file whose pid is gone or that is three minutes old or more, so a rig that quit or crashed drops out by itself. It reads free memory and the 5-minute load from the system at the same time. Free memory means reclaimable memory, what the system can hand out now: free, inactive and speculative pages on macOS (`vm_stat`), `MemAvailable` on Linux. A number initech cannot read never engages the ceiling, and is logged once.
+A Claude process that initech started in an agent pane counts as awake while it is alive and unsuspended. This includes background and idle agents, agents waiting on dialogs and agents with pending input. Suspended agents, dead agents, empty panes, plain shells and outside Claude sessions do not count. Agents started by `initech serve` are outside the ceiling.
 
-The ceiling is engaged while any number is at its value or past it: that many awake sessions or more, that much reclaimable memory or less, that load or more. It clears only when all three have been under for one full minute, so a dip does not let a start through only to engage again. A start refused during that minute, with every number already under, says so instead of naming the ceiling: `not started: the ceiling is clearing: every figure under since 14:01 (28/40 sessions, 11.0 GB free over the 8 GB floor, load 12/30); starts again after one minute under, at 14:02`, in the pane, in `initech status` and in the command's reply. Between two readings initech counts the starts it let through itself, so a burst of starts inside one minute cannot carry the Mac past the ceiling.
+Window 1 of each rig writes its awake count, process ID and timestamp once a minute to `~/Library/Application Support/initech/fleet/<rig>.json` (folder mode 0700, file mode 0600). Every window sums the counts once a minute, skipping files at least three minutes old and those whose process has exited. Between readings, each window also counts the starts it admits.
 
-At the ceiling, initech refuses every start and wake of an agent but the rig's coordinator: `initech start`, `initech resume`, `initech restart` and the restart command, `initech add`, the wake a message, a keystroke or the agents grid would cause, and the rig's own launch. The window still opens at the ceiling; an agent refused at launch stays parked, and wakes later through any wake. A refused agent's pane shows the reason across its bottom rows and `[ceiling]` on its ribbon, and `initech status` shows it on the agent's row. The words name the number or numbers at the ceiling first, then the rest: `not started: the Mac is at its ceiling: load 30 at or over 30 (0 awake sessions, 28.2 GB free)`; memory reads `6.1 GB free at or under 8 GB`, sessions `41 awake sessions at or over 40`. A refused command exits non-zero with the same words. initech never retries a refused start; run it again once the Mac is under. The ceiling never stops, suspends, interrupts or signals anything that is running: a restart is refused before the running agent is touched.
+Free memory means memory the system can hand out now. On macOS it includes free, inactive and speculative pages from `vm_stat`. On Linux initech reads `MemAvailable`. An unreadable measure cannot engage the ceiling. The window logs a read error once until the measure recovers.
 
-The coordinator, the agent whose role is named `super`, is never refused: it starts, resumes, restarts and wakes whatever the sessions, memory and load, so a rig restarted on a busy Mac always comes up with someone to run it. It still counts as an awake session for every other start, and each start it makes over the ceiling writes one line to the log: `[ceiling] super started over the ceiling (load 30/30)`. Only the role named `super` is exempt: a coordinator under another role name, or a role such as `super2`, is held like any other agent.
+On macOS, initech averages two consecutive one-second intervals of whole-machine CPU use from `iostat`. It discards the first row, which covers the time since boot. Launch and `initech status` without a cached reading each take a fresh two-second sample. Later window readings run in the background once a minute.
+
+While CPU use is available, the five-minute load is for information only. If the CPU command fails, takes more than five seconds or returns an incomplete or invalid sample, initech uses the load limit. Other platforms also use that limit. A load at or above the limit then holds a wake. The refusal includes the load, the limit and `CPU unreadable`. If both readings are missing, the session and memory limits still apply.
+
+The ceiling clears after a full minute with every active measure back within its limit. During that minute the pane, status and command reply show when the hold began to clear and when starts can resume. A typical message reads `not started: the ceiling is clearing: every figure under since 14:01 (28/40 sessions, 11.0 GB free over the 8 GB floor, CPU 19% over 2 s, limit 90%); starts again after one minute under, at 14:02`.
+
+The ceiling applies to `initech start`, `initech resume`, `initech restart`, the restart command, `initech add`, wakes from messages, keystrokes and the agents grid, and the rig's own launch. The window still opens. An agent refused at launch stays parked until a later wake. A refusal leaves running processes untouched, including the agent a restart would replace.
+
+The pane shows the reason across its bottom rows and `[ceiling]` on its ribbon. The same reason appears on the agent's row in `initech status`. The measure that held the wake comes first, as in `not started: the Mac is at its ceiling: CPU 93% over 2 s at or over 90% (0 awake sessions, 28.2 GB free, load 12)`. Other reasons include `6.1 GB free at or under 8 GB` and `41 awake sessions at or over 40`. A refused command exits non-zero with the same words. Retry a refused start once the ceiling clears.
+
+Only the coordinator role named `super` can start, resume, restart or wake over the ceiling. Its session still counts toward the limit. Each exempt start logs the measure over its limit, for example `[ceiling] super started over the ceiling (CPU 93%/90%)`. A different coordinator role or a name such as `super2` follows the usual limits.
 
 A message to a suspended agent at the ceiling is held, not lost. It waits on the agent's queue and the sender hears `deferred to <agent> — the Mac is at its ceiling; will wake and deliver when it is under (receipt <id>)`, exit 0. When the ceiling clears, initech wakes the agents holding such messages one at a time, each through the ceiling again, and delivers each message once.
 
-`initech status` prints the fleet line after the agent table, `fleet 41 awake · 6.1 GB free · swap 2.3 GB · load 34 · ceiling 40 / 8 GB (default) / 30`, red and ending `· at the ceiling` while it is engaged; it reads window 1's last reading, or the machine itself when window 1 has none. The ceiling names the free memory value in effect and where it came from: `default` for 8 GB, `20% of 16 GB` for the share of a smaller machine, `machine.yaml` for a value set in the file. Swap in use is information only and never engages the ceiling. `initech status --json --numbers` carries the same in `numbers.fleet`: `awake`, `free_gb`, `swap_gb` and `load` (null when unreadable), `ceiling` (with `free_memory_source`), `at_ceiling` and `line`. The overlay's rig row ends with the fleet count, `· fleet 31 awake`.
+`initech status` prints the fleet line after the agent table, for example `fleet 41 awake · 6.1 GB free · swap 2.3 GB · load 34 · CPU 19% over 2 s · ceiling 40 / 8 GB (default) / 90% CPU`. The line turns red and ends in `· at the ceiling` while the gate is engaged. It uses window 1's latest reading when available. The memory floor names its source as `default`, a share such as `20% of 16 GB`, or `machine.yaml`. When CPU is unavailable the line omits it and shows the fallback load limit. Swap use is informational.
+
+In `initech status --json --numbers`, `numbers.fleet` includes `awake`, `free_gb`, `swap_gb` and `load` (null when unreadable), `ceiling` (including `free_memory_source` and the configured fallback `load`), `at_ceiling` and `line`. The CPU average appears in `line` when available. The overlay's rig row ends with the fleet count, such as `· fleet 31 awake`.
 
 There is no override from a rig or a flag, no per-rig share of the ceiling, and no stopping or suspending agents to get under it.
 

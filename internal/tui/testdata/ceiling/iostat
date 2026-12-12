@@ -1,0 +1,4 @@
+#!/bin/sh
+# A test rig sees 18.5% CPU use on macOS, regardless of the runner's load.
+[ "$*" = "-d -C -n 0 -w 1 -c 3" ] || exit 1
+printf '      cpu\n us sy id\n 13 12 75\n 10  9 81\n  9  9 82\n'

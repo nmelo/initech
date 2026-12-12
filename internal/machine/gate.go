@@ -23,6 +23,8 @@ type Reading struct {
 	AwakeOK bool
 	FreeGB  float64
 	FreeOK  bool
+	CPU     float64 // whole-machine busy percentage over two seconds
+	CPUOK   bool
 	Load    float64
 	LoadOK  bool
 	SwapGB  float64
@@ -30,12 +32,22 @@ type Reading struct {
 	At      time.Time
 }
 
-// Over reports whether r is at or above c on any number it could read.
+// On macOS the fixed CPU limit takes precedence over the configured load limit.
+const cpuLimit = 90
+
+func (r Reading) cpuOrLoadOver(c Ceiling) bool {
+	if r.CPUOK {
+		return r.CPU >= cpuLimit
+	}
+	return r.LoadOK && r.Load >= c.Load
+}
+
+// Over reports whether an active measure is at its limit.
 // Free memory is "at" the ceiling at or below its value.
 func Over(r Reading, c Ceiling) bool {
 	return (r.AwakeOK && r.Awake >= c.Sessions) ||
 		(r.FreeOK && r.FreeGB <= c.FreeMemoryGB) ||
-		(r.LoadOK && r.Load >= c.Load)
+		r.cpuOrLoadOver(c)
 }
 
 // Gate holds whether the ceiling is engaged. It engages on the first reading
@@ -156,8 +168,8 @@ func (g *Gate) Snapshot() (r Reading, c Ceiling, engaged, seen bool) {
 
 // Refusal is the line a refused start or wake shows in the pane and in
 // status. It names the figure or figures at or over the ceiling first, then
-// the rest: "not started: the Mac is at its ceiling: load 30 at or over 30
-// (0 awake sessions, 28.2 GB free)" (ini-o9dy). Free memory is over at or
+// the rest: "not started: the Mac is at its ceiling: CPU 93% over 2 s at or over 90%
+// (0 awake sessions, 28.2 GB free, load 12)" (ini-o9dy). Free memory is over at or
 // under its floor: "6.1 GB free at or under 8 GB". A figure that could not
 // be read is never over. With none over, it gives every figure and the
 // ceiling.
@@ -173,13 +185,22 @@ func Refusal(r Reading, c Ceiling) string {
 	} else {
 		rest = append(rest, freeText(r)+" GB free")
 	}
-	if r.LoadOK && r.Load >= c.Load {
+	if r.CPUOK {
+		if r.cpuOrLoadOver(c) {
+			over = append(over, cpuText(r)+" at or over "+num(cpuLimit)+"%")
+		} else {
+			rest = append(rest, cpuText(r))
+		}
+		rest = append(rest, "load "+loadText(r))
+	} else if r.cpuOrLoadOver(c) {
 		over = append(over, "load "+loadText(r)+" at or over "+num(c.Load))
+		rest = append(rest, "CPU unreadable")
 	} else {
 		rest = append(rest, "load "+loadText(r))
 	}
 	if len(over) == 0 {
-		return "not started: the Mac is at its ceiling: " + figures(r) + "; ceiling " + ceilingFigures(c)
+		return fmt.Sprintf("not started: the Mac is at its ceiling: %s; ceiling %d / %s GB / %s",
+			strings.Join(rest, ", "), c.Sessions, num(c.FreeMemoryGB), activeLimit(r, c))
 	}
 	words := "not started: the Mac is at its ceiling: " + strings.Join(over, ", ")
 	if len(rest) > 0 {
@@ -199,8 +220,12 @@ func overShort(r Reading, c Ceiling) string {
 	if r.FreeOK && r.FreeGB <= c.FreeMemoryGB {
 		over = append(over, freeText(r)+"/"+num(c.FreeMemoryGB)+" GB free")
 	}
-	if r.LoadOK && r.Load >= c.Load {
-		over = append(over, "load "+loadText(r)+"/"+num(c.Load))
+	if r.cpuOrLoadOver(c) {
+		if r.CPUOK {
+			over = append(over, "CPU "+num(r.CPU)+"%/"+num(cpuLimit)+"%")
+		} else {
+			over = append(over, "load "+loadText(r)+"/"+num(c.Load))
+		}
 	}
 	return strings.Join(over, ", ")
 }
@@ -213,9 +238,13 @@ func overShort(r Reading, c Ceiling) string {
 // one minute under, at 14:03". Times print in their own location (the
 // readings' clock); an unread figure is "?".
 func Clearing(r Reading, c Ceiling, since, resume time.Time) string {
+	active := "load " + loadText(r) + "/" + num(c.Load)
+	if r.CPUOK {
+		active = cpuText(r) + ", limit " + num(cpuLimit) + "%"
+	}
 	return fmt.Sprintf("not started: the ceiling is clearing: every figure under since %s "+
-		"(%s/%d sessions, %s GB free over the %s GB floor, load %s/%s); starts again after one minute under, at %s",
-		since.Format("15:04"), awakeText(r), c.Sessions, freeText(r), num(c.FreeMemoryGB), loadText(r), num(c.Load),
+		"(%s/%d sessions, %s GB free over the %s GB floor, %s); starts again after one minute under, at %s",
+		since.Format("15:04"), awakeText(r), c.Sessions, freeText(r), num(c.FreeMemoryGB), active,
 		resume.Format("15:04"))
 }
 
@@ -231,20 +260,27 @@ func StatusLine(r Reading, c Ceiling) string {
 	if r.SwapOK {
 		swap = strconv.FormatFloat(r.SwapGB, 'f', 1, 64)
 	}
+	load := "load " + loadText(r)
+	if r.CPUOK {
+		load += " · " + cpuText(r)
+	}
 	free := num(c.FreeMemoryGB) + " GB"
 	if c.FreeSource != "" {
 		free += " (" + c.FreeSource + ")"
 	}
-	return fmt.Sprintf("fleet %s awake · %s GB free · swap %s GB · load %s · ceiling %d / %s / %s",
-		awakeText(r), freeText(r), swap, loadText(r), c.Sessions, free, num(c.Load))
+	return fmt.Sprintf("fleet %s awake · %s GB free · swap %s GB · %s · ceiling %d / %s / %s",
+		awakeText(r), freeText(r), swap, load, c.Sessions, free, activeLimit(r, c))
 }
 
-func figures(r Reading) string {
-	return fmt.Sprintf("%s awake sessions, %s GB free, load %s", awakeText(r), freeText(r), loadText(r))
+func cpuText(r Reading) string {
+	return fmt.Sprintf("CPU %s%% over %d s", num(r.CPU), cpuWindowSeconds)
 }
 
-func ceilingFigures(c Ceiling) string {
-	return fmt.Sprintf("%d / %s GB / %s", c.Sessions, num(c.FreeMemoryGB), num(c.Load))
+func activeLimit(r Reading, c Ceiling) string {
+	if r.CPUOK {
+		return num(cpuLimit) + "% CPU"
+	}
+	return num(c.Load)
 }
 
 func awakeText(r Reading) string {
@@ -265,7 +301,7 @@ func loadText(r Reading) string {
 	if !r.LoadOK {
 		return "?"
 	}
-	return strconv.FormatFloat(r.Load, 'f', 0, 64)
+	return num(r.Load)
 }
 
 // num prints a ceiling value without a trailing ".0": 8, 7.5.

@@ -1,11 +1,27 @@
 package machine
 
 import (
+	"context"
 	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
+
+	iexec "github.com/nmelo/initech/internal/exec"
 )
+
+// CPU averages the busy percentage of all CPUs over two one-second intervals.
+// Bound the read even at boot, before the first agent starts.
+func CPU() (float64, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := (&iexec.DefaultRunner{}).RunContext(ctx, "iostat", "-d", "-C", "-n", "0", "-w", "1", "-c", strconv.Itoa(1+cpuWindowSeconds))
+	if err != nil {
+		return 0, err
+	}
+	return parseCPUWindow(out)
+}
 
 // Load5 is the machine's 5-minute load average.
 func Load5() (float64, error) {

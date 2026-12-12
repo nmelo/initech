@@ -1293,7 +1293,7 @@ func Run(cfg Config) error {
 	// The machine ceiling reads the Mac once before the first agent starts
 	// (ini-49q): the window opens either way, and an agent the gate refuses
 	// boots parked with the words, to wake later through any wake.
-	t.stepCeiling(nil, time.Now())
+	t.stepCeiling(time.Now())
 	t.startPanelQuota(time.Now())
 	t.ceiling.last = time.Now()
 	// The strips load before the first pane spawns, so each comes up with its

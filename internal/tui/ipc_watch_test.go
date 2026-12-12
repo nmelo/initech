@@ -61,7 +61,7 @@ func watchMachine(t *testing.T) (*TUI, func(string)) {
 		if err := os.WriteFile(filepath.Join(fm.dir, machine.FileName), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		tu.stepCeiling(nil, opsT0)
+		tu.stepCeiling(opsT0)
 	}
 }
 

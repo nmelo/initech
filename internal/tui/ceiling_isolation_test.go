@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -37,13 +38,14 @@ func isolateMachineCeiling() func() {
 			totalKB:   func() (int64, error) { return 0, none },
 			swapKB:    func() (int64, error) { return 0, none },
 			load5:     func() (float64, error) { return 0, none },
+			cpu:       func() (float64, error) { return 0, none },
 			alive:     func(int) bool { return false },
 		}
 	}
 	home, err := os.MkdirTemp("", "initech-ceiling-home-")
 	if err == nil {
 		writeOpenCeiling(home)
-		rigCeilingEnv = []string{machine.DirEnv + "=" + home}
+		rigCeilingEnv = append([]string{machine.DirEnv + "=" + home}, rigCPUEnv()...)
 	}
 	return func() {
 		ceilingDefaults, quotaPath = prev, prevQuota
@@ -60,19 +62,33 @@ func writeOpenCeiling(dir string) {
 	_ = os.WriteFile(filepath.Join(dir, machine.FileName), open, 0o600)
 }
 
+// The CPU limit is fixed, so the open machine.yaml alone cannot isolate
+// a child rig from a busy Mac. Only the test child sees this iostat.
+func rigCPUEnv() []string {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	dir, err := filepath.Abs("testdata/ceiling")
+	if err != nil {
+		panic(err)
+	}
+	return []string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")}
+}
+
 // openCeilingConfigEnv points the config folder variables at home, for a
 // test that gives its child a scratch HOME on purpose (no Claude agents).
 func openCeilingConfigEnv(home string) []string {
-	return []string{"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "APPDATA=" + filepath.Join(home, "AppData", "Roaming")}
+	env := []string{"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "APPDATA=" + filepath.Join(home, "AppData", "Roaming")}
+	return append(env, rigCPUEnv()...)
 }
 
 // The package's tests never read this machine: a TUI with no reads set
 // steps a reading in which nothing is readable, and writes no fleet file.
 func TestCeilingIsolation_ATestTUIReadsNothingOfThisMachine(t *testing.T) {
 	tui := newTestTUI()
-	tui.stepCeiling(nil, time.Now())
+	tui.stepCeiling(time.Now())
 	r, _, engaged, _ := tui.ceiling.gate.Snapshot()
-	if r.AwakeOK || r.FreeOK || r.LoadOK || engaged {
+	if r.AwakeOK || r.FreeOK || r.LoadOK || r.CPUOK || engaged {
 		t.Fatalf("a test TUI read this machine: %+v engaged=%v", r, engaged)
 	}
 	if len(rigCeilingEnv) == 0 {
@@ -105,6 +121,27 @@ func TestCeilingIsolation_ARigsAgentsKeepTheRealHome(t *testing.T) {
 			if strings.HasPrefix(kv, k) {
 				t.Fatalf("rig children get %s, which their agents inherit", kv)
 			}
+		}
+	}
+}
+
+// The real command and parser against exactly the environment the rig gets.
+func TestCeilingIsolation_CPUReader(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		if _, err := defaultCeilingReads().cpu(); !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("CPU outside macOS: %v", err)
+		}
+		return
+	}
+	for _, env := range [][]string{rigCeilingEnv, openCeilingConfigEnv(t.TempDir())} {
+		t.Setenv("PATH", "")
+		for _, kv := range env {
+			if path, ok := strings.CutPrefix(kv, "PATH="); ok {
+				t.Setenv("PATH", path)
+			}
+		}
+		if cpu, err := defaultCeilingReads().cpu(); err != nil || cpu != 18.5 {
+			t.Fatalf("rig CPU = %g, %v, want 18.5%%", cpu, err)
 		}
 	}
 }

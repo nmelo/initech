@@ -131,3 +131,34 @@ func parseSwapUsage(s string) (int64, error) {
 	}
 	return int64(v), nil
 }
+
+// iostat prints a since-boot row, then one row per second. Only a complete
+// two-second window can replace load in the wake decision.
+const cpuWindowSeconds = 2
+
+func parseCPUWindow(out string) (float64, error) {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3+cpuWindowSeconds || strings.TrimSpace(lines[0]) != "cpu" ||
+		strings.Join(strings.Fields(lines[1]), " ") != "us sy id" {
+		return 0, fmt.Errorf("iostat: expected CPU header, uptime and %d intervals", cpuWindowSeconds)
+	}
+	busy := 0
+	for i, line := range lines[2:] {
+		fields := strings.Fields(line)
+		if len(fields) != 3 {
+			return 0, fmt.Errorf("iostat: incomplete CPU row %d", i+1)
+		}
+		var percent [3]int
+		for j, field := range fields {
+			n, err := strconv.Atoi(field)
+			if err != nil || n < 0 || n > 100 {
+				return 0, fmt.Errorf("iostat: invalid percentage in CPU row %d", i+1)
+			}
+			percent[j] = n
+		}
+		if i > 0 {
+			busy += 100 - percent[2] // id is the idle percentage
+		}
+	}
+	return float64(busy) / cpuWindowSeconds, nil
+}

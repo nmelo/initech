@@ -23,11 +23,11 @@ func TestRefusal_NamesTheFigureAtOrOver(t *testing.T) {
 		r    Reading
 		want string
 	}{
-		{"load", o9Reading(0, 28.2, 30), "not started: the Mac is at its ceiling: load 30 at or over 30 (0 awake sessions, 28.2 GB free)"},
+		{"load", o9Reading(0, 28.2, 30), "not started: the Mac is at its ceiling: load 30 at or over 30 (0 awake sessions, 28.2 GB free, CPU unreadable)"},
 		{"sessions", o9Reading(41, 28.2, 5), "not started: the Mac is at its ceiling: 41 awake sessions at or over 40 (28.2 GB free, load 5)"},
 		{"memory", o9Reading(3, 6.1, 5), "not started: the Mac is at its ceiling: 6.1 GB free at or under 8 GB (3 awake sessions, load 5)"},
-		{"two", o9Reading(40, 28.2, 31), "not started: the Mac is at its ceiling: 40 awake sessions at or over 40, load 31 at or over 30 (28.2 GB free)"},
-		{"all", o9Reading(40, 8, 30), "not started: the Mac is at its ceiling: 40 awake sessions at or over 40, 8.0 GB free at or under 8 GB, load 30 at or over 30"},
+		{"two", o9Reading(40, 28.2, 31), "not started: the Mac is at its ceiling: 40 awake sessions at or over 40, load 31 at or over 30 (28.2 GB free, CPU unreadable)"},
+		{"all", o9Reading(40, 8, 30), "not started: the Mac is at its ceiling: 40 awake sessions at or over 40, 8.0 GB free at or under 8 GB, load 30 at or over 30 (CPU unreadable)"},
 		{"none over (engaged, a reading under)", o9Reading(3, 28.2, 5), "not started: the Mac is at its ceiling: 3 awake sessions, 28.2 GB free, load 5; ceiling 40 / 8 GB / 30"},
 	}
 	for _, c := range cases {
