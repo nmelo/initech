@@ -1,0 +1,22 @@
+  main sandbox:workspace /work/sample                   1.3k / 256k │ [Dashboard]
+
+
+
+
+
+
+
+              ╭──────────────────────────────────────────────────────────────────────╮
+              │Reply only VIOLET. Use no tools. This is a sample message for a compo…│
+              │Part 2. Check the visible text across the whole line and keep the rep…│
+              │Part 3. Check the visible text across the whole line and keep the rep…│
+              │Part 4. Check the visible text across the whole line and keep the rep…│
+              │Part 5. Check the visible text across the whole line and keep the rep…│
+              │                                                                      │
+              ╰─ paste again or double-click to expand ──────────────────────────────╯
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ [Pasted: 6 lines]                                                                          │
+  ╰────────────────────────────────────────────────────────────── Grok 4.7 (high) · auto-review ─╯
+
+  Enter:send  │  Opt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts

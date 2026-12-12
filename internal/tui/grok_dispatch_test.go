@@ -70,6 +70,37 @@ func TestGrokDispatch(t *testing.T) {
 	}
 }
 
+// Files and heredocs keep the final newline in the paste. Grok Build
+// 1.0.92 displays it as an empty row in a literal draft, but does not
+// count it as an additional line in a folded draft.
+func TestGrokTrailingNewline(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, capture string
+	}{
+		{"five lines", grokFive + "\n", "w40h16-five-lf"},
+		{"one line", grokMessage + "\n", "w40h16-one-lf"},
+		{"wide literal", "Reply only 日本. No tools.\n", "w100h24-wide-lf"},
+		{"blank last line", grokFive + "\n\n", "w100h24-five-lf2"},
+		{"blank first line", "\n" + grokFive + "\n", "w100h24-five-leading"},
+		{"spaces on last line", grokFive + "\n  ", "w100h24-five-space"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				idle := agentCapture(t, "local-grok-w100-landed")
+				app, p, child := grokRig(t, idle)
+				child.shows = agentCapture(t, "local-grok-"+tc.capture)
+				child.after = idle
+				v := v69Send(t, app, p.name, tc.body, true)
+				synctest.Wait()
+				writes, _, _ := child.stream()
+				if !v.OK || v.Delivery != DeliveryDelivered || writes != string(bracketedBody(tc.body))+"\r" {
+					t.Fatalf("got %+v, %d Enter, want the unchanged paste and one Enter", v, child.enters.Load())
+				}
+			})
+		})
+	}
+}
+
 func TestGrokDispatchProof(t *testing.T) {
 	long := strings.ReplaceAll(grokFive, "\n", " ")
 	five := agentCapture(t, "local-grok-w40h9-five")
@@ -80,6 +111,7 @@ func TestGrokDispatchProof(t *testing.T) {
 	}{
 		{"second label", grokFive, strings.Replace(five, "[Pasted: 5 lines]                ", "[Pasted: 5 lines] [Pasted: 1 line]", 1), false},
 		{"changed line count", grokFive, strings.Replace(five, "5 lines", "4 lines", 1), false},
+		{"final newline is not a sixth line", grokFive + "\n", agentCapture(t, "local-grok-w100h24-five-lf2"), false},
 		{"extra text", grokFive, strings.Replace(five, "[Pasted:", "x[Pasted:", 1), false},
 		{"added space", "Reply only 日本 now. Use no tools.", strings.Replace(agentCapture(t, "local-grok-w100h24-cjk"), "日本", "日 本", 1), false},
 		{"missing marker", long, strings.Replace(scroll, "█", " ", 1), false},
