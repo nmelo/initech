@@ -2,7 +2,7 @@ package main
 
 import (
 	"bytes"
-	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,138 +31,114 @@ func TestSimTest_TheBoundsAreSevenAndEighteenMinutes(t *testing.T) {
 	}
 }
 
-// Real-clock waits, by exception: what hang-probe.sh measures is a wall-clock
-// silence (a log's mtime against now, checked every HANG_EVERY seconds), so its
-// tests run it at one-second settings and wait on real time.
-//
-// probeRun starts hang-probe.sh against a stand-in xcodebuild (a sleep) and
-// the log at path, quiet after one second, looking every second. It returns
-// the out file and a stop func that ends both and gives the probe's stdout.
-func probeRun(t *testing.T, log string) (string, func() string) {
-	t.Helper()
-	if runtime.GOOS != "darwin" {
-		t.Skip("hang-probe.sh reads BSD stat and sample: macOS only")
-	}
-	fake := exec.Command("sleep", "60")
-	if err := fake.Start(); err != nil {
-		t.Fatal(err)
-	}
-	out := filepath.Join(t.TempDir(), "x.log.hang")
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	probe := exec.CommandContext(ctx, "bash", filepath.Join(repoRootForWorkflows(t), "app", "scripts", "hang-probe.sh"),
-		strconv.Itoa(fake.Process.Pid), log, "FAKE-UDID", out)
-	probe.Env = append(os.Environ(), "HANG_QUIET=1", "HANG_EVERY=1", "HANG_SIMCTL=false", "HANG_DERIVED="+t.TempDir())
-	var stdout bytes.Buffer
-	probe.Stdout = &stdout
-	if err := probe.Start(); err != nil {
-		t.Fatal(err)
-	}
-	stopped := false
-	stop := func() string {
-		if !stopped {
-			stopped = true
-			_ = fake.Process.Kill()
-			_, _ = fake.Process.Wait()
-			_ = probe.Wait()
-			cancel()
-		}
-		return stdout.String()
-	}
-	t.Cleanup(func() { stop() })
-	return out, stop
+type probePoll struct {
+	written, now int64 // Unix seconds, as read by BSD stat and date
 }
 
-// writeOldLog writes body to a log whose last write was a minute ago.
-func writeOldLog(t *testing.T, body string) string {
+// probeRun feeds the real probe one log mtime and clock reading per poll.
+// With a one-second threshold, even a subsecond gap can span two integer
+// seconds. Keep the write and poll together until the test advances time.
+func probeRun(t *testing.T, body string, polls ...probePoll) (out, said string) {
 	t.Helper()
-	log := filepath.Join(t.TempDir(), "x.log")
+	if runtime.GOOS != "darwin" {
+		t.Skip("hang-probe.sh reads BSD stat: macOS only")
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "x.log")
 	if err := os.WriteFile(log, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().Add(-time.Minute)
-	if err := os.Chtimes(log, old, old); err != nil {
+	out = log + ".hang"
+
+	// The stand-in stays alive until we close its input. Its argument must
+	// never appear in the process tree.
+	fake := exec.Command("cat", "-u")
+	in, err := fake.StdinPipe()
+	if err != nil {
 		t.Fatal(err)
 	}
-	return log
-}
-
-func waitFile(path string, d time.Duration) bool {
-	deadline := time.Now().Add(d)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(path); err == nil {
-			return true
+	if err := fake.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = in.Close()
+		if err := fake.Wait(); err != nil {
+			t.Error(err)
 		}
-		time.Sleep(100 * time.Millisecond)
+	}()
+
+	// Source the script so the clock and sample stubs exist only in this
+	// shell. Reaching the next poll means the last record is fully written.
+	const drive = `
+sleep() {
+  read -r now stamp || exit 0
+  TZ=UTC touch -t "$stamp" "$log" || exit 1
+}
+date() { command date -r "$now" "$@"; }
+sample() { :; }
+source "$0"
+exit 1
+`
+	var ticks bytes.Buffer
+	for _, p := range polls {
+		fmt.Fprintln(&ticks, p.now, time.Unix(p.written, 0).UTC().Format("200601021504.05"))
 	}
-	return false
+	script := filepath.Join(repoRootForWorkflows(t), "app", "scripts", "hang-probe.sh")
+	probe := exec.Command("bash", "-c", drive, script, strconv.Itoa(fake.Process.Pid), log, "FAKE-UDID", out)
+	probe.Env = append(os.Environ(), "HANG_QUIET=1", "HANG_SIMCTL=false", "HANG_DERIVED="+dir)
+	probe.Stdin = &ticks
+	output, err := probe.CombinedOutput()
+	if err != nil {
+		t.Fatalf("hang probe: %v\n%s", err, output)
+	}
+	return out, string(output)
 }
 
-// ini-qiv AC1's instrument: a log silent right after a suite line gets one
-// record of what xcodebuild was doing: its process tree by command name, and
-// one line on the step log; a second quiet spell writes nothing more.
+// A suite log keeps moving for two polls, then misses a write. The probe
+// records it at the one-second boundary. A later poll would report 61s if
+// it overwrote the first record.
 func TestHangProbe_ASuiteGoneQuietIsRecordedOnce(t *testing.T) {
-	log := writeOldLog(t, "Test Suite 'All tests' passed at 2026-11-04 18:23:38.943.\n\t Executed 23 tests, with 0 failures (0 unexpected) in 497.542 (497.580) seconds\n")
-	out, stop := probeRun(t, log)
-	if !waitFile(out, 15*time.Second) {
-		t.Fatalf("no record after the log went quiet; probe said %q", stop())
+	const suite = "Test Suite 'All tests' passed at 2026-11-04 18:23:38.943.\n\t Executed 23 tests, with 0 failures (0 unexpected) in 497.542 (497.580) seconds\n"
+	out, said := probeRun(t, suite, probePoll{100, 100}, probePoll{101, 101}, probePoll{101, 102}, probePoll{101, 162})
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("reading hang record: %v; probe said %q", err, said)
 	}
-	time.Sleep(1500 * time.Millisecond) // the record is written whole before the line
-	b, _ := os.ReadFile(out)
 	got := string(b)
-	for _, want := range []string{"hang probe at ", "the log silent ", "## process tree under xcodebuild", "## in the device FAKE-UDID", "## newest result bundle"} {
+	for _, want := range []string{"hang probe at ", "the log silent 1s after", "## process tree under xcodebuild", "## in the device FAKE-UDID", "## newest result bundle"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("record lacks %q:\n%s", want, got)
 		}
 	}
 	var tree []string
 	for _, l := range strings.Split(got, "\n") {
-		if strings.HasSuffix(strings.TrimSpace(l), "sleep") {
+		if strings.HasSuffix(strings.TrimSpace(l), "cat") {
 			tree = append(tree, l)
 		}
 	}
 	if len(tree) != 1 {
 		t.Errorf("the tree does not name the stand-in by command alone:\n%s", got)
 	}
-	if strings.Contains(got, "sleep 60") {
+	if strings.Contains(got, "cat -u") {
 		t.Errorf("the record carries a command line:\n%s", got)
 	}
-	first, _ := os.Stat(out)
-	old := time.Now().Add(-time.Minute)
-	_ = os.Chtimes(log, old, old)
-	time.Sleep(3 * time.Second)
-	again, _ := os.Stat(out)
-	said := stop()
-	if !again.ModTime().Equal(first.ModTime()) {
-		t.Error("the record was written a second time")
-	}
-	if strings.Count(said, "xcodebuild silent ") != 1 {
-		t.Errorf("the step log line %d times, want once: %q", strings.Count(said, "xcodebuild silent "), said)
+	if strings.Count(said, "xcodebuild silent ") != 1 || !strings.Contains(said, "xcodebuild silent 1s after") {
+		t.Errorf("want one step log line at 1s, got %q", said)
 	}
 }
 
-// Feed it nothing: a log that ends mid-test, however old, and a log still
-// being written after a suite, record nothing. The test above is the twin.
 func TestHangProbe_ASlowTestOrAMovingLogRecordsNothing(t *testing.T) {
-	midTest := writeOldLog(t, "    t =    12.32s Tap \"Enter\" Button\n    t =    12.35s     Check for interrupting elements\n")
-	out, stop := probeRun(t, midTest)
-	time.Sleep(4 * time.Second)
-	if said := stop(); waitFile(out, 0) || said != "" {
-		t.Errorf("a slow test was recorded as a hang: %q", said)
+	check := func(name, body string, polls ...probePoll) {
+		t.Helper()
+		out, said := probeRun(t, body, polls...)
+		if _, err := os.Stat(out); !os.IsNotExist(err) || said != "" {
+			t.Errorf("%s: want no hang record or output, stat error %v, probe said %q", name, err, said)
+		}
 	}
-
-	moving := filepath.Join(t.TempDir(), "y.log")
-	if err := os.WriteFile(moving, []byte("Test Suite 'All tests' passed at 2026-11-04 18:23:38.943.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out2, stop2 := probeRun(t, moving)
-	for i := 0; i < 8; i++ {
-		now := time.Now()
-		_ = os.Chtimes(moving, now, now) // still being written
-		time.Sleep(500 * time.Millisecond)
-	}
-	if said := stop2(); waitFile(out2, 0) || said != "" {
-		t.Errorf("a log still moving was recorded as a hang: %q", said)
-	}
+	check("slow test", "    t =    12.32s Tap \"Enter\" Button\n    t =    12.35s     Check for interrupting elements\n",
+		probePoll{100, 160})
+	check("moving log", "Test Suite 'All tests' passed at 2026-11-04 18:23:38.943.\n",
+		probePoll{100, 100}, probePoll{101, 101}, probePoll{102, 102})
 }
 
 // sim-test.sh changes into the app folder before the tests, so the probe is
