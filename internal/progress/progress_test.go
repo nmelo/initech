@@ -131,3 +131,9 @@ func TestRender_ETFollowsDaylightTime(t *testing.T) {
 		t.Errorf("November: %q, want Mon 17:00 (EST)", got)
 	}
 }
+
+func TestCommitTime_UsesReportZone(t *testing.T) {
+	if got := CommitTime(time.Date(2026, 1, 1, 21, 7, 0, 0, time.UTC)); got != "4:07 PM" {
+		t.Errorf("as of %s", got)
+	}
+}

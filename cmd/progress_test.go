@@ -36,8 +36,9 @@ type progressFake struct {
 	bdErr     error  // bd list fails
 	origin    string // git remote get-url origin; "" fails
 	gitLog    string // git log output
-	hang      bool   // git fetch never finishes until its context ends
+	hang      bool   // git fetch returns its deadline error
 	fetched   bool
+	apiError  string
 	data      string            // absolute path of testdata/progress
 	list      string            // bd list output instead of the fixture's
 	tags      string            // git ls-remote --tags output
@@ -50,6 +51,9 @@ func (f *progressFake) RunInDir(dir, name string, args ...string) (string, error
 	f.calls = append(f.calls, dir+"|"+name+" "+strings.Join(args, " "))
 	f.mu.Unlock()
 	data := f.data
+	if name == "git" && args[0] == "-C" {
+		args = args[2:]
+	}
 	switch {
 	case name == "bd" && args[0] == "list":
 		if f.bdErr != nil {
@@ -72,7 +76,23 @@ func (f *progressFake) RunInDir(dir, name string, args ...string) (string, error
 	case name == "git" && args[0] == "ls-remote":
 		return f.tags, nil
 	case name == "gh":
-		return readFixture(data, "commits.txt")
+		if f.apiError != "" {
+			return f.apiError, errors.New("private error")
+		}
+		if strings.Contains(strings.Join(args, " "), "If-None-Match: ") {
+			return "HTTP/2.0 304 Not Modified\r\n\r\n", nil
+		}
+		lines, err := readFixture(data, "commits.txt")
+		if err != nil {
+			return "", err
+		}
+		var commits []map[string]any
+		for _, line := range strings.Split(strings.TrimSpace(lines), "\n") {
+			when, subject, _ := strings.Cut(line, " ")
+			commits = append(commits, map[string]any{"sha": strings.Repeat("a", 40), "commit": map[string]any{"committer": map[string]string{"date": when}, "message": subject}})
+		}
+		body, err := json.Marshal(commits)
+		return "HTTP/2.0 200 OK\r\nETag: \"fixture\"\r\n\r\n" + string(body), err
 	case name == "git" && args[0] == "remote":
 		if f.origin == "" {
 			return "", errors.New("no origin")
@@ -110,8 +130,10 @@ func (f *progressFake) RunContext(ctx context.Context, name string, args ...stri
 	f.fetched = true
 	f.mu.Unlock()
 	if f.hang {
-		<-ctx.Done()
-		return "", ctx.Err()
+		if _, ok := ctx.Deadline(); !ok {
+			return "", errors.New("missing fetch deadline")
+		}
+		return "", context.DeadlineExceeded
 	}
 	return "", nil
 }
@@ -133,6 +155,8 @@ func readFixture(parts ...string) (string, error) {
 // and the error.
 func runProgressFixture(t *testing.T, fake *progressFake, repos string, args ...string) (string, error) {
 	t.Helper()
+	progressCacheHome(t)
+	t.Setenv("INITECH_AGENT", "")
 	fake.data = progressTestdata
 	dir := t.TempDir()
 	cfg := "project: initech\nroot: " + dir + "\nroles:\n  - eng1\n" + repos
@@ -243,9 +267,7 @@ func TestProgress_NoBeadsBdDownOrNoRepos(t *testing.T) {
 // AC5: the agent's own clone is read after a bounded fetch; a fetch that
 // times out reads the clone as it stands, with a note, and gh is not asked.
 func TestProgress_CloneFetchTimesOutReadsTheCloneWithANote(t *testing.T) {
-	old := progressFetchTimeout
-	progressFetchTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { progressFetchTimeout = old })
+	progressCacheHome(t)
 	t.Setenv("INITECH_AGENT", "eng1")
 	fake := &progressFake{
 		origin: "git@github.com:nmelo/initech.git",
@@ -269,12 +291,8 @@ func TestProgress_CloneFetchTimesOutReadsTheCloneWithANote(t *testing.T) {
 	var out bytes.Buffer
 	c := &cobra.Command{}
 	c.SetOut(&out)
-	start := time.Now()
 	if err := runProgress(c, []string{"fx-"}); err != nil {
 		t.Fatal(err)
-	}
-	if took := time.Since(start); took > 5*time.Second {
-		t.Errorf("progress took %v with a hung fetch; the bound did not hold", took)
 	}
 	s := out.String()
 	if !strings.Contains(s, "note: fetch of origin/main timed out; commits read from the clone as it stands") {
@@ -609,7 +627,7 @@ func TestProgress_JudgesEveryKindOfWait(t *testing.T) {
 	}
 	var tagCalls, runCalls int
 	for _, c := range fake.calls {
-		if strings.Contains(c, "git ls-remote") {
+		if strings.Contains(c, "git ls-remote --tags") {
 			tagCalls++
 		}
 		if strings.Contains(c, "gh run view") {

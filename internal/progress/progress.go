@@ -141,6 +141,9 @@ var et = func() *time.Location {
 	return time.FixedZone("ET", -4*3600)
 }()
 
+// CommitTime formats the last successful commit check in the report's zone.
+func CommitTime(t time.Time) string { return t.In(et).Format("3:04 PM") }
+
 // hhmm is a time as "Sat 18:00" in ET, "-" for none.
 func hhmm(t time.Time) string {
 	if t.IsZero() {

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +13,7 @@ import (
 	iexec "github.com/nmelo/initech/internal/exec"
 	"github.com/nmelo/initech/internal/lifecycle"
 	"github.com/nmelo/initech/internal/progress"
+	"github.com/nmelo/initech/internal/repocache"
 	"github.com/nmelo/initech/internal/tui"
 	"github.com/spf13/cobra"
 )
@@ -68,12 +68,10 @@ func init() {
 	rootCmd.AddCommand(progressCmd)
 }
 
-// Seams for tests: the runner every read goes through, the clock, and the
-// bound on the clone's fetch.
+// Seams for tests: the runner every read goes through, and the clock.
 var (
-	progressRunner       iexec.Runner = &iexec.DefaultRunner{}
-	progressNow                       = time.Now
-	progressFetchTimeout              = 10 * time.Second
+	progressRunner iexec.Runner = &iexec.DefaultRunner{}
+	progressNow                 = time.Now
 )
 
 // progressExitError is a failure that ends initech progress with exit 1
@@ -173,8 +171,8 @@ func progressReport(r iexec.Runner, p *config.Project, prefix string, hours int,
 		in.Beads[i].WaitComments = in.Comments[in.Beads[i].ID]
 	}
 	since := now.Add(-time.Duration(hours) * time.Hour)
-	in.Commits, in.CommitsKnown = progressCommits(r, p, since, &in.Notes)
-	if world := newProgressWorld(r, p, &in.Notes); world != nil {
+	in.Commits, in.CommitsKnown = progressCommits(r, p, now, since, &in.Notes)
+	if world := newProgressWorld(r, p, now, &in.Notes); world != nil {
 		in.Beads = progress.JudgeAll(in.Beads, now, world)
 	} else {
 		in.Beads = progress.JudgeAll(in.Beads, now, nil)
@@ -242,100 +240,51 @@ func progressComments(r iexec.Runner, root string, beads []progress.Bead, notes 
 	return out
 }
 
-// progressCommits reads main's commits in the window for every repo in
-// initech.yaml: from the invoking agent's src clone when its origin is that
-// repo, after a bounded fetch, else from the GitHub API. known is false when
-// there is no repo to read.
-func progressCommits(r iexec.Runner, p *config.Project, since time.Time, notes *[]string) (commits []progress.Commit, known bool) {
+// progressCommits filters the shared history to the report's own window.
+func progressCommits(r iexec.Runner, p *config.Project, now, since time.Time, notes *[]string) (commits []progress.Commit, known bool) {
 	if len(p.Repos) == 0 {
 		return nil, false
 	}
-	clone := ""
-	if agent := os.Getenv("INITECH_AGENT"); agent != "" {
-		if d := filepath.Join(p.Root, agent, "src"); isDir(d) {
-			clone = d
+	run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if cr, ok := r.(contextRunner); ok {
+			out, err := cr.RunContext(ctx, name, args...)
+			return []byte(out), err
 		}
+		out, err := r.Run(name, args...)
+		return []byte(out), err
 	}
-	read := 0
+	product, ok := p.ProductRepoDir()
+	if !ok {
+		product = ""
+	}
+	src := repocache.LocalSources(p.Root, p.Roles, product)
 	for _, repo := range p.Repos {
-		slug := repoSlug(repo.URL)
-		if clone != "" {
-			if origin, err := r.RunInDir(clone, "git", "remote", "get-url", "origin"); err == nil && slug != "" && repoSlug(strings.TrimSpace(origin)) == slug {
-				if note := progressFetch(r, clone); note != "" {
-					*notes = append(*notes, note)
-				}
-				out, err := r.RunInDir(clone, "git", "log", "origin/main", "--since="+since.Format(time.RFC3339), "--format=%cI%x09%s")
-				if err == nil {
-					commits = append(commits, parseCommits(out, "\t")...)
-					read++
-					continue
-				}
+		src.Slug, src.URL = repoSlug(repo.URL), repo.URL
+		if src.Slug == "" {
+			*notes = append(*notes, "commits not read: cannot tell the GitHub owner/repo")
+			continue
+		}
+		h, asOf, note, err := repocache.Read(context.Background(), run, src, now, since)
+		switch {
+		case err == repocache.ErrShortWindow:
+			*notes = append(*notes, "commits not read for "+src.Slug+": older window not yet available")
+			continue
+		case err != nil && asOf.IsZero():
+			*notes = append(*notes, "commits not read for "+src.Slug)
+			continue
+		case err != nil:
+			*notes = append(*notes, src.Slug+": commits as of "+progress.CommitTime(asOf))
+		case note != "":
+			*notes = append(*notes, note)
+		}
+		known = true
+		for _, c := range h.Commits {
+			if !c.When.Before(since.Truncate(time.Second)) {
+				commits = append(commits, c)
 			}
 		}
-		if slug == "" {
-			*notes = append(*notes, fmt.Sprintf("commits not read for %s: cannot tell its GitHub owner/repo", repo.URL))
-			continue
-		}
-		out, err := r.Run("gh", "api", fmt.Sprintf("repos/%s/commits?sha=main&since=%s&per_page=100", slug, since.Format("2006-01-02T15:04:05Z")),
-			"--paginate", "--jq", `.[] | .commit.committer.date + " " + (.commit.message | split("\n")[0])`)
-		if err != nil {
-			*notes = append(*notes, fmt.Sprintf("commits not read for %s: %s", slug, firstLine(err.Error())))
-			continue
-		}
-		commits = append(commits, parseCommits(out, " ")...)
-		read++
 	}
-	return commits, read > 0
-}
-
-// progressFetch fetches origin/main into the clone, bounded by
-// progressFetchTimeout; it returns a note when the fetch did not finish.
-func progressFetch(r iexec.Runner, clone string) string {
-	timedOut := "fetch of origin/main timed out; commits read from the clone as it stands"
-	if cr, ok := r.(contextRunner); ok {
-		ctx, cancel := context.WithTimeout(context.Background(), progressFetchTimeout)
-		defer cancel()
-		_, err := cr.RunContext(ctx, "git", "-C", clone, "fetch", "-q", "origin", "main")
-		if ctx.Err() != nil {
-			return timedOut
-		}
-		if err != nil {
-			return "fetch of origin/main failed; commits read from the clone as it stands"
-		}
-		return ""
-	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := r.RunInDir(clone, "git", "fetch", "-q", "origin", "main")
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			return "fetch of origin/main failed; commits read from the clone as it stands"
-		}
-		return ""
-	case <-time.After(progressFetchTimeout):
-		return timedOut
-	}
-}
-
-// parseCommits reads "<time><sep><subject>" lines.
-func parseCommits(out, sep string) []progress.Commit {
-	var cs []progress.Commit
-	for _, ln := range strings.Split(out, "\n") {
-		ln = strings.TrimSpace(ln)
-		d, subj, ok := strings.Cut(ln, sep)
-		if !ok {
-			continue
-		}
-		t, err := time.Parse(time.RFC3339, d)
-		if err != nil {
-			continue
-		}
-		cs = append(cs, progress.Commit{When: t, Subject: subj})
-	}
-	return cs
+	return commits, known
 }
 
 // repoSlug is "owner/repo" from a repos.url in any of the forms initech.yaml
@@ -387,11 +336,6 @@ func progressPanes(p *config.Project) (map[string]string, map[string]time.Durati
 		}
 	}
 	return out, idle, true
-}
-
-func isDir(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.IsDir()
 }
 
 func firstLine(s string) string {

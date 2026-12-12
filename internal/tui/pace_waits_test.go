@@ -27,6 +27,7 @@ type waitsRig struct {
 
 func waitsTUI(t *testing.T, r *waitsRig) (*TUI, *lineRecorder) {
 	t.Helper()
+	isolateRepoCache(t)
 	origL, origC, origT, origG, origH, origB := bdListBeads, bdStatusCustom, gitTagExists, ghRunStatus, projectHasBeads, bdBeadComments
 	t.Cleanup(func() {
 		bdListBeads, bdStatusCustom, gitTagExists, ghRunStatus, projectHasBeads, bdBeadComments = origL, origC, origT, origG, origH, origB
@@ -86,16 +87,24 @@ func TestWaits_ADependencyGoesOverAndSuperHearsOnce(t *testing.T) {
 	}
 }
 
-// AC2: a tag is asked at most once a minute, a run the same, none once
+func isolateRepoCache(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, key := range []string{"HOME", "LocalAppData", "XDG_CACHE_HOME"} {
+		t.Setenv(key, dir)
+	}
+}
+
+// AC2: a tag once a minute, a run once in three minutes, none once
 // final, none for a bead not waiting; AC1 the tag and run go over.
-func TestWaits_TagsAndRunsAreAskedOnceAMinuteAndNeverOnceFinal(t *testing.T) {
+func TestWaits_RunsAreSharedForThreeMinutesAndNeverAskedOnceFinal(t *testing.T) {
 	r := &waitsRig{
 		beads: []bdBead{waitOn("ini-w.2", "tag:v9"), waitOn("ini-w.3", "run:42"),
 			{ID: "ini-w.4", Status: "in_progress", Metadata: json.RawMessage(`{"wait_on":"tag:v9"}`)}},
 		tags: map[string]bool{}, runs: map[string]string{"42": "in_progress"},
 	}
 	tui, rec := waitsTUI(t, r)
-	t0 := time.Now()
+	t0 := time.Date(2026, 10, 31, 22, 0, 0, 0, time.UTC)
 	for i := 0; i < 6; i++ { // a minute of polls, ten seconds apart
 		tui.pollBeadsOnce(t0.Add(time.Duration(i) * beadPollInterval))
 	}
@@ -104,16 +113,22 @@ func TestWaits_TagsAndRunsAreAskedOnceAMinuteAndNeverOnceFinal(t *testing.T) {
 	}
 	r.tags["v9"], r.runs["42"] = true, "completed"
 	tui.pollBeadsOnce(t0.Add(61 * time.Second))
-	if !tui.paceWaits["ini-w.2"].Over || !tui.paceWaits["ini-w.3"].Over {
+	if !tui.paceWaits["ini-w.2"].Over || tui.paceWaits["ini-w.3"].Over || r.runCalls.Load() != 1 {
 		t.Fatalf("after a minute: %+v", tui.paceWaits)
 	}
+	tui.pollBeadsOnce(t0.Add(180 * time.Second))
+	if !tui.paceWaits["ini-w.3"].Over {
+		t.Fatal("run was not checked after 180 seconds")
+	}
 	for i := 0; i < 10; i++ {
-		tui.pollBeadsOnce(t0.Add(time.Duration(70+i*60) * time.Second))
+		tui.pollBeadsOnce(t0.Add(time.Duration(190+i*60) * time.Second))
 	}
 	if r.tagCalls.Load() != 2 || r.runCalls.Load() != 2 {
 		t.Errorf("once final: tag %d run %d calls, want no more than 2 each", r.tagCalls.Load(), r.runCalls.Load())
 	}
-	if got := rec.waitFor(2); len(got) != 2 {
+	<-rec.seen
+	<-rec.seen
+	if got := rec.all(); len(got) != 2 {
 		t.Errorf("lines %q, want one per bead", got)
 	}
 }

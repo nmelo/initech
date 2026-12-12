@@ -2,8 +2,8 @@ package tui
 
 // pace_waits.go judges each waiting bead's wait inside the bead poll window 1
 // already runs: a wait on another bead or a date from the poll's own list and
-// the clock, a tag with git ls-remote and a run with gh run view, each asked at
-// most once a minute per target and only for a bead in waiting. When a wait is
+// the clock, a tag with git ls-remote once a minute and a run through the
+// shared 180-second cache, only for a bead in waiting. When a wait is
 // over, super hears one line, once per bead and target.
 
 import (
@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nmelo/initech/internal/progress"
+	"github.com/nmelo/initech/internal/repocache"
 )
 
 // paceWaitEvery is the least time between two questions about one target.
@@ -103,8 +104,9 @@ func (w paceWorld) RunCompleted(id string) (bool, bool, error) {
 		return false, true, fmt.Errorf("no GitHub repo in initech.yaml")
 	}
 	return w.ask("run:"+id, func(ctx context.Context) (bool, bool, error) {
-		st, exists, err := ghRunStatus(ctx, w.slug, id)
-		return st == "completed", exists, err
+		return repocache.RunCompleted(w.slug, id, w.now, func() (string, bool, error) {
+			return ghRunStatus(ctx, w.slug, id)
+		})
 	})
 }
 
