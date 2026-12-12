@@ -32,14 +32,14 @@ var osGetpid = os.Getpid
 // ceilingReads are the machine reads a gate step makes. Package defaults in
 // production; tests stand in for every one.
 type ceilingReads struct {
-	dir       func() (string, error)  // the machine folder (machine.Dir)
-	procTable func() (string, error)  // ps output, for the awake count
-	freeKB    func() (int64, error)   // reclaimable memory in KB
-	totalKB   func() (int64, error)   // total memory in KB
-	swapKB    func() (int64, error)   // swap in use in KB
-	load5     func() (float64, error) // the 5-minute load
-	cpu       func() (float64, error) // mean CPU use on macOS
-	alive     func(pid int) bool      // whether another rig's window 1 runs
+	dir       func() (string, error)                              // the machine folder (machine.Dir)
+	procTable func(*processSampler, time.Time) (*procTree, error) // shared tree for the awake count
+	freeKB    func() (int64, error)                               // reclaimable memory in KB
+	totalKB   func() (int64, error)                               // total memory in KB
+	swapKB    func() (int64, error)                               // swap in use in KB
+	load5     func() (float64, error)                             // the 5-minute load
+	cpu       func() (float64, error)                             // mean CPU use on macOS
+	alive     func(pid int) bool                                  // whether another rig's window 1 runs
 }
 
 // ceilingDefaults makes the reads a TUI uses when none were set. The
@@ -50,7 +50,7 @@ var ceilingDefaults = defaultCeilingReads
 func defaultCeilingReads() ceilingReads {
 	return ceilingReads{
 		dir:       machine.Dir,
-		procTable: readProcTable,
+		procTable: (*processSampler).sample,
 		freeKB:    machine.ReclaimableKB,
 		totalKB:   machine.TotalKB,
 		swapKB:    machine.SwapUsedKB,
@@ -162,15 +162,21 @@ func (c *ceilingState) noteUnreadable(what string, err error) {
 	LogWarn("ceiling", "a machine number is unreadable; the ceiling does not engage on it", "number", what, "err", err)
 }
 
-// localSightings reads every local pane's pid and state. Main loop only.
-func (t *TUI) localSightings() []paneSighting {
+// localSightings also gives the earliest usable sample. A list from the
+// last monitor round can predate a pane woken during the CPU read.
+func (t *TUI) localSightings() ([]paneSighting, time.Time) {
 	var out []paneSighting
+	since := time.Now().Add(-memoryPollInterval)
 	for _, pv := range t.panes {
 		if p, ok := pv.(*Pane); ok {
-			out = append(out, paneSighting{pid: p.pid, alive: p.IsAlive(), suspended: p.IsSuspended()})
+			s := paneSighting{pid: p.pid, alive: p.IsAlive(), suspended: p.IsSuspended()}
+			out = append(out, s)
+			if s.alive && !s.suspended && p.startedAt.After(since) {
+				since = p.startedAt
+			}
 		}
 	}
-	return out
+	return out, since
 }
 
 // rigName is this rig's name for its fleet file.
@@ -231,13 +237,14 @@ func (t *TUI) stepCeiling(now time.Time) (engaged, cleared bool) {
 	// Count after the CPU window. Step resets admissions, so the count must
 	// include panes that woke during the sample. Only main reads the panes.
 	var sightings []paneSighting
-	if !t.runOnMain(func() { sightings = t.localSightings() }) {
+	var since time.Time
+	if !t.runOnMain(func() { sightings, since = t.localSightings() }) {
 		return false, false
 	}
-	out, err := reads.procTable()
+	tree, err := reads.procTable(&t.processes, since)
 	c.noteUnreadable("process table", err)
 	if err == nil {
-		own := countAwake(parseProcTable(out, now), sightings)
+		own := countAwake(tree, sightings)
 		r.Awake, r.AwakeOK = own, true
 		if dirErr == nil {
 			exclude := ""

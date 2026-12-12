@@ -2,8 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -12,21 +10,24 @@ import (
 
 // Top modal box dimensions.
 const (
-	topBoxW = 100
-	topBoxH = 30
+	topBoxW            = 100
+	topBoxH            = 30
+	topRefreshInterval = 2 * time.Second
 )
 
-// refreshTopData queries ps for each pane and caches the result.
+// refreshTopData builds the visible rows immediately, even on first open.
+// A slow process read never holds up drawing or selection.
 //
 // The cached rows are what the modal draws, so t.top.selected indexes this
 // snapshot — not the live t.panes. Every rebuild re-anchors the highlight to
 // the agent it was on by identity rather than by position, so a removal above
 // the selection cannot slide the highlight onto a different agent (ini-6gjg).
 func (t *TUI) refreshTopData() {
-	if time.Since(t.top.cacheTime) < 2*time.Second && len(t.top.data) > 0 {
+	if time.Since(t.top.cacheTime) < topRefreshInterval && len(t.top.data) > 0 {
 		return
 	}
 	prevKey := t.topSelectedKey()
+	local := false
 	entries := make([]topEntry, len(t.panes))
 	for i, pv := range t.panes {
 		pk := agentKey(pv)
@@ -43,15 +44,7 @@ func (t *TUI) refreshTopData() {
 			e.Command = strings.Join(lp.cfg.Command, " ")
 			if lp.pid > 0 {
 				e.PID = lp.pid
-				e.RSS = processTreeRSS(lp.pid)
-				out, err := exec.Command("ps", "-o", "comm=", "-p",
-					fmt.Sprintf("%d", e.PID)).Output()
-				if err == nil {
-					comm := strings.TrimSpace(string(out))
-					if comm != "" {
-						e.Comm = filepath.Base(comm)
-					}
-				}
+				local = true
 			}
 		}
 		entries[i] = e
@@ -59,6 +52,45 @@ func (t *TUI) refreshTopData() {
 	t.top.data = entries
 	t.top.cacheTime = time.Now()
 	t.topResync(prevKey)
+
+	if !local {
+		return
+	}
+	last := t.processes.latest.Load()
+	if last != nil {
+		t.top.applyProcesses(last)
+		if time.Since(last.taken) < topRefreshInterval {
+			t.top.cacheTime = last.taken
+			return
+		}
+	}
+	if t.top.reading {
+		return
+	}
+	t.top.reading = true
+	t.safeGo(func() {
+		tree, err := t.processes.sample(time.Now().Add(-topRefreshInterval))
+		if err != nil {
+			LogWarn("top", "keeping previous figures after process list failure", "err", err)
+		}
+		t.runOnMain(func() {
+			t.top.reading = false
+			if err == nil && t.top.active && !t.top.cacheTime.IsZero() {
+				t.top.cacheTime = tree.taken
+				t.top.applyProcesses(tree)
+			}
+		})
+	})
+}
+
+// A pane may have moved or been replaced during the read. Fill only the
+// process columns of the current rows, looked up by their own PIDs.
+func (m *topModal) applyProcesses(tree *procTree) {
+	for i := range m.data {
+		e := &m.data[i]
+		e.RSS = tree.maxRSS(e.PID)
+		e.Comm = tree.byPID[e.PID].comm
+	}
 }
 
 // topSelectedKey returns the identity of the agent on the highlighted row —

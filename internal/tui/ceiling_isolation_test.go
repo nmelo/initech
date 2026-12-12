@@ -33,7 +33,7 @@ func isolateMachineCeiling() func() {
 	ceilingDefaults = func() ceilingReads {
 		return ceilingReads{
 			dir:       func() (string, error) { return "", none },
-			procTable: func() (string, error) { return "", none },
+			procTable: func(*processSampler, time.Time) (*procTree, error) { return nil, none },
 			freeKB:    func() (int64, error) { return 0, none },
 			totalKB:   func() (int64, error) { return 0, none },
 			swapKB:    func() (int64, error) { return 0, none },

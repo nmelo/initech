@@ -46,10 +46,10 @@ func (f *fakeMachine) set(load float64) {
 func (f *fakeMachine) reads() *ceilingReads {
 	return &ceilingReads{
 		dir: func() (string, error) { return f.dir, nil },
-		procTable: func() (string, error) {
+		procTable: func(*processSampler, time.Time) (*procTree, error) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			return f.ps, f.psErr
+			return parseProcTable(f.ps, time.Time{}), f.psErr
 		},
 		freeKB: func() (int64, error) {
 			f.mu.Lock()
@@ -452,7 +452,7 @@ func TestCeiling_NothingReadableNeverEngagesIt(t *testing.T) {
 	tui := newTestTUI()
 	tui.ceiling.reads = &ceilingReads{
 		dir:       func() (string, error) { return "", bad },
-		procTable: func() (string, error) { return "", bad },
+		procTable: func(*processSampler, time.Time) (*procTree, error) { return nil, bad },
 		freeKB:    func() (int64, error) { return 0, bad },
 		totalKB:   func() (int64, error) { return 0, bad },
 		swapKB:    func() (int64, error) { return 0, bad },

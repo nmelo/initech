@@ -29,6 +29,19 @@ func TestPressureThreshold_Custom(t *testing.T) {
 
 // ── Memory monitor tests ────────────────────────────────────────────
 
+// Exercise the monitor through its batch entry point even for a single pane.
+func pollPaneRSS(pid int) int64 {
+	p := &Pane{pid: pid}
+	newTestTUI(p).pollAllRSS()
+	return p.MemoryRSS()
+}
+
+// The single-process checks and benchmark each take one complete sample.
+func processTreeRSS(pid int) int64 {
+	tree, _ := readResourceTree()
+	return tree.maxRSS(pid)
+}
+
 func TestPollPaneRSS_InvalidPID(t *testing.T) {
 	if rss := pollPaneRSS(0); rss != 0 {
 		t.Errorf("pollPaneRSS(0) = %d, want 0", rss)

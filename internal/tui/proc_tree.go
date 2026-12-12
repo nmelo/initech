@@ -21,7 +21,7 @@ import (
 // children (MCP servers, caffeinate) are not shells. An exiting process is
 // listed as "(zsh)".
 //
-// Only what each process IS is kept -- a shell, claude, or neither -- never
+// The background sampler keeps only the classification -- never
 // its name: on macOS a name can carry a rewritten argv, and nothing here may
 // print another process's command line.
 
@@ -31,6 +31,9 @@ type procEntry struct {
 	start     time.Time
 	shell     bool // a shell (zsh, bash, sh, ...) that is not exiting
 	claude    bool // Claude Code itself
+	// Only the resource sample includes these two fields.
+	rssKB int64
+	comm  string // executable basename for top
 }
 
 // procTree is one sample of the machine's process table.

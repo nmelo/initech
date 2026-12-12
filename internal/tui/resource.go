@@ -12,11 +12,8 @@ package tui
 import (
 	"errors"
 	"fmt"
-	"os/exec"
 	"slices"
 	"sort"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -43,6 +40,8 @@ func (t *TUI) PressureThreshold() int {
 
 // ── Memory monitor ──────────────────────────────────────────────────
 
+const memoryPollInterval = 10 * time.Second
+
 // startMemoryMonitor launches a goroutine that polls RSS per agent and system
 // available memory every 10 seconds. Only called when autoSuspend is true.
 func (t *TUI) startMemoryMonitor() {
@@ -64,7 +63,7 @@ func (t *TUI) startMemoryMonitor() {
 // and polls each pane's RSS plus system available memory, then evaluates the
 // suspend policy.
 func (t *TUI) memoryMonitorLoop() {
-	ticker := time.NewTicker(10 * time.Second)
+	ticker := time.NewTicker(memoryPollInterval)
 	defer ticker.Stop()
 
 	// Do an initial poll immediately rather than waiting 10s.
@@ -91,19 +90,26 @@ func (t *TUI) pollAllRSS() {
 	}
 	var snaps []paneSnap
 
-	t.runOnMain(func() {
+	if !t.runOnMain(func() {
 		snaps = make([]paneSnap, 0, len(t.panes))
 		for _, pv := range t.panes {
-			if p, ok := pv.(*Pane); ok {
+			if p, ok := pv.(*Pane); ok && p.pid > 0 {
 				snaps = append(snaps, paneSnap{pane: p, pid: p.pid})
 			}
 		}
-	})
+	}) {
+		return
+	}
 
-	// Poll each pane's RSS outside the main goroutine (ps is blocking I/O).
-	for _, s := range snaps {
-		rss := pollPaneRSS(s.pid)
-		s.pane.setMemoryRSS(rss)
+	if len(snaps) > 0 {
+		tree, err := t.processes.sample(time.Time{})
+		if err != nil {
+			LogWarn("resource", "keeping previous pane memory after process list failure", "err", err)
+		} else {
+			for _, s := range snaps {
+				s.pane.setMemoryRSS(tree.maxRSS(s.pid))
+			}
+		}
 	}
 
 	// Poll system available memory.
@@ -379,68 +385,6 @@ func formatRSSHuman(kb int64) string {
 		return fmt.Sprintf("%.0f MB", float64(kb)/1024)
 	}
 	return fmt.Sprintf("%d KB", kb)
-}
-
-// pollPaneRSS returns the total RSS of a process and all its descendants in
-// kilobytes. This is necessary because the pane's stored PID is the shell
-// wrapper (/bin/sh), not the actual Claude process which is 2-3 levels deep:
-//
-//	/bin/sh (2MB) -> node/ccs (75MB) -> claude (500-900MB)
-//
-// Reading only the shell PID would report ~2MB instead of the real ~600-900MB.
-func pollPaneRSS(pid int) int64 {
-	return processTreeRSS(pid)
-}
-
-// processTreeRSS returns the RSS of the largest process in the tree rooted at
-// pid. Uses a single `ps -eo pid,ppid,rss` call and builds the tree in memory.
-// Returns the max RSS of any single descendant rather than the sum, because
-// summing double-counts shared library pages mapped into every process. The
-// largest descendant is typically the actual Claude binary which holds the bulk
-// of the unique memory. This aligns with Activity Monitor's "Memory" column
-// (physical footprint) much better than the raw RSS sum.
-func processTreeRSS(pid int) int64 {
-	if pid <= 0 {
-		return 0
-	}
-
-	// Single syscall: get pid, ppid, rss for all processes.
-	out, err := exec.Command("ps", "-eo", "pid=,ppid=,rss=").Output()
-	if err != nil {
-		return 0
-	}
-
-	// Parse into a parent-to-children map and a pid-to-rss map.
-	children := make(map[int][]int)
-	rssMap := make(map[int]int64)
-
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			continue
-		}
-		p, err1 := strconv.Atoi(fields[0])
-		pp, err2 := strconv.Atoi(fields[1])
-		rss, err3 := strconv.ParseInt(fields[2], 10, 64)
-		if err1 != nil || err2 != nil || err3 != nil {
-			continue
-		}
-		children[pp] = append(children[pp], p)
-		rssMap[p] = rss
-	}
-
-	// Walk the tree, find the single process with the highest RSS.
-	var maxRSS int64
-	stack := []int{pid}
-	for len(stack) > 0 {
-		cur := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if rssMap[cur] > maxRSS {
-			maxRSS = rssMap[cur]
-		}
-		stack = append(stack, children[cur]...)
-	}
-	return maxRSS
 }
 
 // ── Message queue for suspended panes ───────────────────────────────

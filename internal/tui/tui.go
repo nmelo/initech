@@ -75,6 +75,7 @@ type topModal struct {
 	selected     int
 	scrollOffset int
 	data         []topEntry
+	reading      bool // a process sample for top is in flight
 	cacheTime    time.Time
 }
 
@@ -225,7 +226,8 @@ type TUI struct {
 	rig rigNumbersState
 	// ceiling is the machine ceiling (ini-49q): the gate every start and
 	// wake asks, stepped once a minute.
-	ceiling ceilingState
+	ceiling   ceilingState
+	processes processSampler
 	// The waits (ini-agq): each waiting bead's judged wait (main loop), the
 	// lines already sent to super by bead and target (main loop), and the
 	// answers about tags and runs (the poll goroutine's alone).
