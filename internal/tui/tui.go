@@ -539,10 +539,10 @@ type TUI struct {
 	// too-tall height is said once.
 	panelRowsWarned int
 
-	// Live Mode: persistent engine for anti-thrashing across render frames.
-	// Nil when not in live mode. Created by cmdLive/Alt+5, destroyed on mode switch.
-	liveEngine   *LiveEngine
-	lastLiveTick time.Time // Throttles live-mode applyLayout to 1-second cadence.
+	// A split keeps the Live engine dormant until its layout is restored.
+	liveEngine     *LiveEngine
+	livePinsPlaced bool      // True after the first frame of this visit to Live.
+	lastLiveTick   time.Time // Throttles live-mode applyLayout to 1-second cadence.
 
 	// Option+F focus split (ini-vtki). Non-nil while the split is active via
 	// Option+F specifically; holds what to restore on toggle-off. See
@@ -650,6 +650,12 @@ func (t *TUI) applyLayout() {
 	// Exclude manually hidden panes so the engine only scores and assigns
 	// agents that the operator wants visible. Hidden means hidden.
 	if t.layoutState.Mode == LayoutLive && t.liveEngine != nil {
+		// Place pins before the first tick reads them. A saved split can
+		// start with a Live engine underneath without entering Live yet.
+		if !t.livePinsPlaced {
+			t.livePinsPlaced = true
+			t.placePastGridPins()
+		}
 		// The live rotation's universe is THIS WINDOW'S panes (assignment-
 		// aware, ini-xq4r AC 3), minus hidden. Feeding t.panes rotated agents
 		// that had moved to another window; worse, a PIN for a departed agent
@@ -669,6 +675,8 @@ func (t *TUI) applyLayout() {
 			t.layoutState.LiveSlots = t.liveEngine.Tick(livePanes, time.Now())
 		}
 		t.onLiveSwap(prev, t.liveEngine.Slots)
+	} else {
+		t.livePinsPlaced = false
 	}
 
 	// Live focus split (ini-92wm): refresh its right grid from the same
@@ -748,6 +756,7 @@ func (t *TUI) applyLayout() {
 // `:live CxR` dimensions). In LiveAuto mode, starts with zero slots
 // since TickAuto manages the slot list dynamically.
 func (t *TUI) initLiveEngine(numSlots int) {
+	t.livePinsPlaced = false // A new Live grid can replace another directly.
 	var roles []string
 	if t.project != nil {
 		roles = t.project.Roles
