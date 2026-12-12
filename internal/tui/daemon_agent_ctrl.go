@@ -623,6 +623,7 @@ func (d *Daemon) removePane(name string) {
 	delete(d.multiSinks, name)
 	d.panesMu.Unlock()
 	if p != nil {
+		p.endRemovedSubmit()
 		p.Close()
 	}
 	if d.strips != nil {

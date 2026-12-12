@@ -98,18 +98,12 @@ func TestSettlePendingSubmit_SupersedesOneWhoseBodyIsGone(t *testing.T) {
 	p.emu.Write([]byte("\x1b[2J\x1b[H❯ "))
 	p.pendingSubmit = newPendingSubmit(cg8yBody, "bracketed", "")
 	p.settlePendingSubmit()
-	select {
-	case b := <-submits:
-		t.Fatalf("pressed %q for a body that is not in the composer", b)
-	case <-time.After(150 * time.Millisecond):
+	if keys := (&e1Rig{p: p, submits: submits}).keys(t); strings.ContainsAny(keys, "\r\n") {
+		t.Fatalf("pressed %q for a body that is not in the composer", keys)
 	}
-	select {
-	case ev := <-events:
-		if !strings.HasPrefix(ev.Detail, undeliveredSubmitPrefix) || !strings.Contains(ev.Detail, "superseded") {
-			t.Fatalf("event %q, want NOT delivered naming superseded", ev.Detail)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("a superseded withhold left no fate")
+	ev := <-events
+	if !strings.HasPrefix(ev.Detail, notSubmittedPrefix) || !strings.Contains(ev.Detail, "superseded") {
+		t.Fatalf("event %q, want not submitted naming superseded", ev.Detail)
 	}
 	if p.pendingSubmit != nil {
 		t.Fatal("pending submit survived its fate")

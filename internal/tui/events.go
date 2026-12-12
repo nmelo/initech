@@ -104,9 +104,8 @@ type AgentEvent struct {
 	BeadID string    // Relevant bead ID (empty if N/A).
 	Detail string    // Human-readable description.
 	Time   time.Time // When the event was detected.
-	// From and ToSender: a withheld message that ended not delivered
-	// (ini-hkxn) names its sender and the one line window 1 says to them.
-	// Empty on every other event.
+	// From and ToSender identify the sender and the one outcome line
+	// window 1 owes them when a withheld submit ends.
 	From     string
 	ToSender string
 	// Receipt is a receipt's change (ini-yjcy): onReceipt is told, and
@@ -166,6 +165,7 @@ func (t *TUI) handleAgentEvent(ev AgentEvent) {
 	// and that line fails in turn (north, 10:27: three in five seconds).
 	if ev.From != "" && ev.ToSender != "" {
 		if t.tellSenderPane(ev.From) == ev.Pane {
+			t.tellSender(operatorSender, ev.ToSender)
 			LogInfo("inject", "not-delivered notice not sent: it would go to the pane that failed", "pane", ev.Pane, "from", ev.From)
 		} else {
 			t.tellSender(ev.From, ev.ToSender)

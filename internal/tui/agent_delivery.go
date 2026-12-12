@@ -432,6 +432,9 @@ func (p *Pane) withdrawReceipt(id, from string) (string, error) {
 	case ReceiptWithdrawn:
 		return "", fmt.Errorf("receipt %s was already withdrawn", id)
 	case ReceiptDropped:
+		if r.Kind == "withheld" {
+			return "", fmt.Errorf("not submitted by initech: %s, nothing to withdraw", r.Why)
+		}
 		return "", fmt.Errorf("not delivered: the release was refused (%s), nothing to withdraw", r.Why)
 	case ReceiptHeld:
 		return "", fmt.Errorf("receipt %s is being released, cannot withdraw", id)

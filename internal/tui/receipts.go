@@ -12,8 +12,8 @@ import (
 // Receipts (ini-yjcy, watches seam S4): every send that ends in a hold mints
 // a receipt and prints it at the end of its held line, whatever held it
 // (do-not-disturb, the wake queue of a suspended pane, the machine ceiling, a
-// dialog, --after, a pane not reading input). A delivered, unconfirmed,
-// unchecked or refused send gets none: the sender already has its answer.
+// dialog, --after, a pane not reading input). A withheld Enter also has a receipt. It stays
+// held until the Enter is sent or the watch reports why it was not.
 //
 // The book is one per process, so a pane replaced by a restart or a resume
 // shares it with its successor, and a receipt survives the swap. A message

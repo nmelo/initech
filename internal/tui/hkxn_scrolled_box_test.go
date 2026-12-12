@@ -85,7 +85,11 @@ func TestScrolledBox326_TheBeltLetsTheEnterGo(t *testing.T) {
 		rows, width := hkxnRows(t, f.file)
 		p, _, _ := proofPaneSized(t, width, len(rows))
 		paintRows(t, p, rows)
-		ps := newPendingSubmit("a long body whose tail is in the box", "bracketed", "")
+		box, ok := scrolledBoxRows(rows)
+		if !ok {
+			t.Fatalf("missing scrolled fixture %s", f.file)
+		}
+		ps := newPendingSubmit("the hidden beginning "+strings.Join(box, ""), "bracketed", "")
 		if accepted, last := composerAcceptedBody(p, "", ps); !accepted {
 			t.Errorf("%s: the belt withheld a body sitting in the scrolled box (last polled %q)", f.file, last)
 		}

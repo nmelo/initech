@@ -319,6 +319,7 @@ type Pane struct {
 	attnScreen            bool              // The tick's snapshot showed a dialog or banner (ini-7w4).
 	promptNotice          promptNoticeState // The open blocking prompt and whether super was told (ini-6if).
 	eventCh               chan<- AgentEvent // Emits detected semantic events to the TUI. May be nil.
+	eventQuit             <-chan struct{}   // Ends a sender report waiting for room in the TUI.
 	safeGo                func(func())      // Launches a goroutine with panic recovery. Set by TUI after creation.
 	goWg                  sync.WaitGroup    // Tracks goroutines launched by Start(). Wait in Close().
 	sessionDesc           string            // Session description extracted from cursor row.

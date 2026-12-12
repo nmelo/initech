@@ -95,7 +95,8 @@ func TestSendVerdict_AWithheldSubmitAnswersCouldNotConfirm(t *testing.T) {
 		f := &pkinFake{body: nma5Body, shows: "❯ ", after: "❯ ", takes: func(int) bool { return true }}
 		tui, p := v69Rig(t, f)
 		resp := v69Send(t, tui, "eng2", nma5Body, true)
-		if !resp.OK || resp.Delivery != DeliveryUnconfirmed || resp.Data != withheldVerdictReason {
+		words, id := SplitReceipt(resp.Data)
+		if !resp.OK || resp.Delivery != DeliveryUnconfirmed || words != withheldVerdictReason || id == "" || p.book().state(p.name, id).State != ReceiptHeld {
 			t.Fatalf("reply %+v, want OK, unconfirmed, the withheld reason", resp)
 		}
 		if n := f.enters.Load(); n != 0 {

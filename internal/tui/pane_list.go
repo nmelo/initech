@@ -27,20 +27,29 @@ func (t *TUI) replacePane(i int, np PaneView) {
 		old.pendingSubmit = nil
 		old.mu.Unlock()
 		if ps != nil {
+			// A fresh pane cannot tell us about keys typed into its
+			// predecessor. Check the predecessor before moving the watch.
+			edited := !ps.fromUnknown && old.operatorKeys.Load() != ps.keysBeforePaste.Load()
 			carried := false
-			if nl, ok := np.(*Pane); ok {
+			if nl, ok := np.(*Pane); ok && !edited {
 				nl.mu.Lock()
 				if nl.pendingSubmit == nil {
+					// Every key in the successor is newer than this paste.
+					ps.keysBeforePaste.Store(0)
+					ps.emptySample = nil
 					nl.pendingSubmit, carried = ps, true
 				}
 				nl.mu.Unlock()
 			}
 			LogInfo("inject", "withheld submit carried to the replacement pane", "pane", old.name, "carried", carried)
 			if !carried {
-				old.mu.Lock()
-				old.pendingSubmit = ps
-				old.mu.Unlock()
-				go old.endWithheldUnknown(ps, "the pane was replaced and its message could not move with it")
+				// Clearing old.pendingSubmit above already claimed the
+				// watch. Publishing it again would allow a stale Enter.
+				why := "the pane was replaced and its message could not move with it"
+				if edited {
+					why = "operator input reached the pane before it was replaced"
+				}
+				go old.finishUnsubmitted(ps, why)
 			}
 		}
 	}
@@ -65,6 +74,7 @@ func (t *TUI) removePaneAt(i int) {
 	p := t.panes[i]
 	t.panes = append(t.panes[:i], t.panes[i+1:]...)
 	if lp, ok := p.(*Pane); ok {
+		lp.endRemovedSubmit()
 		t.windowSrv.RemovePane(lp.Name())
 	}
 }

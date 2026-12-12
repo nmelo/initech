@@ -22,16 +22,11 @@ func measuredOnlyVersionProbe() *claudeVersionProbe {
 
 func awaitVersionSurface(t *testing.T, events <-chan AgentEvent) AgentEvent {
 	t.Helper()
-	select {
-	case ev := <-events:
-		if ev.Type != EventAgentStalled || !strings.Contains(ev.Detail, "NOT delivered") {
-			t.Fatalf("not an undelivered report: %+v", ev)
-		}
-		return ev
-	case <-time.After(2 * time.Second):
-		t.Fatal("undelivered report blocked on version lookup")
-		return AgentEvent{}
+	ev := <-events
+	if ev.Type != EventAgentStalled || !strings.HasPrefix(ev.Detail, notSubmittedPrefix) {
+		t.Fatalf("not a withheld submit report: %+v", ev)
 	}
+	return ev
 }
 
 func TestClaudeVersion_OffsetMismatchSurfacesBothVersions(t *testing.T) {
@@ -45,12 +40,12 @@ func TestClaudeVersion_OffsetMismatchSurfacesBothVersions(t *testing.T) {
 	// now mismatched: the real proof must reject this literal 60-line/58 pair.
 	const changedConvention = "[Pasted text #1 +58 lines]"
 	p.emu.Write([]byte("❯ " + changedConvention))
-	if composerProvesOurPaste(p, changedConvention, p.pendingSubmit) {
+	if p.pendingSubmit.provesSubmit(p, emuRowsBlocking(p.emu), false) {
 		t.Fatal("fixture did not reach the failed ownership proof")
 	}
 	p.maybeRetryWithheldSubmit()
 	ev := awaitVersionSurface(t, events)
-	for _, want := range []string{"measured against " + collapsedPasteMeasuredVersion, "running 2.1.240", "re-send it:"} {
+	for _, want := range []string{"measured against " + collapsedPasteMeasuredVersion, "running 2.1.240", withheldOtherText} {
 		if !strings.Contains(ev.Detail, want) {
 			t.Fatalf("missing %q: %s", want, ev.Detail)
 		}

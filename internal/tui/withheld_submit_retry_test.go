@@ -1,9 +1,8 @@
 package tui
 
 import (
-	"os"
+	"io"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -12,58 +11,21 @@ import (
 	"golang.org/x/term"
 )
 
-// submitWatcher drains the emulator's host-bound stream and counts Enter keys,
-// which is how a submit is observable without a child (the pattern
-// TestInjectText_StashSkipsRetry established).
-type submitWatcher struct {
-	mu     sync.Mutex
-	enters int
-}
-
-func (w *submitWatcher) count() int {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.enters
-}
-
-func watchSubmits(emu *vt.SafeEmulator) *submitWatcher {
-	w := &submitWatcher{}
-	go func() {
-		buf := make([]byte, 256)
-		for {
-			n, err := emu.Read(buf)
-			if n > 0 {
-				w.mu.Lock()
-				for _, b := range buf[:n] {
-					if b == '\r' {
-						w.enters++
-					}
-				}
-				w.mu.Unlock()
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-	return w
-}
-
-// retryPane builds a pane with a real emulator and a buffered event channel.
-func retryPane(t *testing.T) (*Pane, *vt.SafeEmulator, *submitWatcher, chan AgentEvent) {
+// The sentinel in e1Rig.keys follows every earlier key on the same pipe.
+func retryPane(t *testing.T) (*Pane, *vt.SafeEmulator, *e1Rig, <-chan AgentEvent) {
 	t.Helper()
-	emu := vt.NewSafeEmulator(80, 24)
-	ch := make(chan AgentEvent, 16)
-	p := &Pane{name: "eng1", emu: emu, eventCh: ch, claudeVersion: measuredOnlyVersionProbe()}
-	return p, emu, watchSubmits(emu), ch
+	p, keys, events := proofPaneSized(t, 80, 24)
+	return p, p.emu, &e1Rig{p: p, submits: keys}, events
 }
 
-func drainRetryEvents(ch chan AgentEvent) []AgentEvent {
+func drainRetryEvents(ch <-chan AgentEvent) []AgentEvent {
 	var out []AgentEvent
 	for {
 		select {
 		case e := <-ch:
-			out = append(out, e)
+			if e.Receipt == nil {
+				out = append(out, e)
+			}
 		default:
 			return out
 		}
@@ -83,7 +45,7 @@ func TestWithheldSubmit_DeliversOnceTheComposerRepaintsHoldingOurText(t *testing
 	captureLogs(t)
 
 	composerShowing(emu, "") // busy agent: composer present, body not rendered
-	withholdSubmit(p, "deploy the thing", "bracketed", "", "")
+	withholdSubmit(p, newPendingSubmit("deploy the thing", "bracketed", ""), "", "")
 	if p.pendingSubmit == nil {
 		t.Fatal("withholding did not arm a retry, so nothing can ever deliver it")
 	}
@@ -92,9 +54,7 @@ func TestWithheldSubmit_DeliversOnceTheComposerRepaintsHoldingOurText(t *testing
 	// The agent finally repaints, and our text is there.
 	composerShowing(emu, "deploy the thing")
 	p.maybeRetryWithheldSubmit()
-
-	time.Sleep(150 * time.Millisecond)
-	if got := w.count(); got != 1 {
+	if got := strings.Count(w.keys(t), "\r"); got != 1 {
 		t.Errorf("want exactly 1 submit after the composer repainted holding our text, got %d", got)
 	}
 	if p.pendingSubmit != nil {
@@ -113,22 +73,20 @@ func TestWithheldSubmit_NeverForgesASubmitWhenTheComposerChanged(t *testing.T) {
 	captureLogs(t)
 
 	composerShowing(emu, "")
-	withholdSubmit(p, "deploy the thing", "bracketed", "", "")
+	withholdSubmit(p, newPendingSubmit("deploy the thing", "bracketed", ""), "", "")
 	drainRetryEvents(ch)
 
 	// The operator started typing, or the agent cleared and reused the composer.
 	composerShowing(emu, "something the operator is typing")
 	p.maybeRetryWithheldSubmit()
-
-	time.Sleep(150 * time.Millisecond)
-	if got := w.count(); got != 0 {
+	if got := strings.Count(w.keys(t), "\r"); got != 0 {
 		t.Errorf("FORGED SUBMIT: sent %d Enter(s) into a composer that no longer holds our text", got)
 	}
 	if p.pendingSubmit != nil {
 		t.Error("pendingSubmit still armed: it would keep watching a composer that moved on")
 	}
 	evs := drainRetryEvents(ch)
-	if len(evs) == 0 || !strings.Contains(evs[0].Detail, "NOT delivered") {
+	if len(evs) == 0 || !strings.HasPrefix(evs[0].Detail, notSubmittedPrefix) {
 		t.Errorf("an undeliverable message was not surfaced loudly: %+v", evs)
 	}
 }
@@ -139,11 +97,9 @@ func TestWithheldSubmit_KeepsWaitingWhileTheComposerHasNotRepainted(t *testing.T
 	captureLogs(t)
 
 	composerShowing(emu, "")
-	withholdSubmit(p, "deploy the thing", "bracketed", "", "")
+	withholdSubmit(p, newPendingSubmit("deploy the thing", "bracketed", ""), "", "")
 	p.maybeRetryWithheldSubmit()
-
-	time.Sleep(100 * time.Millisecond)
-	if got := w.count(); got != 0 {
+	if got := strings.Count(w.keys(t), "\r"); got != 0 {
 		t.Errorf("submitted %d time(s) while the composer had not repainted", got)
 	}
 	if p.pendingSubmit == nil {
@@ -157,7 +113,7 @@ func TestWithheldSubmit_GivesUpLoudlyAfterTheWindow(t *testing.T) {
 	captureLogs(t)
 
 	composerShowing(emu, "")
-	withholdSubmit(p, "deploy the thing", "bracketed", "", "")
+	withholdSubmit(p, newPendingSubmit("deploy the thing", "bracketed", ""), "", "")
 	drainRetryEvents(ch)
 
 	p.mu.Lock()
@@ -166,17 +122,16 @@ func TestWithheldSubmit_GivesUpLoudlyAfterTheWindow(t *testing.T) {
 	p.maybeRetryWithheldSubmit()
 
 	// The retry decides synchronously; its report is an event (no sleep).
-	ev := <-ch
-	if got := w.count(); got != 0 {
+	ev := nextSubmitReport(ch)
+	if got := strings.Count(w.keys(t), "\r"); got != 0 {
 		t.Errorf("submitted %d time(s) after giving up", got)
 	}
 	if p.pendingSubmit != nil {
 		t.Error("still armed after the window expired: it would spin")
 	}
-	// The box stayed empty and the message was never seen: not known
-	// (ini-e1lp), not NOT DELIVERED.
-	if !strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix) {
-		t.Errorf("giving up was not surfaced as not known: %+v", ev)
+	// Nobody can infer loss from an empty box. Only report our own action.
+	if !strings.HasPrefix(ev.Detail, notSubmittedPrefix) {
+		t.Errorf("missing not-submitted report: %+v", ev)
 	}
 }
 
@@ -209,13 +164,14 @@ func TestWithheldSubmit_RetryNeverRewritesTheBodyToThePTY(t *testing.T) {
 	emu := vt.NewSafeEmulator(80, 24)
 	p := &Pane{name: "eng1", emu: emu, eventCh: make(chan AgentEvent, 16), ptmx: &filePty{ptmx}}
 	captureLogs(t)
-	watchSubmits(emu)
+	w := emu.InputPipe().(*io.PipeWriter)
+	t.Cleanup(func() { w.CloseWithError(io.EOF) })
+	go io.Copy(io.Discard, emu)
 
 	composerShowing(emu, "")
-	withholdSubmit(p, "deploy the thing", "bracketed", "", "")
+	withholdSubmit(p, newPendingSubmit("deploy the thing", "bracketed", ""), "", "")
 	composerShowing(emu, "deploy the thing")
 	p.maybeRetryWithheldSubmit()
-	time.Sleep(200 * time.Millisecond)
 
 	// POSITIVE CONTROL FIRST. Without it this test cannot fail: if reading the
 	// tty side does not work, "the body never appeared" is satisfied by an
@@ -225,50 +181,18 @@ func TestWithheldSubmit_RetryNeverRewritesTheBodyToThePTY(t *testing.T) {
 	if _, err := ptmx.Write([]byte(sentinel)); err != nil {
 		t.Fatalf("control write failed: %v", err)
 	}
-	seen := readTTY(t, tty, 700*time.Millisecond)
-	if !strings.Contains(seen, sentinel) {
-		t.Fatalf("INSTRUMENT DEAD: a control write to the PTY was not observed on the tty side, so "+
-			"this test cannot distinguish 'no body written' from 'nothing readable'. Saw: %q", seen)
+	var read strings.Builder
+	buf := make([]byte, 256)
+	for !strings.Contains(read.String(), sentinel) {
+		n, err := tty.Read(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read.Write(buf[:n])
 	}
+	seen := read.String()
 	if strings.Contains(seen, "deploy the thing") {
 		t.Errorf("DOUBLE DELIVERY: the retry re-pasted the body to the PTY. The body was already "+
 			"in the composer; only the submit was withheld. Saw: %q", seen)
 	}
-}
-
-// readTTY accumulates whatever is readable within d.
-//
-// The read runs on its own goroutine because a tty read can block past its
-// deadline on some platforms, and a blocked read on the TEST goroutine hangs
-// the whole run rather than failing it -- which is what happened the first
-// time this was written.
-func readTTY(t *testing.T, tty *os.File, d time.Duration) string {
-	t.Helper()
-	var mu sync.Mutex
-	var sb strings.Builder
-	done := make(chan struct{})
-	go func() {
-		buf := make([]byte, 4096)
-		for {
-			select {
-			case <-done:
-				return
-			default:
-			}
-			n, err := tty.Read(buf)
-			if n > 0 {
-				mu.Lock()
-				sb.Write(buf[:n])
-				mu.Unlock()
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-	time.Sleep(d)
-	close(done)
-	mu.Lock()
-	defer mu.Unlock()
-	return sb.String()
 }

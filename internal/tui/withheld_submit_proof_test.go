@@ -222,7 +222,7 @@ func TestProof_TheWholeBodyOnScreenIsProof(t *testing.T) {
 // deliberately: the operator is told, and told what to re-send.
 //
 // The box still holding the text is not the message seen gone, so it is
-// reported at its deadline as not known (ini-e1lp), never submitted.
+// reported as not submitted by initech even on an old armed watch.
 func TestProof_ABodyTooShortToProveSurfaces(t *testing.T) {
 	p, submits, events := proofPane(t)
 	armWithheld(p, "ok")
@@ -234,8 +234,8 @@ func TestProof_ABodyTooShortToProveSurfaces(t *testing.T) {
 
 	p.maybeRetryWithheldSubmit()
 	ev := <-events
-	if !strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix) {
-		t.Fatalf("event reads %q; want the could-not-confirm report", ev.Detail)
+	if !strings.HasPrefix(ev.Detail, notSubmittedPrefix) {
+		t.Fatalf("event reads %q; want the not-submitted report", ev.Detail)
 	}
 	select {
 	case b := <-submits:
@@ -308,14 +308,9 @@ func TestProof_HeldSendLockDefersRatherThanStalling(t *testing.T) {
 
 func assertSurfaced(t *testing.T, events <-chan AgentEvent) {
 	t.Helper()
-	select {
-	case ev := <-events:
-		if !strings.Contains(ev.Detail, "NOT delivered") {
-			t.Errorf("event reads %q; the operator must be told the message was not sent", ev.Detail)
-		}
-	case <-time.After(time.Second):
-		t.Error("neither submitted nor surfaced: the message is held with no holder, which " +
-			"is the defect this bead exists to close")
+	ev := <-events
+	if !strings.HasPrefix(ev.Detail, notSubmittedPrefix) {
+		t.Errorf("event reads %q; the operator must be told the message was not sent", ev.Detail)
 	}
 }
 
@@ -342,35 +337,19 @@ func TestProof_QuietPaneStillResolves(t *testing.T) {
 
 	// Before the deadline the tick must leave it alone: a bound that fires
 	// early steals messages the composer could still prove.
+	old := sweepGo
+	sweepGo = func(fn func()) { fn() }
+	t.Cleanup(func() { sweepGo = old })
 	tui.modalMaintenance(time.Now())
 	select {
 	case ev := <-events:
 		t.Fatalf("resolved before its deadline: %q", ev.Detail)
-	case <-time.After(200 * time.Millisecond):
-	}
-
-	// Past the deadline, with the pane still silent.
-	tui.modalMaintenance(time.Now().Add(31 * time.Second))
-	select {
-	case ev := <-events:
-		// Its fate was never seen: reported as not known (ini-e1lp).
-		if !strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix) {
-			t.Fatalf("event reads %q; expected the could-not-confirm report", ev.Detail)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("A QUIET PANE HELD THE MESSAGE FOREVER.\n\n" +
-			"The deadline is only evaluated when output arrives, so an agent that " +
-			"stalls, is killed, or simply goes idle after the withhold is never " +
-			"delivered to AND never reported -- which is the defect this bead exists " +
-			"to close, reintroduced by its own resolution path.")
-	}
-
-	// And it must not have guessed a submit out of a silent composer.
-	select {
-	case b := <-submits:
-		t.Fatalf("submitted (%q) into a pane that produced no output at all; there is "+
-			"no proof available on a silent pane, only a report", string(b))
 	default:
+	}
+	tui.modalMaintenance(time.Now().Add(31 * time.Second))
+	assertSurfaced(t, events)
+	if keys := (&e1Rig{p: p, submits: submits}).keys(t); strings.ContainsAny(keys, "\r\n") {
+		t.Fatalf("submitted into a quiet pane: %q", keys)
 	}
 }
 

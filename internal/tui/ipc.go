@@ -699,6 +699,13 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 		mode = "raw"
 	}
 	LogDebug("inject", "send start", "pane", pane.Name(), "agent_type", pane.AgentType(), "mode", mode, "bytes", len(text), "enter", enter)
+	var paste *pendingSubmit
+	if !pane.noBracketedPaste && enter {
+		paste = newPendingSubmit(text, mode, "")
+		paste.keysBeforePaste.Store(pane.operatorKeys.Load())
+		before, _ := submitBox(emuRowsBlocking(pane.emu))
+		paste.hadDraft = before != ""
+	}
 	// Stash any partially typed input before injecting so that the incoming
 	// message doesn't corrupt text the user was composing (ini-gd0). Codex/raw
 	// panes skip this because they inject directly to the PTY instead of through
@@ -738,6 +745,9 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	// someone measures their composers and widens this deliberately.
 	beltApplies := !pane.noBracketedPaste
 	tailBefore, hasComposer := composerTail(pane)
+	if paste != nil {
+		paste.hadDraft = paste.hadDraft || !hasComposer || tailBefore != ""
+	}
 
 	var wrote childWrite
 	if pane.noBracketedPaste {
@@ -782,9 +792,8 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	// on our own echo rather than a blanket withholding of the terminator --
 	// in the normal case it passes and the submit goes out unchanged.
 	if beltApplies && hasComposer {
-		if accepted, lastTail := composerAcceptedBody(pane, tailBefore, newPendingSubmit(text, mode, "")); !accepted {
-			withholdSubmit(pane, text, mode, tailBefore, lastTail)
-			return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldVerdictReason}
+		if accepted, lastTail := composerAcceptedBody(pane, tailBefore, paste); !accepted {
+			return withholdSubmit(pane, paste, tailBefore, lastTail)
 		}
 	}
 
@@ -810,11 +819,17 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	// it (ini-pkin).
 	sighting := startPreEnterSighting(pane, newPendingSubmit(text, mode, ""))
 	time.Sleep(bracketedPasteSubmitDelay.Get())
+	// An edit during the paste delay invalidates the earlier echo.
+	if hasComposer && !paste.provesSubmit(pane, emuRowsBlocking(pane.emu), true) {
+		sighting.wait()
+		last, _ := composerTail(pane)
+		return withholdSubmit(pane, paste, tailBefore, last)
+	}
 	LogDebug("inject", "submit", "pane", pane.Name(), "mode", mode, "method", "emulator", "delay_ms", bracketedPasteSubmitDelay.Get().Milliseconds())
 	sendSubmitKey(pane.emu, pane.submitKey)
-	ps := newPendingSubmit(text, mode, "")
-	ps.seenInBox, ps.census = sighting.wait()
-	return confirmAndRetrySubmit(pane, ps)
+	paste.withheldAt = time.Now()
+	paste.seenInBox, paste.census = sighting.wait()
+	return confirmAndRetrySubmit(pane, paste)
 }
 
 // rawSubmitVerdict is the verdict of a raw send whose Enter nothing checks:
@@ -1326,8 +1341,7 @@ func submitStillHeld(p *Pane, tail string, ps *pendingSubmit) bool {
 
 // bodyTextVisible reports whether OUR body's own text is in the composer
 // block: the rune proof, or for a body under the proof floor the whole-body
-// match. Not the collapsed placeholder, which needs the transition to mean
-// anything (composerProvesOurPaste).
+// match. Not the collapsed placeholder. Authorizing Enter needs the stricter whole-box check.
 func bodyTextVisible(p *Pane, ps *pendingSubmit) bool {
 	rows, ok := composerRegion(p)
 	if !ok {
@@ -1654,20 +1668,16 @@ const composerEchoPoll = 50 * time.Millisecond
 // A false answer here costs a stray unsubmitted line. A false answer the other
 // way costs an operator's question answered by a machine.
 func composerAcceptedBody(p *Pane, before string, ps *pendingSubmit) (accepted bool, lastTail string) {
+	ps.tailAtWithhold = before
 	deadline := time.Now().Add(beltEchoWindow())
 	lastTail = "(no composer)"
 	for {
-		// A vanished glyph counts as NOT accepted: the comparison is only
-		// meaningful against a composer that is still there to have accepted it.
-		after, found := composerTail(p)
+		rows := emuRowsBlocking(p.emu)
+		after, _, found := composerTailFromRows(rows)
 		if found {
 			lastTail = after
 		}
-		// Two kinds of evidence, either sufficient: the ❯ row changed, or OUR
-		// text is provably in the composer region (ini-cg8y) -- including a
-		// composer whose ❯ row scrolled off a short pane. A picker swallows
-		// the paste, so neither holds for one: the zjhg safety is untouched.
-		if (found && after != before) || bodyTextVisible(p, ps) {
+		if ps.provesSubmit(p, rows, true) {
 			return true, lastTail
 		}
 		if time.Now().After(deadline) {
@@ -1681,13 +1691,28 @@ func composerAcceptedBody(p *Pane, before string, ps *pendingSubmit) (accepted b
 // for it (ini-vpwg). Before this, withholding was the end of the story: the
 // body sat in the composer, the submit never went, and nothing re-delivered
 // it -- a message the fleet was holding with no holder.
-func withholdSubmit(pane *Pane, text, mode, tailBefore, lastPolled string) {
+func withholdSubmit(pane *Pane, ps *pendingSubmit, tailBefore, lastPolled string) SendVerdict {
 	tail, found := composerTail(pane)
-	ps := newPendingSubmit(text, mode, tail)
+	ps.withheldAt = time.Now()
+	ps.deadline = ps.withheldAt.Add(withheldSubmitWindow)
+	ps.tailAtWithhold = tail
 	pane.mu.Lock()
-	ps.from = pane.sendFrom // the sender, so a NOT DELIVERED end tells them (ini-hkxn)
-	pane.pendingSubmit = ps
+	ps.from, ps.receipt = pane.sendFrom, pane.sendReceipt
+	waited := pane.sendWaited
 	pane.mu.Unlock()
+	if utf8.RuneCountInString(ps.bodyFlat) < minProvenRunes {
+		const why = "too short to prove it is ours"
+		if waited {
+			ps.from = "" // the synchronous refusal is the sender's one report
+		}
+		pane.finishUnsubmitted(ps, why)
+		return SendVerdict{Outcome: DeliveryNotDelivered, Receipt: ps.receipt,
+			Reason: fmt.Sprintf("not submitted: %s; your text is in %s's box, peek %s", why, pane.name, pane.name)}
+	}
+	if ps.receipt == "" {
+		ps.receipt = newAgentReceipt()
+	}
+	pane.noteReceiptKind(ps.message(), "withheld", ReceiptHeld, "")
 
 	// THE DEADLINE IS ENFORCED BY sweepWithheldSubmits, NOT FROM HERE, and
 	// that is the whole point (ini-vpwg, finding 4, found by eng2 against
@@ -1712,19 +1737,15 @@ func withholdSubmit(pane *Pane, text, mode, tailBefore, lastPolled string) {
 	// record sat below the default level. THIS path holds a message in a worse
 	// way than that one -- the body is already in the composer and nothing
 	// re-delivers it -- and it was logging at Debug.
-	// WHAT WAS COMPARED, so a withhold can be judged from the log (ini-cg8y):
-	// body_in_block says whether OUR text was in fact anywhere in the composer
-	// block at this moment -- true here is a FALSE withhold. Rows are bounded
-	// to the preview's length: no more of the body than the log already has.
+	// body_in_block records a sighting. A mixed draft can contain the
+	// message, so this alone never authorizes Enter.
 	// The screen as the belt read it (ini-hkxn): a WITHHELD is where a new
 	// Claude Code screen shows first, so it is kept like an UNKNOWN's.
 	cols, rows := pane.emuSize()
 	screen := emuRowsBlocking(pane.emu)
-	pane.mu.Lock()
-	ps.screenAtWithhold = screen // the "screen before" for the verdict (ini-e1lp)
-	pane.mu.Unlock()
+	ps.screenAtWithhold = screen
 	capture := writeWithheldCapture(pane.Name(), cols, rows, screen)
-	LogInfo("inject", "submit WITHHELD: body never reached a composer", "pane", pane.Name(), "mode", mode,
+	LogInfo("inject", "submit WITHHELD: composer ownership not proven", "pane", pane.Name(), "mode", ps.mode, "receipt", ps.receipt,
 		"cols", cols, "rows", rows, "capture", capture,
 		"tail_before", logSnippet(tailBefore), "last_polled", logSnippet(lastPolled),
 		"composer", composerSnapshot(pane), "body_in_block", found && submitStillHeld(pane, tail, ps),
@@ -1732,8 +1753,20 @@ func withholdSubmit(pane *Pane, text, mode, tailBefore, lastPolled string) {
 	EmitEvent(pane.eventCh, AgentEvent{
 		Type:   EventMessageSent,
 		Pane:   pane.Name(),
-		Detail: "submit withheld, awaiting composer repaint (body did not reach the composer; a dialog may be open): " + ps.preview,
+		Detail: withheldVerdictReason + receiptLine(ps.receipt) + ": " + ps.preview,
 	})
+	// Publish a complete watch. A repaint racing this send is also checked
+	// by maintenance once sendMu is free.
+	pane.mu.Lock()
+	closed := pane.closed
+	if !closed {
+		pane.pendingSubmit = ps
+	}
+	pane.mu.Unlock()
+	if closed {
+		pane.finishUnsubmitted(ps, "the pane closed during the paste")
+	}
+	return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldVerdictReason, Receipt: ps.receipt}
 }
 
 // bracketedBody wraps text in the bracketed-paste markers.
@@ -2176,7 +2209,7 @@ func (t *TUI) sendViaRemote(conn net.Conn, rp *RemotePane, req IPCRequest) {
 	}
 	resp, err := rp.Request(ControlCmd{Action: action, Text: req.Text, Enter: req.Enter, From: req.From, Urgent: req.Urgent})
 	if reason := peerFailure(resp, err); reason != "" {
-		writeIPCResponse(conn, IPCResponse{Error: fmt.Sprintf("not delivered to %s: %s", name, reason), Delivery: resp.Delivery, Data: resp.Error})
+		writeIPCResponse(conn, IPCResponse{Error: sendFailureLine(name, reason), Delivery: resp.Delivery, Data: resp.Error})
 		return
 	}
 	switch {
@@ -2326,16 +2359,16 @@ func (t *TUI) handleIPCAttention(conn net.Conn, req IPCRequest) {
 // is why the modal guard's enqueue-the-whole-message shape is wrong here and
 // was correctly left out rather than forgotten.
 type pendingSubmit struct {
-	bodyLines  []string  // Our body's distinct non-blank lines, the evidence a composer must show to prove it holds OURS.
-	pasteCount int       // The +M a COLLAPSED paste of our body shows: its newline count (ini-vpwg, re-measured ini-k3g2).
-	bodyRunes  int       // The body's length, which decides whether a one-line paste of it collapses with no count (ini-dmi).
-	withheldAt time.Time // When we withheld, so the operator is told how long a message waited.
-	preview    string    // For operator-facing records.
-	from       string    // Who sent a withheld message (the send's sender, ini-hkxn); told once if it ends not delivered.
-	// The screen the belt read when it withheld (ini-e1lp), and the last
-	// sample that showed an empty box with our body above it: a withheld
-	// message is DELIVERED only on two equal such samples showing what this
-	// screen did not.
+	receipt         string        // Kept across a hold and any replacement pane.
+	keysBeforePaste atomic.Uint64 // Reset on transfer while a former reader may still be finishing.
+	hadDraft        bool          // A scrolled box may hide text that preceded this paste.
+	bodyLines       []string      // Our body's distinct non-blank lines, the evidence a composer must show to prove it holds OURS.
+	pasteCount      int           // The +M a COLLAPSED paste of our body shows: its newline count (ini-vpwg, re-measured ini-k3g2).
+	bodyRunes       int           // The body's length, which decides whether a one-line paste of it collapses with no count (ini-dmi).
+	withheldAt      time.Time     // When we withheld, so the operator is told how long a message waited.
+	preview         string        // For operator-facing records.
+	from            string        // Who receives the final outcome.
+	// Two stable samples can show that someone else emptied the box.
 	screenAtWithhold []string
 	emptySample      []string
 	mode             string       // Injection mode, for the log.
@@ -2599,31 +2632,8 @@ func stripSpace(s string) string {
 	}, s)
 }
 
-// composerProvesOurPaste reports whether the repainted composer is provably
-// holding OUR body (ini-vpwg repair).
-//
-// THE TRANSITION IS REQUIRED, not just the state: a tail equal to the one we
-// withheld on proves nothing, and a placeholder that was already sitting there
-// from an earlier paste is not evidence of ours.
-//
-// TWO PROOFS, because Claude renders a paste two different ways:
-//   - SMALL paste: the composer echoes our text, so enough of our own body
-//     is visible somewhere in it to rule out coincidence.
-//   - LARGE paste: Claude COLLAPSES it to "[Pasted text #N +M lines]" and our
-//     text is nowhere in the block. Requiring our text there rejected our own
-//     paste as somebody else's and surfaced every long message -- measured
-//     against the landed code before this repair.
-func composerProvesOurPaste(p *Pane, tail string, ps *pendingSubmit) bool {
-	if tail == ps.tailAtWithhold {
-		return false // Nothing has repainted; this is the keep-waiting case.
-	}
-	return composerHoldsOurBody(p, tail, ps)
-}
-
-// composerHoldsOurBody is composerProvesOurPaste's content proof without the
-// transition requirement: does the composer, right now, show OUR body? The
-// belt needs the transition; the submit confirmation (ini-nma5) needs only
-// the state, so the proof is shared and the belt's behaviour is unchanged.
+// composerHoldsOurBody is evidence of a sighting after Enter. A substring
+// can establish that our body appeared, but cannot authorize an Enter.
 func composerHoldsOurBody(p *Pane, tail string, ps *pendingSubmit) bool {
 	if rows, ok := composerBlock(p); ok && provenRunes(rows, ps.bodyLines) >= minProvenRunes {
 		return true
@@ -2708,29 +2718,23 @@ func (p *Pane) maybeRetryWithheldSubmit() {
 	// collapsed-placeholder proof, where an earlier paste's placeholder could
 	// look like ours; our own runes cannot. Requiring it here is why the retry
 	// delivered 0 times in a month while bodies sat in the composer.
+	case ps.fromUnknown && !time.Now().Before(ps.deadline):
+		p.endUnknownSubmit(ps, "the retry window ended")
 	case ps.fromUnknown && stuckBodyProven(p, ps):
 		// A kept UNKNOWN's own text, and nothing else, is in the box (ini-xl9).
 		p.deliverWithheldSubmit(ps, "our text still in the box after an unconfirmed send")
-	case !ps.fromUnknown && ((found && composerProvesOurPaste(p, tail, ps)) || bodyTextVisible(p, ps)):
+	case !ps.fromUnknown && time.Now().Before(ps.deadline) && ps.provesSubmit(p, emuRowsBlocking(p.emu), false):
 		// PROVABLE: our text is in the composer. Send the submit, nothing else.
 		// Claim it first: if the sweep already reported this message as
 		// undelivered, sending it now would make that report a lie.
 		p.deliverWithheldSubmit(ps, "composer repainted holding our text")
 	case ps.fromUnknown && (!found || tail == ps.tailAtWithhold):
-		// A kept UNKNOWN with no box to read, or a box that has not changed:
-		// keep waiting, but not forever, and never say NOT delivered.
-		if time.Now().After(ps.deadline) {
-			p.endUnknownSubmit(ps, "our text was never seen in the box before the bound")
-		}
+		// Wait for a readable box or the deadline.
 	case ps.fromUnknown:
 		// The box reads and does not hold our text: taken, or never there.
 		p.endUnknownSubmit(ps, "the box reads without our text")
 	default:
-		// The box changed to something that is NOT ours, emptied, vanished, or
-		// has not changed. A submit sent into it would be a FORGED submit, so
-		// none is sent; what it says about the message is judged on sight
-		// (ini-e1lp): NOT DELIVERED only when it is seen gone, DELIVERED only
-		// on the two-sided proof, UNKNOWN at the deadline otherwise.
+		// No proof for Enter. Decide whether another repaint can help.
 		p.judgeWithheld(ps, time.Now())
 	}
 }
@@ -2769,62 +2773,61 @@ const (
 	withheldSeenAbove   = "our body newly above the prompt in two samples, the box empty"
 	withheldSeenQueued  = "our body in Claude's queued line"
 	withheldOtherText   = "the box holds other text and our body is nowhere above it"
-	withheldEmptiedWhy  = "the box emptied and the message was not seen above it"
-	withheldUnchangeWhy = "the box never showed the message going or staying"
+	withheldEmptiedWhy  = "the box was emptied"
+	withheldUnchangeWhy = "the five-minute wait ended without proof of our text"
 )
 
-// judgeWithheld gives a withheld message (not a kept UNKNOWN) its fate from
-// what the pane shows (ini-e1lp), or leaves it waiting:
-//   - DELIVERED when the box is empty and the message's first and last lines
-//     are above the prompt, where the screen at the withhold did not show
-//     them, in two equal samples in a row (watchSubmit's proof), or when
-//     Claude's queued line is on screen with the message above the prompt;
-//   - NOT DELIVERED when the box holds other text and the message is
-//     nowhere above the prompt;
-//   - otherwise it waits, and at its deadline ends UNKNOWN: the sender hears
-//     it may or may not have arrived. An empty box alone is never NOT
-//     DELIVERED: another key (the operator, a script) may have submitted it.
-//
-// Nothing here presses a key. Caller holds sendMu or is the sweep.
+// judgeWithheld never presses a key. Even evidence that another key
+// cleared the box is not a submission by initech. At the bound no more
+// samples are requested, including when the last frame is ambiguous.
 func (p *Pane) judgeWithheld(ps *pendingSubmit, now time.Time) {
+	expired := !now.Before(ps.deadline)
 	if paneHasModal(p) {
-		if now.After(ps.deadline) {
-			p.endWithheldUnknown(ps, "a dialog was open")
+		if expired {
+			p.surfaceUndeliveredSubmit(ps, "the five-minute wait ended with a dialog open")
 		}
 		return
 	}
 	rows := emuRowsBlocking(p.emu)
 	tail, _, found := composerTailFromRows(rows)
+	if expired {
+		why := withheldUnchangeWhy
+		if found && tail == "" {
+			why = "the five-minute wait ended: " + withheldEmptiedWhy
+		}
+		p.surfaceUndeliveredSubmit(ps, why)
+		return
+	}
+	if p.operatorKeys.Load() != ps.keysBeforePaste.Load() {
+		p.surfaceUndeliveredSubmit(ps, "operator input reached the pane after the paste began")
+		return
+	}
+	above := bodyShownAbove(rows, ps) && ps.screenAtWithhold != nil && !bodyShownAbove(ps.screenAtWithhold, ps)
+	// A replacement can take ownership while this pane reads the screen.
+	// Do not race the successor's next sample.
 	p.mu.Lock()
-	before, prev := ps.screenAtWithhold, ps.emptySample
+	if p.pendingSubmit != ps {
+		p.mu.Unlock()
+		return
+	}
+	prev := ps.emptySample
+	ps.emptySample = nil
+	if found && tail == "" && above {
+		ps.emptySample = rows
+	}
 	p.mu.Unlock()
-	above := bodyShownAbove(rows, ps) && before != nil && !bodyShownAbove(before, ps)
 	switch {
 	case above && screenShowsQueuedLine(rows):
-		p.deliveredWithheld(ps, withheldSeenQueued)
+		p.surfaceUndeliveredSubmit(ps, withheldEmptiedWhy+": "+withheldSeenQueued)
 		return
 	case found && tail == "" && above:
 		if prev != nil && slices.Equal(prev, rows) {
-			p.deliveredWithheld(ps, withheldSeenAbove)
+			p.surfaceUndeliveredSubmit(ps, withheldEmptiedWhy+": "+withheldSeenAbove)
 			return
 		}
-		p.mu.Lock()
-		ps.emptySample = append([]string(nil), rows...)
-		p.mu.Unlock()
-		return
-	case found && tail != "" && tail != ps.tailAtWithhold && !submitStillHeld(p, tail, ps) && !boxRunIsOurs(p, ps) && !bodyShownAbove(rows, ps):
+	case found && tail != "" && tail != ps.tailAtWithhold && !boxRunIsOurs(p, ps) && !bodyShownAbove(rows, ps):
 		p.surfaceUndeliveredSubmit(ps, withheldOtherText)
 		return
-	}
-	p.mu.Lock()
-	ps.emptySample = nil
-	p.mu.Unlock()
-	if now.After(ps.deadline) {
-		why := withheldUnchangeWhy
-		if found && tail == "" {
-			why = withheldEmptiedWhy
-		}
-		p.endWithheldUnknown(ps, why)
 	}
 }
 
@@ -2834,40 +2837,6 @@ func (p *Pane) judgeWithheld(ps *pendingSubmit, now time.Time) {
 // narrow pane wraps onto a second row still counts.
 func screenShowsQueuedLine(rows []string) bool {
 	return strings.Contains(stripSpace(strings.Join(rows, "")), stripSpace(queuedMessagesHint))
-}
-
-// deliveredWithheld records a withheld message seen submitted by another key
-// (ini-e1lp): no key is pressed; the DELIVERED report names the evidence.
-func (p *Pane) deliveredWithheld(ps *pendingSubmit, evidence string) {
-	if !p.takePendingSubmit(ps) {
-		return
-	}
-	waited := time.Since(ps.withheldAt).Round(time.Second)
-	LogInfo("inject", "withheld submit DELIVERED: seen submitted", "pane", p.name, "mode", ps.mode,
-		"evidence", evidence, "waited", waited, "text", ps.preview, "agent_running", p.Activity() == StateRunning)
-	EmitEvent(p.eventCh, AgentEvent{
-		Type:   EventMessageSent,
-		Pane:   p.name,
-		Detail: deliveredLateSubmitPrefix + " after " + waited.String() + " (" + evidence + "): " + ps.preview,
-	})
-}
-
-// endWithheldUnknown ends a withheld message whose fate the pane never
-// showed (ini-e1lp): the log line, a capture as at UNKNOWN, and its sender
-// told it may or may not have arrived. Never a resend.
-func (p *Pane) endWithheldUnknown(ps *pendingSubmit, why string) {
-	if !p.takePendingSubmit(ps) {
-		return
-	}
-	waited := time.Since(ps.withheldAt).Round(time.Second)
-	cols, rows := p.emuSize()
-	capture := writeInjectCapture(p.name, cols, rows, emuRowsBlocking(p.emu))
-	LogInfo("inject", "withheld submit UNKNOWN: "+why, "pane", p.name, "mode", ps.mode,
-		"waited", waited, "text", ps.preview, "cols", cols, "rows", rows, "capture", capture,
-		"agent_running", p.Activity() == StateRunning)
-	p.emitSubmitReportTo(unconfirmedSubmitPrefix,
-		"after "+waited.String()+" ("+why+"), re-send it if the agent did not get it: "+ps.preview,
-		ps.from, withheldUnknownLine(p.name, ps.withheldAt))
 }
 
 // withheldUnknownLine is what the sender of a withheld message hears when its
@@ -2890,20 +2859,22 @@ func (p *Pane) deliverWithheldSubmit(ps *pendingSubmit, how string) bool {
 	// So layer 1 is consulted here, at the one place a withheld submit is
 	// sent: with a dialog up we keep waiting, and the deadline sweep still
 	// bounds the wait.
-	if paneHasModal(p) {
+	if paneHasModal(p) || !time.Now().Before(ps.deadline) ||
+		(!ps.fromUnknown && p.operatorKeys.Load() != ps.keysBeforePaste.Load()) {
 		return false
 	}
 	if !p.takePendingSubmit(ps) {
 		return false
 	}
 	sendSubmitKey(p.emu, p.submitKey)
-	LogInfo("inject", "withheld submit DELIVERED: "+how,
-		"pane", p.name, "mode", ps.mode, "waited", time.Since(ps.withheldAt).Round(time.Second), "text", ps.preview)
-	p.reportEvent(AgentEvent{
-		Type: EventMessageSent,
-		Pane: p.name,
-		Detail: deliveredLateSubmitPrefix +
-			time.Since(ps.withheldAt).Round(time.Second).String() + " held): " + ps.preview,
+	p.noteReceiptKind(ps.message(), "withheld", ReceiptTyped, "")
+	waited := time.Since(ps.withheldAt).Round(time.Second)
+	LogInfo("inject", "withheld submit DELIVERED: "+how, "receipt", ps.receipt,
+		"pane", p.name, "mode", ps.mode, "waited", waited, "text", ps.preview)
+	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), AgentEvent{
+		Type: EventMessageSent, Pane: p.name, From: ps.from,
+		ToSender: ps.senderLine(p.name, "delivered after the box repainted"),
+		Detail:   deliveredLateSubmitPrefix + waited.String() + " held)" + receiptLine(ps.receipt) + ": " + ps.preview,
 	})
 	return true
 }
@@ -2924,30 +2895,20 @@ func (p *Pane) settlePendingSubmit() {
 	if ps == nil {
 		return
 	}
-	tail, found := composerTail(p)
-	proven := (found && composerProvesOurPaste(p, tail, ps)) || bodyTextVisible(p, ps)
-	if ps.fromUnknown {
-		proven = stuckBodyProven(p, ps)
-	}
-	if proven {
+	proven := ps.fromUnknown && stuckBodyProven(p, ps) ||
+		!ps.fromUnknown && ps.provesSubmit(p, emuRowsBlocking(p.emu), false)
+	if proven && time.Now().Before(ps.deadline) {
 		if p.deliverWithheldSubmit(ps, "settled by the next send, our text still in the composer") {
 			// Let Claude take it before the next send's stash and paste.
 			time.Sleep(bracketedPasteSubmitDelay.Get())
+			return
 		}
-		return
 	}
 	if ps.fromUnknown {
 		p.endUnknownSubmit(ps, "a later send arrived and the box does not show our text")
 		return
 	}
-	if !p.takePendingSubmit(ps) {
-		return
-	}
-	waited := time.Since(ps.withheldAt).Round(time.Second)
-	LogInfo("inject", "withheld submit SUPERSEDED: a later send arrived before it could be delivered",
-		"pane", p.name, "mode", ps.mode, "waited", waited, "text", ps.preview,
-		"tail_now", logSnippet(tail), "composer", composerSnapshot(p))
-	p.emitUndeliveredSubmit(ps, "superseded by a later send before its submit went out", waited)
+	p.surfaceUndeliveredSubmit(ps, "superseded by a later send before its submit went out")
 }
 
 func (p *Pane) clearPendingSubmit() {
@@ -2973,12 +2934,8 @@ func (p *Pane) takePendingSubmit(ps *pendingSubmit) bool {
 	return true
 }
 
-// sweepWithheldSubmits enforces the withheld-submit deadline on panes that are
-// producing no output (ini-vpwg, finding 4).
-//
-// It deliberately does NOT try to deliver: delivery needs proof from a
-// repainted composer, and a pane that has said nothing has offered none. The
-// only honest act at the deadline is to tell the operator.
+// sweepWithheldSubmits checks for repaints missed while a send held the
+// lock. The deadline also applies to panes that produce no further output.
 func (t *TUI) sweepWithheldSubmits(now time.Time) {
 	sweepWithheldSubmitsIn(t.panes, now)
 }
@@ -2997,29 +2954,20 @@ func sweepWithheldSubmitsIn(panes []PaneView, now time.Time) {
 		if ps == nil {
 			continue
 		}
-		if ps.fromUnknown {
-			// A kept UNKNOWN is retried from here too (ini-xl9 (d)): a pane that
-			// went quiet behind a lost Enter produces no output for the hook.
-			// Off this goroutine, which must not wait on a pane's screen, and
-			// one at a time; the retry's own bound ends it.
-			if ps.retrying.CompareAndSwap(false, true) {
-				go func() {
+		// A repaint may have been the last output while sendMu was held.
+		// Recheck off the main loop, at most once in flight for this watch.
+		if ps.fromUnknown || now.Before(ps.deadline) {
+			if (ps.fromUnknown || p.IsAlive()) && ps.retrying.CompareAndSwap(false, true) {
+				sweepGo(func() {
 					defer ps.retrying.Store(false)
 					p.maybeRetryWithheldSubmit()
-				}()
+				})
 			}
 			continue
 		}
-		// A pane whose process exited and was not replaced within the wait
-		// has lost the box with our text: seen gone (ini-w6kr; a replacement
-		// carries the message, replacePane). Otherwise, at the deadline, the
-		// verdict is judged from the screen: never NOT DELIVERED on an empty
-		// or unchanged box. Both read the screen, so off this goroutine, one
-		// at a time.
+		// A replacement can inherit a draft. Only at the deadline does
+		// an unreplaced pane end its pending message.
 		dead := !p.IsAlive()
-		if now.Before(ps.deadline) {
-			continue
-		}
 		if ps.retrying.CompareAndSwap(false, true) {
 			sweepGo(func() {
 				defer ps.retrying.Store(false)
@@ -3037,33 +2985,15 @@ func sweepWithheldSubmitsIn(panes []PaneView, now time.Time) {
 // variable so a test runs it in line and sees what it decided.
 var sweepGo = func(f func()) { go f() }
 
-// surfaceUndeliveredSubmit reports a message we could not deliver and could not
-// prove the fate of. Loud on purpose: at this point the honest statement is "we
-// do not know", and the operator is the only one who can resolve it.
+// surfaceUndeliveredSubmit reports only for the resolver that wins the
+// claim against the output hook, maintenance and the next send.
 func (p *Pane) surfaceUndeliveredSubmit(ps *pendingSubmit, why string) {
-	if !p.takePendingSubmit(ps) {
-		return // Another resolver got there first; one message, one report.
+	if p.takePendingSubmit(ps) {
+		p.finishUnsubmitted(ps, why)
 	}
-	waited := time.Since(ps.withheldAt).Round(time.Second)
-	// The screen fields are diagnostics: a pane with no screen still gets its
-	// report (ini-cg8y).
-	tail, found, composer, inBlock := "", false, "(no screen)", false
-	if p.emu != nil {
-		tail, found = composerTail(p)
-		composer, inBlock = composerSnapshot(p), found && submitStillHeld(p, tail, ps)
-	}
-	LogInfo("inject", "withheld submit NOT DELIVERED", "pane", p.name, "mode", ps.mode,
-		"reason", why, "waited", waited, "text", ps.preview,
-		"tail_at_withhold", logSnippet(ps.tailAtWithhold), "tail_now", logSnippet(tail),
-		"composer", composer, "body_in_block", inBlock,
-		"loop_missed_last_min", loopMissedLastMinute.Load())
-	p.emitUndeliveredSubmit(ps, why, waited)
 }
 
-// emitUndeliveredSubmit is the operator-facing half of an undelivered report:
-// the "NOT delivered (...)" event the toast and the event log both
-// read. Shared by the belt and the submit confirmation (ini-nma5) so both
-// speak one format.
+// emitUndeliveredSubmit reports a failed confirmation after Enter.
 func (p *Pane) emitUndeliveredSubmit(ps *pendingSubmit, why string, waited time.Duration) {
 	// The WAIT is in the message: a bound that is generous still leaves the
 	// operator needing to know a message sat for 90s rather than arriving
@@ -3073,9 +3003,7 @@ func (p *Pane) emitUndeliveredSubmit(ps *pendingSubmit, why string, waited time.
 		ps.from, withheldNotDeliveredLine(p.name, waited, why, ps.preview))
 }
 
-// withheldNotDeliveredLine is what the sender of a withheld message hears
-// when it ends not delivered (ini-hkxn): which pane, that it was not
-// delivered and why, and that it needs sending again, with its start.
+// withheldNotDeliveredLine identifies a message whose Enter was not taken.
 func withheldNotDeliveredLine(pane string, waited time.Duration, why, preview string) string {
 	return fmt.Sprintf("%s did not get your message (not delivered after %s: %s); send it again: %s",
 		pane, waited, why, preview)
@@ -3115,9 +3043,13 @@ func (p *Pane) emitSubmitReportTo(prefix, detail, from, toSender string) {
 		probe = sessionClaudeVersion
 	}
 	events, sink := p.eventCh, p.reportSink.Load()
+	var quit <-chan struct{}
+	if prefix == notSubmittedPrefix {
+		quit = p.eventQuit
+	}
 	probe.report(func(versions string) {
 		event.Detail = prefix + versions + ") " + event.Detail
-		deliverReport(events, sink, event)
+		deliverReport(events, quit, sink, event)
 	})
 }
 

@@ -15,8 +15,7 @@ type SendVerdict struct {
 	// Removed counts what cleanMessage took out of the body before it was
 	// typed (ini-47vy); 0 for a clean message.
 	Removed int
-	// Receipt is the receipt of a send that ended in a hold (ini-yjcy):
-	// a held or deferred line ends with it.
+	// Receipt names a hold before typing or a pending Enter after typing.
 	Receipt string
 }
 
@@ -58,7 +57,7 @@ const (
 // Reasons the send path gives that are not the watcher's own.
 const (
 	afterUnsupportedReason = "--after requires a Codex, agy or Grok Build pane"
-	withheldVerdictReason  = "submit withheld, awaiting composer repaint; the TUI delivers it when the box repaints and reports"
+	withheldVerdictReason  = "submit withheld, awaiting composer repaint"
 	uncheckedVerdictReason = "no delivery check for this agent type"
 	// openCodeUncheckedReason is an OpenCode send's verdict until initech
 	// reads an OpenCode box (ini-rwci): unconfirmed, so the sender never
@@ -75,6 +74,15 @@ const (
 	relayedVerdictReason   = "relayed on to another machine, which does not answer a relay"
 )
 
+// sendFailureLine distinguishes a refusal to type from a withheld Enter
+// that cannot safely be retried. Local and relayed sends use the same line.
+func sendFailureLine(name, reason string) string {
+	if strings.HasPrefix(reason, "not submitted: ") {
+		return reason
+	}
+	return fmt.Sprintf("not delivered to %s: %s", name, reason)
+}
+
 // verdictIPCResponse is the reply to a send whose verdict is v, for the agent
 // named name. Not delivered is an error, so every caller of the send action
 // treats it as the refusal it already handles; the rest are OK with the
@@ -83,13 +91,13 @@ const (
 func verdictIPCResponse(name string, v SendVerdict, deferred string) IPCResponse {
 	switch v.Outcome {
 	case DeliveryNotDelivered:
-		return IPCResponse{Error: fmt.Sprintf("not delivered to %s: %s", name, v.Reason), Delivery: v.Outcome, Data: v.Reason, Removed: v.Removed}
+		return IPCResponse{Error: sendFailureLine(name, v.Reason), Delivery: v.Outcome, Data: v.Reason, Removed: v.Removed}
 	case DeliveryDeferred:
 		if v.Reason != "" {
 			deferred = v.Reason
 		}
 		return IPCResponse{OK: true, Delivery: v.Outcome, Data: withReceipt(deferred, v.Receipt), Removed: v.Removed}
-	case DeliveryHeld:
+	case DeliveryHeld, DeliveryUnconfirmed:
 		return IPCResponse{OK: true, Delivery: v.Outcome, Data: withReceipt(v.Reason, v.Receipt), Removed: v.Removed}
 	}
 	return IPCResponse{OK: true, Delivery: v.Outcome, Data: v.Reason, Removed: v.Removed}
@@ -107,7 +115,7 @@ func verdictControlResp(v SendVerdict, deferred string) ControlResp {
 			deferred = v.Reason
 		}
 		return ControlResp{OK: true, Delivery: v.Outcome, Data: withReceipt(deferred, v.Receipt), Removed: v.Removed}
-	case DeliveryHeld:
+	case DeliveryHeld, DeliveryUnconfirmed:
 		return ControlResp{OK: true, Delivery: v.Outcome, Data: withReceipt(v.Reason, v.Receipt), Removed: v.Removed}
 	}
 	return ControlResp{OK: true, Delivery: v.Outcome, Data: v.Reason, Removed: v.Removed}

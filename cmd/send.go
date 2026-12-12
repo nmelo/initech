@@ -46,6 +46,8 @@ needs a retry), prints one line and exits with:
      (one reason: a message to a Claude Code agent that begins with "/" and
      is longer than 800 characters, or more than 3 lines, would paste rather
      than run as a command, so it is refused before anything is typed)
+  1  not submitted: too short to prove it is ours; your text is in <agent>'s box, peek <agent>
+  2  submit withheld, awaiting composer repaint: not confirmed; peek <agent>; receipt <id>
   2  could not confirm delivery to <agent>: <reason>; peek the pane
   0  sent to <agent>, unconfirmed: no delivery check for this agent type
      (generic commands other than agy and Grok Build)
@@ -370,6 +372,12 @@ func deliverRequestVia(w io.Writer, call ipcCaller, req tui.IPCRequest) (string,
 	case resp.Delivery == tui.DeliveryUnchecked:
 		fmt.Fprintf(w, "sent to %s, unconfirmed: %s%s\n", name, resp.Data, removed)
 	case resp.Delivery == tui.DeliveryUnconfirmed:
+		if words, id := tui.SplitReceipt(resp.Data); id != "" {
+			return resp.Delivery, &unconfirmedSendError{
+				line:   fmt.Sprintf("%s: not confirmed; peek %s; receipt %s%s", words, name, id, removed),
+				reason: resp.Data,
+			}
+		}
 		return resp.Delivery, unconfirmedSend(name, resp.Data+removed)
 	case resp.Delivery == "":
 		// An OK with no verdict is a TUI that answers before its verdict.

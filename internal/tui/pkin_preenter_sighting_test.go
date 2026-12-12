@@ -352,25 +352,23 @@ func TestPkin_TextLeftInTheBoxIsStillResentOnceThenNotDelivered(t *testing.T) {
 	})
 }
 
-// Criterion 4, from the real entry point: the box changed when the paste
-// ended (so the belt let the Enter go) but never showed our text. That is
-// not a sighting, so the cleared box after the Enter stays unconfirmed.
+// A changed composer can hold an operator's draft. The send must
+// withhold Enter and the watch must never report that change as delivery.
 func TestPkin_ABoxThatOnlyChangedIsNeverConfirmed(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
-		nma5Window(t, 300*time.Millisecond)
 		f := &pkinFake{body: nma5Body, shows: "❯ lunch?", after: "❯ ", takes: func(int) bool { return true }}
 		p, events := pkinSendRig(t, f)
-		pkinSend(p, nma5Body)
-		select {
-		case ev := <-events:
-			if !strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix) || !strings.Contains(ev.Detail, "never seen") {
-				t.Fatalf("reported %q, want could not confirm, never seen", ev.Detail)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("a box that never showed our text was passed over in silence")
+		v := pkinSend(p, nma5Body)
+		if v.Outcome != DeliveryUnconfirmed || v.Receipt == "" || f.enters.Load() != 0 {
+			t.Fatalf("foreign text: verdict %+v, Enters %d", v, f.enters.Load())
 		}
-		if n := f.enters.Load(); n != 1 {
-			t.Fatalf("sent %d Enters, want 1 (unknown presses nothing)", n)
+		if ev := nextSubmitReport(events); !strings.HasPrefix(ev.Detail, withheldVerdictReason) {
+			t.Fatalf("missing withheld report: %+v", ev)
+		}
+		ps := xl9Pending(p)
+		p.judgeWithheld(ps, ps.deadline)
+		if ev := nextSubmitReport(events); !strings.HasPrefix(ev.Detail, notSubmittedPrefix) || f.enters.Load() != 0 {
+			t.Fatalf("foreign text: report %+v, Enters %d", ev, f.enters.Load())
 		}
 	})
 }

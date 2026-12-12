@@ -48,16 +48,32 @@ func agentEventTypeFromWire(s string) (EventType, bool) {
 // event channel exactly as EmitEvent always sent it, then to the report sink
 // when the pane has one.
 func (p *Pane) reportEvent(ev AgentEvent) {
-	deliverReport(p.eventCh, p.reportSink.Load(), ev)
+	deliverReport(p.eventCh, nil, p.reportSink.Load(), ev)
 }
 
 // deliverReport is reportEvent with the channel and sink already read, for a
-// report raised asynchronously after the pane may have changed.
-func deliverReport(events chan<- AgentEvent, sink *reportSinkFn, ev AgentEvent) {
+// report raised asynchronously after the pane may have changed. Only the
+// final outcome of a withheld submit supplies the window's quit channel.
+func deliverReport(events chan<- AgentEvent, quit <-chan struct{}, sink *reportSinkFn, ev AgentEvent) {
 	if ev.Time.IsZero() {
 		ev.Time = time.Now()
 	}
-	EmitEvent(events, ev)
+	// A sender's only outcome cannot be dropped like an ordinary toast.
+	// Neither the read loop nor the UI can wait for space in this queue.
+	if events != nil && quit != nil && ev.From != "" && ev.ToSender != "" {
+		select {
+		case events <- ev:
+		default:
+			go func() {
+				select {
+				case events <- ev:
+				case <-quit:
+				}
+			}()
+		}
+	} else {
+		EmitEvent(events, ev)
+	}
 	if sink != nil {
 		(*sink)(ev)
 	}

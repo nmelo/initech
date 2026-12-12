@@ -207,7 +207,9 @@ func TestHeldMail_DeadlineReportsTheWaitOnALivePane(t *testing.T) {
 func TestHeldMail_DeferredThenDeliveredIsTwoInfoLines(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		logs := captureLogs(t)
-		p, _, _ := heldMailPane(t, "eng3")
+		f := &pkinFake{body: "[from super] go", after: "❯ ", takes: func(int) bool { return true }}
+		p, _ := pkinSendRig(t, f)
+		p.name = "eng3"
 		p.latchDialogOpen("Claude needs your permission")
 		p.noteDialogSighting()
 		p.SendText("[from super] go", true)
@@ -222,6 +224,9 @@ func TestHeldMail_DeferredThenDeliveredIsTwoInfoLines(t *testing.T) {
 				(strings.Contains(line, "deferred: modal open") || strings.Contains(line, "held message delivered")) {
 				info++
 			}
+		}
+		if f.enters.Load() != 1 {
+			t.Fatalf("held mail received %d Enters, want one", f.enters.Load())
 		}
 		if info != 2 {
 			t.Errorf("%d Info lines for one deferred-then-delivered message, want 2:\n%s", info, logs.String())

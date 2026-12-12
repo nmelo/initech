@@ -499,6 +499,7 @@ type QueuedMessage struct {
 // delivered on the next resume from any trigger -- degraded to delayed, never
 // to lost.
 func (t *TUI) wireSuspendResume(p *Pane) {
+	p.eventQuit = t.quitCh
 	p.setHeldHook(t.held) // every pane window 1 owns writes the held file (ini-8rkg)
 	p.SetOnSuspendedMessage(func(pane *Pane) {
 		run := t.safeGo
@@ -716,14 +717,14 @@ func (p *Pane) drainModalQueue() {
 			return
 		}
 		p.beginRedelivery(m)
-		v := p.sendText(m.Text, m.Enter, true, sendOrigin{Receipt: m.Receipt})
+		v := p.sendText(m.Text, m.Enter, true, sendOrigin{From: m.From, Receipt: m.Receipt})
 		if !p.endRedelivery() {
 			return // re-held at the front: the dialog is back; wait for it.
 		}
 		if v.Receipt == "" {
 			p.settleReceipt(m, v) // typed, or dropped when refused; a re-hold kept it held
 		}
-		if (m.HeldForDialog || m.DND) && !p.IsSuspended() {
+		if (m.HeldForDialog || m.DND) && !p.IsSuspended() && (v.Outcome == DeliveryDelivered || v.Outcome == DeliveryUnchecked) {
 			LogInfo("inject", "held message delivered", "pane", p.name, "dnd", m.DND,
 				"waited", time.Since(m.Time).Round(time.Second))
 		}

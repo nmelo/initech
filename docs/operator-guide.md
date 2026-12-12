@@ -685,7 +685,7 @@ Recovery: `initech send <agent> "You were working on <bead-id>. Run bd show <bea
   In a short pane, where Claude Code scrolls a long message inside the box and the box's bottom edge
   falls below the pane, the end of the message still in view counts as seen.
   A `--no-enter` send submits nothing and also reads delivered. A send that wakes a Codex, agy or Grok Build pane gets a hold receipt while the input box starts.
-- Every line for a message initech holds instead of typing ends with ` (receipt <id>)`, whatever held it: do-not-disturb, the wake of a suspended agent (`queued for <agent>, woken: delivered in order now that it is up (<N> ahead) (receipt <id>)`), the machine ceiling, a dialog, `--after`, or a pane that is not reading its input. A delivered, unconfirmed, unchecked or refused send prints none. The receipt names that one message: `initech send <agent> --withdraw <id>` removes it before it is typed, and only its sender can. A receipt survives a restart of window 1 with the message it names.
+- Every line for a message initech holds instead of typing ends with ` (receipt <id>)`, whatever held it: do-not-disturb, the wake of a suspended agent (`queued for <agent>, woken: delivered in order now that it is up (<N> ahead) (receipt <id>)`), the machine ceiling, a dialog, `--after`, or a pane that is not reading its input. A send with a withheld Enter also has a receipt. Other unconfirmed sends, delivered, unchecked and refused sends have none. The receipt names that one message: `initech send <agent> --withdraw <id>` removes it before it is typed, and only its sender can. A receipt for mail still waiting to be typed survives a restart of window 1 with the message it names. A withheld Enter is tracked in memory in the receiving session.
 - `not delivered to <agent>: <reason>` (exit 1): the message could not be typed, or the submitted text remains in the composer. Claude and Codex may retry Enter once while the original draft is still visible.
 - `not delivered to <agent>: a slash command of <n> characters would paste, not run; Claude takes a
   command of at most 800` or `not delivered to <agent>: a slash command of <n> lines would paste, not
@@ -696,20 +696,23 @@ Recovery: `initech send <agent> "You were working on <bead-id>. Run bd show <bea
   hold it. A command of up to 3 lines and 800 characters is typed and runs. Plain text of any length
   is typed as before (Claude reads a pasted block), and Codex, OpenCode and generic agents are not
   checked.
-- `could not confirm delivery to <agent>: <reason>; peek the pane` (exit 2): initech could not tell
-  either way (the reasons are below). When initech held back the Enter, the reason is `submit withheld,
-  awaiting composer repaint; the TUI delivers it when the box repaints and reports`, and the outcome
-  arrives later as a toast. initech never presses Enter on it without our text in the box; its fate is
-  one of three, read from the pane. Delivered: the box is empty and the message's first and last lines
-  show above the prompt in two readings in a row, where they were not before (someone or something else
-  pressed Enter), or Claude's queued-message line holds it; the sender hears nothing more. Not delivered:
-  the box holds other text and the message is nowhere above it, or the agent's process exited and was not
-  replaced within the wait (a restart is not a loss: the message carries over to the new process, whose box
-  keeps the draft, and is judged there the same way); the sender is told once, an agent as `[from initech] <agent> did not get your message (not
-  delivered after <n>s: <why>); send it again: <its start>` and the operator as a notice in window 1.
-  Not known, in every other case, an emptied box among them, once the wait ends: the sender is told
-  `[from initech] the message to <agent> sent at <HH:MM> may or may not have arrived`, the screen is
-  captured as for an UNKNOWN, and nothing is sent again.
+- `not submitted: too short to prove it is ours; your text is in <agent>'s box, peek <agent>`
+  (exit 1) means the initial paste did not echo in time and the message has fewer than 12 non-space
+  characters. Initech cannot safely identify it later. It presses no key and starts no watch.
+- `submit withheld, awaiting composer repaint: not confirmed; peek <agent>; receipt <id>` (exit 2)
+  means initech wrote the message and held back Enter. Check the pane before sending anything else.
+  Initech checks the box for up to five minutes. It never pastes the message again. A message
+  already held for a dialog or another reason keeps the same receipt.
+- A sender in this session receives one line, either
+  `[from initech] your message to <agent> (receipt <id>) was delivered after the box repainted`
+  or `[from initech] your message to <agent> (receipt <id>) was not submitted by initech: <reason>`.
+  The operator sees a notice in window 1. If the notice would go back into the failed pane,
+  including a failed super, it goes to the operator instead. A sender in this session can also set
+  `initech watch set --to <agent> --receipt <id> --delivered --why 'check the reply' --until 6m`
+  while the receipt is pending. A script outside a pane or an agent in another session gets the
+  receipt only. Ask the receiving session's super to look up that receipt in `.initech/initech.log`.
+- `could not confirm delivery to <agent>: <reason>; peek the pane` (exit 2) means the outcome
+  could not be read, for example after Enter. Check the pane before sending again.
 - `not delivered to <agent>: <agent> is <n> rows tall, too short to confirm a long message; widen or raise
   it, or send at most <w> characters on one line (a longer text: write it to a file and send its path)`
   (exit 1): short tiles accept long sends because the agent runs in a 40-row terminal. This refusal applies if the terminal itself is under 6 rows. At that height Claude Code draws
@@ -717,7 +720,7 @@ Recovery: `initech send <agent> "You were working on <bead-id>. Run bd show <bea
   characters, on one line) is refused before anything is typed; a message nobody waits on, such as held
   mail, tells its sender the same. A message that fits one box row types as before. The notice never goes into the agent that did
   not get the message: when it would (initech's own line to super, or an agent's message to itself),
-  only the log has it. A running initech older than the command answers with `older initech
+  the operator gets a notice and the log records it. A running initech older than the command answers with `older initech
   running; restart it for delivery verdicts`; an agent on a machine running an older initech, with
   `older initech on <host>`.
 - Claude Code, Codex, and generic panes launched with the `agy` executable have delivery checks. When a role omits `agent_type`, the `codex` and `agy` executables select their own readers. Initech checks for the pasted text in the composer before pressing Enter. A new user message above the emptied composer confirms delivery. On Codex and agy, Initech compares the visible text with the sent message after rendering Markdown and collapsing whitespace. A complete short message can match exactly. A partial preview must match from the start for at least 16 Unicode characters after normalization. The display’s trailing ellipsis and keyboard hint do not count toward that minimum. A message taller than agy's input box scrolls it, and agy shows `> ↑ N more lines` on the prompt row: Initech reads the rows under that marker as the end of the sent text, including a long word (such as a path) that agy split across rows or whose start is hidden above them. If the text is still in the box after Enter, the send answers `not delivered to <agent>: Enter not taken; the text is still in the composer` and exits 1. If the proof is incomplete, the send exits 2 and saves the screen beside the log.
@@ -785,11 +788,19 @@ and is delivered. Nor is an agent still starting: the send answers `held for <ag
 - A held message that cannot be delivered (the agent's process exited, the agent was removed, or a dialog stayed open for 10 minutes) is reported as `NOT delivered (...)` in a toast and the event log, with how long it waited. Re-send it.
 - Restarting an agent (`initech restart <agent>`, or restart from the command bar or the `top` modal) carries the messages waiting for it to the new process, which receives them once it is ready; `initech restart` says how many it carried. If the new process cannot start, the messages stay where they were and are reported as stranded.
 
-When initech cannot see the message in the agent's input box, it holds back the Enter instead of
-guessing, keeps checking, and logs exactly one outcome for that message: `withheld submit DELIVERED`
-(the text was found and submitted), `withheld submit SUPERSEDED` (a later send reached the agent
-first and this one was reported not delivered), or `withheld submit NOT DELIVERED`. It never presses
-Enter while a dialog or option picker is open. A NOT DELIVERED or SUPERSEDED message needs to be resent.
+A late Enter requires the message alone in the box and at least 12 non-space characters.
+A scrolled box must show one continuous suffix through the last character, with at least 12
+non-space characters visible and no draft before the paste. A collapsed paste must be the
+only thing in the box, must be new, and must match the size rules below. Initech checks these
+conditions before submitting, including when another send arrives. It never presses Enter
+into a dialog or after the operator has typed into the pane since the paste began.
+
+Initech records one final result with the receipt in the receiving session's log.
+`withheld submit DELIVERED` means initech pressed Enter once on the matching box.
+`withheld submit NOT SUBMITTED` gives the reason, such as different text, another send,
+an exited pane, or the end of the five-minute wait. A replacement pane can carry the pending
+message for the rest of that wait. If someone else empties the box, the notice says
+`not submitted by initech`. The agent may already have received it.
 
 After pressing Enter, initech counts a message as delivered only when it has seen the message in the
 agent's input box, before or after the Enter (its text, or Claude's `[Pasted text #N +M lines]`
@@ -818,7 +829,9 @@ different count, or other text only), it presses nothing and reports
 `could not confirm delivery (...)` in a toast and the event log, with the reason. When the
 reason is that the message was never seen in the box, it names how many readings initech took and the
 first line of the box in the last reading before the Enter and the last after it (`no box`, `an empty
-box`, or the line, cut to 60 characters). initech then keeps watching that agent's box for up to 5 minutes: if the box holds that message's own text and nothing else (not a collapsed `[Pasted text #N]` line, which another paste could also show, and not with anything typed before or after it, such as your own draft) and no dialog is open, it presses Enter once and reports `delivered after the composer repainted (...)`; if the box shows something else it stops watching and reports nothing more; a message waiting in the box this way is also sent before the agent's next message arrives. Check the agent's pane before re-sending: a message that reads `could not confirm` may already be there, or be sent this way.
+box`, or the line, cut to 60 characters). After an unconfirmed Enter, initech can still retry once for up to five minutes
+if the box proves it holds only the original text and no dialog is open. A collapsed marker
+alone is insufficient for this retry. Check the pane before re-sending.
 
 A reading of the box counts only when the box's own rows, from the `❯` row through its bottom border,
 read the same and in the same place before and after it; an answer streaming above the box, the spinner

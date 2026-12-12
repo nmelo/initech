@@ -86,8 +86,7 @@ func TestDaemonMaintenance_TheTickerRunDaemonStartsResolvesHeldMail(t *testing.T
 }
 
 // Criterion 2: a withheld Enter past its deadline is reported, not kept.
-// Its fate was never seen, so it reads UNKNOWN (ini-e1lp: NOT DELIVERED
-// only on sight). The verdict reads the screen off the maintenance
+// The screen never proved ownership. The verdict runs off the maintenance
 // goroutine, so the test waits on its report.
 func TestDaemonMaintenance_AWithheldSubmitPastItsDeadlineIsReported(t *testing.T) {
 	logs := captureLogs(t)
@@ -107,8 +106,8 @@ func TestDaemonMaintenance_AWithheldSubmitPastItsDeadlineIsReported(t *testing.T
 	if left != nil {
 		t.Fatal("a withheld submit past its deadline is still pending on the daemon")
 	}
-	if !strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix) || !strings.Contains(logs.String(), "withheld submit UNKNOWN") {
-		t.Errorf("report %q; log:\n%s\nwant the UNKNOWN line", ev.Detail, logs.String())
+	if !strings.HasPrefix(ev.Detail, notSubmittedPrefix) || !strings.Contains(logs.String(), "withheld submit NOT SUBMITTED") {
+		t.Errorf("report %q; log:\n%s\nwant the NOT SUBMITTED line", ev.Detail, logs.String())
 	}
 }
 

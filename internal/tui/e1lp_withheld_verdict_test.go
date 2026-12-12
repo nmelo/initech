@@ -7,11 +7,9 @@ import (
 	"time"
 )
 
-// ini-e1lp: after a withhold, a box that empties may have been submitted by
-// another key (the chief of staff's stopgap pressed Enter at 12:00:47 and the sender was
-// told NOT DELIVERED). The withheld verdict is DELIVERED only on the
-// two-sided proof or the queued line, NOT DELIVERED only on sight, UNKNOWN
-// otherwise. Deadlines are set by hand; every wait is on an event.
+// A withheld message can be submitted by another key. Only report what
+// initech did, including when the pane shows evidence of that other key.
+// Deadlines are injected and the test reads keys up to a sentinel.
 
 const e1Body = "how did the key reach the Mac kind, and by whose hand?"
 
@@ -68,9 +66,9 @@ func e1Withhold(t *testing.T, before []string) *e1Rig {
 	p, submits, events := proofPaneSized(t, 31, 15)
 	paintRows(t, p, before)
 	p.setSendFrom("eng5")
-	withholdSubmit(p, e1Body, "bracketed", "", "")
+	withholdSubmit(p, newPendingSubmit(e1Body, "bracketed", ""), "", "")
 	p.setSendFrom("")
-	<-events // the withhold's own event
+	nextSubmitReport(events) // the withhold's own event
 	return &e1Rig{p: p, ps: xl9Pending(p), events: events, submits: submits}
 }
 
@@ -98,8 +96,7 @@ func (r *e1Rig) keys(t *testing.T) string {
 }
 
 // AC1, the chief of staff's case: a box emptied by another key is never NOT DELIVERED.
-// Before the deadline it waits; at it, UNKNOWN, a capture, and the sender
-// told it may or may not have arrived. No key is pressed.
+// The sender learns that initech did not press Enter. No loss is inferred.
 func TestWithheldE1lp_AnEmptiedBoxIsNeverNotDelivered(t *testing.T) {
 	r := e1Withhold(t, e1Before)
 	r.show(t, e1Emptied)
@@ -109,24 +106,24 @@ func TestWithheldE1lp_AnEmptiedBoxIsNeverNotDelivered(t *testing.T) {
 	}
 	r.pastDeadline()
 	r.p.judgeWithheld(r.ps, time.Now())
-	ev := <-r.events
+	ev := nextSubmitReport(r.events)
 	if strings.HasPrefix(ev.Detail, undeliveredSubmitPrefix) {
 		t.Fatalf("emptied box read as NOT DELIVERED: %q", ev.Detail)
 	}
-	if !strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix) || !strings.Contains(ev.Detail, withheldEmptiedWhy) {
-		t.Fatalf("event %q, want UNKNOWN naming the emptied box", ev.Detail)
+	if !strings.HasPrefix(ev.Detail, notSubmittedPrefix) || !strings.Contains(ev.Detail, withheldEmptiedWhy) {
+		t.Fatalf("event %q, want not submitted by initech naming the emptied box", ev.Detail)
 	}
-	if ev.From != "eng5" || !strings.HasPrefix(ev.ToSender, "the message to eng2 sent at ") || !strings.HasSuffix(ev.ToSender, " may or may not have arrived") {
+	if ev.From != "eng5" || !strings.Contains(ev.ToSender, r.ps.receipt) || !strings.Contains(ev.ToSender, "not submitted by initech:") {
 		t.Fatalf("sender line %+v", ev)
 	}
 	if k := r.keys(t); strings.ContainsAny(k, "\r\n") {
-		t.Fatalf("a key was pressed on UNKNOWN: %q", k)
+		t.Fatalf("a key was pressed after the box emptied: %q", k)
 	}
 }
 
 // Rule 1: our message newly above the prompt and the box empty, in two equal
-// samples in a row, is DELIVERED; one sample is not enough.
-func TestWithheldE1lp_TwoSamplesAboveThePromptAreDelivered(t *testing.T) {
+// samples in a row, ends the watch without another Enter; one sample is not enough.
+func TestWithheldE1lp_TwoSamplesAboveThePromptReportAnExternalSubmit(t *testing.T) {
 	r := e1Withhold(t, e1Before)
 	r.show(t, e1Delivered)
 	r.p.judgeWithheld(r.ps, time.Now())
@@ -134,9 +131,9 @@ func TestWithheldE1lp_TwoSamplesAboveThePromptAreDelivered(t *testing.T) {
 		t.Fatal("one sample decided it")
 	}
 	r.p.judgeWithheld(r.ps, time.Now())
-	ev := <-r.events
-	if !strings.HasPrefix(ev.Detail, deliveredLateSubmitPrefix) || !strings.Contains(ev.Detail, withheldSeenAbove) {
-		t.Fatalf("event %q, want DELIVERED naming the evidence", ev.Detail)
+	ev := nextSubmitReport(r.events)
+	if !strings.HasPrefix(ev.Detail, notSubmittedPrefix) || !strings.Contains(ev.Detail, withheldSeenAbove) {
+		t.Fatalf("event %q, want the external submit naming the evidence", ev.Detail)
 	}
 	if k := r.keys(t); strings.ContainsAny(k, "\r\n") {
 		t.Fatalf("a key was pressed for a message another key submitted: %q", k)
@@ -144,7 +141,7 @@ func TestWithheldE1lp_TwoSamplesAboveThePromptAreDelivered(t *testing.T) {
 }
 
 // The proof is two-sided: our message already above the prompt before the
-// withhold proves nothing, so an empty box then reads UNKNOWN at the deadline.
+// withhold proves nothing, so the deadline still ends the watch.
 func TestWithheldE1lp_ABodyAlreadyAboveBeforeIsNoProof(t *testing.T) {
 	before := append([]string{"> how did the key reach the Mac", "  kind, and by whose hand?"}, e1Before...)
 	r := e1Withhold(t, before)
@@ -156,65 +153,65 @@ func TestWithheldE1lp_ABodyAlreadyAboveBeforeIsNoProof(t *testing.T) {
 	}
 	r.pastDeadline()
 	r.p.judgeWithheld(r.ps, time.Now())
-	if ev := <-r.events; !strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix) {
-		t.Fatalf("event %q, want UNKNOWN", ev.Detail)
+	if ev := nextSubmitReport(r.events); !strings.HasPrefix(ev.Detail, notSubmittedPrefix) {
+		t.Fatalf("event %q, want not submitted by initech", ev.Detail)
 	}
 }
 
 // Rule 1: Claude's queued line (the captured 40-column mid-turn screen, our
 // message queued above the box, the box reading the queued hint) is
-// DELIVERED at once.
-func TestWithheldE1lp_TheQueuedLineIsDelivered(t *testing.T) {
+// evidence of an external submit. Initech sent no key.
+func TestWithheldE1lp_TheQueuedLineReportsAnExternalSubmit(t *testing.T) {
 	xl9LogDir(t)
 	after := xl9Capture(t, "haiku318_queued_midturn_w40.txt", "a queued line typed mid-turn", e1Body)
 	rows := strings.Split(after, "\r\n")
 	p, _, events := proofPaneSized(t, 40, len(rows)+2) // the queued line wraps once at 40
 	paintRows(t, p, []string{strings.Repeat("─", 40), "❯ " + e1Body, strings.Repeat("─", 40)})
-	withholdSubmit(p, e1Body, "bracketed", "", "")
-	<-events
+	withholdSubmit(p, newPendingSubmit(e1Body, "bracketed", ""), "", "")
+	nextSubmitReport(events)
 	ps := xl9Pending(p)
 	paintRows(t, p, rows)
 	p.judgeWithheld(ps, time.Now())
-	if ev := <-events; !strings.HasPrefix(ev.Detail, deliveredLateSubmitPrefix) || !strings.Contains(ev.Detail, withheldSeenQueued) {
-		t.Fatalf("event %q, want DELIVERED by the queued line", ev.Detail)
+	if ev := nextSubmitReport(events); !strings.HasPrefix(ev.Detail, notSubmittedPrefix) || !strings.Contains(ev.Detail, withheldSeenQueued) {
+		t.Fatalf("event %q, want the external submit by the queued line", ev.Detail)
 	}
 }
 
 // Rule 2: the box holds other text and our message is nowhere above it:
-// NOT DELIVERED, at once, with the sender line.
-func TestWithheldE1lp_OtherTextAndOursNowhereIsNotDelivered(t *testing.T) {
+// the watch ends at once, with the sender line.
+func TestWithheldE1lp_OtherTextEndsTheWatchWithoutEnter(t *testing.T) {
 	r := e1Withhold(t, e1Before)
 	draft := append([]string(nil), e1Emptied...)
 	draft[3] = "❯ the operator types a draft"
 	r.show(t, draft)
 	r.p.judgeWithheld(r.ps, time.Now())
-	ev := <-r.events
-	if !strings.HasPrefix(ev.Detail, undeliveredSubmitPrefix) || !strings.Contains(ev.Detail, withheldOtherText) {
-		t.Fatalf("event %q, want NOT DELIVERED naming the other text", ev.Detail)
+	ev := nextSubmitReport(r.events)
+	if !strings.HasPrefix(ev.Detail, notSubmittedPrefix) || !strings.Contains(ev.Detail, withheldOtherText) {
+		t.Fatalf("event %q, want not submitted naming the other text", ev.Detail)
 	}
-	if ev.From != "eng5" || !strings.Contains(ev.ToSender, "eng2 did not get your message") {
+	if ev.From != "eng5" || !strings.Contains(ev.ToSender, "not submitted by initech: "+withheldOtherText) {
 		t.Fatalf("sender line %+v", ev)
 	}
 }
 
 // Rule 2 as amended (ini-w6kr): a pane that exited and was not replaced by
-// the deadline is NOT DELIVERED; a restart is not a loss, the message moves
+// the deadline ends the watch. On a restart the message moves
 // to the replacement (TestShortPaneW6kr_ARestartCarriesTheMessageToTheNewPane).
-func TestWithheldE1lp_AnExitedPaneNotReplacedIsNotDelivered(t *testing.T) {
+func TestWithheldE1lp_AnExitedPaneNotReplacedEndsTheWatch(t *testing.T) {
 	r := e1Withhold(t, e1Before)
 	r.p.mu.Lock()
 	r.p.alive = false
 	r.p.mu.Unlock()
 	r.pastDeadline()
 	sweepWithheldSubmitsIn([]PaneView{r.p}, time.Now())
-	if ev := <-r.events; !strings.HasPrefix(ev.Detail, undeliveredSubmitPrefix) || !strings.Contains(ev.Detail, "the pane exited and was not replaced") {
+	if ev := nextSubmitReport(r.events); !strings.HasPrefix(ev.Detail, notSubmittedPrefix) || !strings.Contains(ev.Detail, "the pane exited and was not replaced") {
 		t.Fatalf("exit: event %q", ev.Detail)
 	}
 }
 
 // Feed it nothing: an empty screen, and no screen kept at the withhold,
-// reads UNKNOWN at the deadline, never DELIVERED or NOT DELIVERED.
-func TestWithheldE1lp_NothingToReadIsUnknown(t *testing.T) {
+// reports no submission at the deadline.
+func TestWithheldE1lp_NothingToReadReportsNoSubmitAtTheBound(t *testing.T) {
 	r := e1Withhold(t, nil)
 	r.ps.screenAtWithhold = nil
 	r.show(t, nil)
@@ -225,7 +222,7 @@ func TestWithheldE1lp_NothingToReadIsUnknown(t *testing.T) {
 	}
 	r.pastDeadline()
 	r.p.judgeWithheld(r.ps, time.Now())
-	if ev := <-r.events; !strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix) {
-		t.Fatalf("event %q, want UNKNOWN", ev.Detail)
+	if ev := nextSubmitReport(r.events); !strings.HasPrefix(ev.Detail, notSubmittedPrefix) {
+		t.Fatalf("event %q, want not submitted by initech", ev.Detail)
 	}
 }

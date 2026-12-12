@@ -1,0 +1,15 @@
+  ROW044 ROW045 ROW046 ROW047 ROW048 ROW049
+  ROW050 ROW051 ROW052 ROW053 ROW054 ROW055
+  ROW056 ROW057 ROW058 ROW059 ROW060 ROW061
+  ROW062 ROW063 ROW064 ROW065 ROW066 ROW067
+  ROW068 ROW069 ROW070 ROW071 ROW072 ROW073
+  ROW074 ROW075 ROW076 ROW077 ROW078 ROW079
+  ROW080 ROW081 ROW082 ROW083 ROW084 ROW085 end
+
+· Nucleating…
+                   ctrl+y to paste deleted text
+─────────────────────────────────────────────────
+❯
+─────────────────────────────────────────────────
+  ⎇ main │ Haiku 5.5 medium │ Demo │ 8% │ 50% ▓▓▓
+  ⏵⏵ auto mode on · esc to interrupt · ← 2 age…

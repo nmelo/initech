@@ -37,7 +37,7 @@ func TestShortPaneW6kr_ABoxCutByTheBottomEdgeIsRead(t *testing.T) {
 		}
 		p, _, _ := proofPaneSized(t, 55, len(rows))
 		paintRows(t, p, rows)
-		if accepted, last := composerAcceptedBody(p, "", newPendingSubmit("a long body whose end is in the box", "bracketed", "")); !accepted {
+		if accepted, last := composerAcceptedBody(p, "", newPendingSubmit("text above the scroll "+strings.Join(rows[hkxnBoxRow(rows):], ""), "bracketed", "")); !accepted {
 			t.Errorf("%s: the belt withheld a body in a box cut by the bottom edge (last %q)", c.file, last)
 		}
 	}
@@ -122,7 +122,7 @@ func TestShortPaneW6kr_AnUnwaitedRefusalTellsTheSender(t *testing.T) {
 
 // Ruling 2 (rule 2 of the ruling): a restart carries the withheld message to
 // the replacement pane, where the draft is still in the box (qa2's case);
-// there it reads DELIVERED once seen submitted, never NOT DELIVERED.
+// there the watch reports that somebody else submitted it.
 func TestShortPaneW6kr_ARestartCarriesTheMessageToTheNewPane(t *testing.T) {
 	r := e1Withhold(t, e1Before)
 	np, _, npEvents := proofPaneSized(t, 31, 15)
@@ -150,13 +150,13 @@ func TestShortPaneW6kr_ARestartCarriesTheMessageToTheNewPane(t *testing.T) {
 	paintRows(t, np, e1Delivered)
 	np.judgeWithheld(r.ps, time.Now())
 	np.judgeWithheld(r.ps, time.Now())
-	if ev := <-npEvents; !strings.HasPrefix(ev.Detail, deliveredLateSubmitPrefix) {
-		t.Fatalf("event %q, want DELIVERED in the new pane", ev.Detail)
+	if ev := nextSubmitReport(npEvents); !strings.HasPrefix(ev.Detail, notSubmittedPrefix) {
+		t.Fatalf("event %q, want external submission in the new pane", ev.Detail)
 	}
 }
 
-// An exit with no replacement: nothing before the deadline, then NOT
-// DELIVERED. A resize changes nothing.
+// An exit with no replacement ends the watch at the deadline.
+// A resize changes nothing.
 func TestShortPaneW6kr_AnExitNotReplacedIsNotDeliveredAtTheDeadline(t *testing.T) {
 	r := e1Withhold(t, e1Before)
 	r.p.Resize(12, 31)
@@ -175,7 +175,7 @@ func TestShortPaneW6kr_AnExitNotReplacedIsNotDeliveredAtTheDeadline(t *testing.T
 	}
 	r.pastDeadline()
 	sweepWithheldSubmitsIn([]PaneView{r.p}, time.Now())
-	if ev := <-r.events; !strings.HasPrefix(ev.Detail, undeliveredSubmitPrefix) || !strings.Contains(ev.Detail, "the pane exited and was not replaced") {
+	if ev := nextSubmitReport(r.events); !strings.HasPrefix(ev.Detail, notSubmittedPrefix) || !strings.Contains(ev.Detail, "the pane exited and was not replaced") {
 		t.Fatalf("event %q", ev.Detail)
 	}
 }

@@ -1,0 +1,15 @@
+  ROW012 ROW013 ROW014 ROW015 ROW016 ROW017 ROW018 ROW019 ROW020 ROW021 ROW022
+  ROW023 ROW024 ROW025 ROW026 ROW027 ROW028 ROW029 ROW030 ROW031 ROW032 ROW033
+  ROW034 ROW035 ROW036 ROW037 ROW038 ROW039 ROW040 ROW041 ROW042 ROW043 ROW044
+  ROW045 ROW046 ROW047 ROW048 ROW049 ROW050 ROW051 ROW052 ROW053 ROW054 ROW055
+  ROW056 ROW057 ROW058 ROW059 ROW060 ROW061 ROW062 ROW063 ROW064 ROW065 ROW066
+  ROW067 ROW068 ROW069 ROW070 ROW071 ROW072 ROW073 ROW074 ROW075 ROW076 ROW077
+  ROW078 ROW079 ROW080 ROW081 ROW082 ROW083 ROW084 ROW085 end
+
+✳ Hullaballooing…
+                                                       ctrl+y to paste deleted text
+─────────────────────────────────────────────────────────────────────────────────────
+❯
+─────────────────────────────────────────────────────────────────────────────────────
+  ⎇ main │ Haiku 5.5 medium │ Demo │ 8% │ 50% ▓▓▓░░
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← 2 agents

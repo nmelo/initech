@@ -176,30 +176,28 @@ var dmiNeverSeen = regexp.MustCompile(`^our text was never seen in the box: (\d+
 // AC3: a box that never shows our text still reads never seen, and the
 // report names the samples and what the box showed before and after.
 func TestCollapsedOneLine_NeverSeenNamesItsSamples(t *testing.T) {
-	cases := []struct {
-		name, body, shows, before, after string
-	}{
-		// Somebody else's text in the box the whole time.
-		{"other text", dmiBody, "❯ lunch order: two of the usual", `"lunch order: two of the usual"`, `"Press up to edit queued messages"`},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			dmiBound(t)
-			f := dmiBusyFake(t, "haiku312_busy_collapsed_w49.txt", c.body, c.shows, func(int) bool { return true })
-			p, _ := pkinSendRig(t, f)
-			v := pkinSend(p, c.body)
-			if v.Outcome == DeliveryDelivered {
-				t.Fatalf("a send whose text was never in the box read delivered")
-			}
-			m := dmiNeverSeen.FindStringSubmatch(v.Reason)
-			if m == nil {
-				t.Fatalf("reason %q is not the never-seen report", v.Reason)
-			}
-			if m[1] == "0" || m[2] != c.before || m[3] != c.after {
-				t.Errorf("samples %s, before %s, after %s; want >0, %s, %s", m[1], m[2], m[3], c.before, c.after)
-			}
-		})
-	}
+	sendBubble(t, func(t *testing.T) {
+		dmiBound(t)
+		f := dmiBusyFake(t, "haiku312_busy_collapsed_w49.txt", dmiBody, "❯ lunch order: two of the usual", func(int) bool { return true })
+		p, _ := pkinSendRig(t, f)
+		// The initial send must stop before submitting a foreign draft.
+		if v := pkinSend(p, dmiBody); v.Outcome != DeliveryUnconfirmed || v.Receipt == "" || f.enters.Load() != 0 {
+			t.Fatalf("unrelated text authorized Enter: %+v, %d keys", v, f.enters.Load())
+		}
+		// Exercise the diagnostic independently, as when the screen
+		// changes between an authorized Enter and the next reading.
+		p.clearPendingSubmit()
+		ps := newPendingSubmit(dmiBody, "bracketed", "")
+		s := startPreEnterSighting(p, ps)
+		ps.seenInBox, ps.census = s.wait()
+		f.paint(f.after)
+		v := confirmAndRetrySubmit(p, ps)
+		m := dmiNeverSeen.FindStringSubmatch(v.Reason)
+		if v.Outcome != DeliveryUnconfirmed || m == nil || m[1] == "0" ||
+			m[2] != `"lunch order: two of the usual"` || m[3] != `"Press up to edit queued messages"` {
+			t.Fatalf("never-seen samples: %+v", v)
+		}
+	})
 }
 
 // AC4, feed it nothing: the box stays empty in every sample before the
@@ -271,11 +269,11 @@ func TestCollapsedOneLine_TheBeltNeverTakesSomebodyElsesBarePaste(t *testing.T) 
 	p, _, _ := proofPane(t)
 	nma5Paint(p, "❯ [Pasted text #2]")
 	ps := newPendingSubmit("[from super] short note for you", "bracketed", "")
-	if composerProvesOurPaste(p, "[Pasted text #2]", ps) {
+	if ps.provesSubmit(p, emuRowsBlocking(p.emu), false) {
 		t.Fatal("a bare placeholder proved a short withheld body was ours")
 	}
 	ps = newPendingSubmit(dmiBody, "bracketed", "")
-	if !composerProvesOurPaste(p, "[Pasted text #2]", ps) {
+	if !ps.provesSubmit(p, emuRowsBlocking(p.emu), false) {
 		t.Fatal("the twin: our long one-line paste repainted as the placeholder was not proven")
 	}
 }

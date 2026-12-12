@@ -51,7 +51,7 @@ func TestWithheld326_AWithheldSendWritesACapture(t *testing.T) {
 	dir := xl9LogDir(t)
 	p, _, _ := proofPaneSized(t, 49, 16)
 	paintRows(t, p, []string{"some transcript", "no box at all"})
-	withholdSubmit(p, hkxnBody, "bracketed", "", "")
+	withholdSubmit(p, newPendingSubmit(hkxnBody, "bracketed", ""), "", "")
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), withheldCapturePref+"eng2-") {
 		t.Fatalf("captures = %v (%v), want one withheld-eng2- file", entries, err)
@@ -68,17 +68,17 @@ func TestWithheld326_ANotDeliveredEndTellsTheSenderOnce(t *testing.T) {
 	xl9LogDir(t)
 	p, _, events := proofPaneSized(t, 49, 16)
 	p.setSendFrom("eng5")
-	withholdSubmit(p, hkxnBody, "bracketed", "", "")
+	withholdSubmit(p, newPendingSubmit(hkxnBody, "bracketed", ""), "", "")
 	p.setSendFrom("")
 	ps := xl9Pending(p)
 	if ps == nil || ps.from != "eng5" {
 		t.Fatalf("pending submit = %+v, want it to carry the sender eng5", ps)
 	}
-	<-events // the withhold's own "submit withheld" event
+	nextSubmitReport(events) // the withhold's own "submit withheld" event
 	p.surfaceUndeliveredSubmit(ps, "the composer no longer holds our text")
-	ev := <-events
-	if ev.From != "eng5" || !strings.HasPrefix(ev.ToSender, "eng2 did not get your message (not delivered after ") ||
-		!strings.Contains(ev.ToSender, "the composer no longer holds our text); send it again: ") {
+	ev := nextSubmitReport(events)
+	if ev.From != "eng5" || !strings.HasPrefix(ev.ToSender, "your message to eng2 (receipt "+ps.receipt+") was not submitted by initech: ") ||
+		!strings.Contains(ev.ToSender, "the composer no longer holds our text") {
 		t.Fatalf("report event = %+v", ev)
 	}
 	// A second resolver finds it gone: no second report.
@@ -93,7 +93,7 @@ func TestWithheld326_ANotDeliveredEndTellsTheSenderOnce(t *testing.T) {
 	tui.handleAgentEvent(ev)
 	<-r.seen
 	got := r.all()
-	if len(got) != 1 || !strings.HasPrefix(got[0], "eng5|initech|[from initech] eng2 did not get your message") {
+	if len(got) != 1 || !strings.HasPrefix(got[0], "eng5|initech|[from initech] "+ev.ToSender) {
 		t.Fatalf("lines = %q, want one line to eng5", got)
 	}
 }
