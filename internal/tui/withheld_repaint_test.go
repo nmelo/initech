@@ -322,9 +322,11 @@ func TestWithheldQuietDeadlineOutsideReceiptAndFailedSuper(t *testing.T) {
 // can arrive in a different read from the live prompt.
 func TestWithheldDialogRepaint(t *testing.T) {
 	const body = "Reply with just the word VIOLET."
-	for _, tc := range []struct{ name, history string }{
-		{"Picker", "❯ /model\r\n  ⎿ Kept model as Haiku\r\n"},
-		{"PreviousMessage", "❯ " + body},
+	label := s1kdRule + " Project ─"
+	for _, tc := range []struct{ name, history, rule string }{
+		{"Picker", "❯ /model\r\n  ⎿ Kept model as Haiku\r\n", s1kdRule},
+		{"PreviousMessage", "❯ " + body, s1kdRule},
+		{"NamedSession", "❯ " + body, label},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sendBubble(t, func(t *testing.T) {
@@ -337,8 +339,11 @@ func TestWithheldDialogRepaint(t *testing.T) {
 				}
 				p.drainModalQueue()
 				repaintReports(events)
-				top := tc.history + "\r\n" + s1kdRule
+				top := tc.history + "\r\n" + tc.rule
 				p.emu.Write([]byte("\x1b[2J\x1b[H" + top))
+				if shape, _ := submitFrameRows(emuRowsBlocking(p.emu)); shape != partialBox {
+					t.Fatalf("prompt above a lone border read as frame %d", shape)
+				}
 				p.maybeRetryWithheldSubmit()
 				got := repaintReports(events)
 				if f.enters.Load() != 0 || len(got) != 0 || p.book().state(p.name, id).State != ReceiptHeld {
@@ -357,6 +362,20 @@ func TestWithheldDialogRepaint(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A labelled rule can open the next box. It cannot close the
+// previous one and authorize Enter on the transcript.
+func TestWithheldLabelledRuleCannotCompleteTheBox(t *testing.T) {
+	const body = "Reply with just VIOLET."
+	rows := []string{s1kdRule, "❯ " + body, s1kdRule + " Project ─"}
+	if shape, input := submitFrameRows(rows); shape != partialBox || len(input) != 0 {
+		t.Fatalf("labelled rule supplied evidence: shape %d, input %q", shape, input)
+	}
+	rows[2] = s1kdRule
+	if shape, input := submitFrameRows(rows); shape != wholeBox || len(input) != 1 || input[0] != rows[1] {
+		t.Fatalf("missing complete frame: shape %d, input %q", shape, input)
 	}
 }
 
