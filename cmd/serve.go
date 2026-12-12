@@ -60,15 +60,16 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if serveShowToken {
 		return showServeToken(cmd, cfgPath, cfgErr, wd)
 	}
+	copyErr := startWindowCopy(Version)
 	if cfgErr == nil {
-		return runServeWithConfig(cmd, cfgPath)
+		return runServeWithConfig(cmd, cfgPath, copyErr)
 	}
 
-	return runServeZeroConfig(cmd, wd)
+	return runServeZeroConfig(cmd, wd, copyErr)
 }
 
 // runServeWithConfig is the existing path: initech.yaml found.
-func runServeWithConfig(cmd *cobra.Command, cfgPath string) error {
+func runServeWithConfig(cmd *cobra.Command, cfgPath string, copyErr error) error {
 	proj, err := config.Load(cfgPath)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
@@ -93,16 +94,17 @@ func runServeWithConfig(cmd *cobra.Command, cfgPath string) error {
 	}
 
 	return runDaemon(tui.DaemonConfig{
-		Project:    proj,
-		Agents:     agents,
-		Version:    Version,
-		Verbose:    verbose,
-		BuildAgent: buildAgentPaneConfig,
+		WindowCopyErr: copyErr,
+		Project:       proj,
+		Agents:        agents,
+		Version:       Version,
+		Verbose:       verbose,
+		BuildAgent:    buildAgentPaneConfig,
 	})
 }
 
 // runServeZeroConfig starts a bare daemon with no initech.yaml.
-func runServeZeroConfig(cmd *cobra.Command, wd string) error {
+func runServeZeroConfig(cmd *cobra.Command, wd string, copyErr error) error {
 	initechDir := ".initech"
 
 	// Where the token came from decides the Token line, which carries the
@@ -156,10 +158,11 @@ func runServeZeroConfig(cmd *cobra.Command, wd string) error {
 	}
 
 	return runDaemon(tui.DaemonConfig{
-		Project: proj,
-		Agents:  nil,
-		Version: Version,
-		Verbose: verbose,
+		WindowCopyErr: copyErr,
+		Project:       proj,
+		Agents:        nil,
+		Version:       Version,
+		Verbose:       verbose,
 	})
 }
 

@@ -937,6 +937,7 @@ func (t *TUI) drainRemotePanes() {
 
 // Config controls what agents the TUI launches.
 type Config struct {
+	WindowCopyErr      error                                 // A start from the installed file needs an upgrade warning.
 	Agents             []PaneConfig                          // One entry per agent pane.
 	ProjectName        string                                // Used for socket path.
 	ProjectRoot        string                                // Project root for .initech/ layout persistence.
@@ -1033,6 +1034,7 @@ func Run(cfg Config) error {
 	}
 	logCleanup := InitLogger(cfg.ProjectRoot, logLevel)
 	defer logCleanup()
+	copyNotice := windowCopyNotice(cfg.WindowCopyErr)
 
 	// Check for unclean exit from a previous run before logging the start
 	// message, so the warning appears immediately before the new-session header.
@@ -1454,6 +1456,10 @@ func Run(cfg Config) error {
 					t.viewerAuthority = nil
 				}
 				t.handlePeerUpdate(peerName, panes, connected)
+				if viewer && connected && peerName == WindowOnePeerName && copyNotice != "" {
+					sendViewerCopyNotice(panes, copyNotice)
+					copyNotice = ""
+				}
 			})
 		}, t.deliverForwardedSend, t.quitCh, func(peer string, a *AuthorityIdentity) {
 			t.runOnMain(func() { t.applyWindowAuthority(peer, a) })
@@ -1673,6 +1679,7 @@ func Run(cfg Config) error {
 		heldUnkept = t.held.unkept
 		t.loadWatches(cfg.ProjectRoot, time.Now())
 		t.sendStartupNotice(cfg.Agents, plan)
+		t.sendWindowCopyNotice(copyNotice)
 	}
 	ticker := time.NewTicker(maintenanceFrameInterval)
 	defer ticker.Stop()

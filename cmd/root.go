@@ -35,11 +35,12 @@ var (
 )
 
 var (
-	executeRoot = func() error { return rootCmd.Execute() }
-	exitRoot    = os.Exit
-	tuiRun      = tui.Run
-	listenTCP   = net.Listen
-	serveHTTP   = http.Serve
+	executeRoot     = func() error { return rootCmd.Execute() }
+	exitRoot        = os.Exit
+	tuiRun          = tui.Run
+	startWindowCopy = appserve.RunWindowCopy
+	listenTCP       = net.Listen
+	serveHTTP       = http.Serve
 )
 
 var rootCmd = &cobra.Command{
@@ -191,6 +192,7 @@ var versionCmd = &cobra.Command{
 }
 
 func runTUI(cmd *cobra.Command, args []string) error {
+	copyErr := startWindowCopy(Version)
 	wd, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("get working directory: %w", err)
@@ -280,6 +282,7 @@ func runTUI(cmd *cobra.Command, args []string) error {
 	}
 
 	return tuiRun(tui.Config{
+		WindowCopyErr:      copyErr,
 		Agents:             agents,
 		ProjectName:        proj.Name,
 		ProjectRoot:        proj.Root,

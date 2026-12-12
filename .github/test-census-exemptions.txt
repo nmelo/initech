@@ -52,6 +52,9 @@ internal/tui/foldback_test.go                 windows  # unix-domain socket plum
 internal/tui/window_wedge_test.go             windows  # unix-domain socket plumbing plus syscall-level process control
 internal/roles/selector_goroutine_test.go     windows  # opens /dev/tty directly
 internal/roles/qa_ini4pk1_test.go             windows  # opens /dev/tty directly
+cmd/window_copy_darwin_test.go                linux,windows  # detached Setsid children exercise macOS-only re-exec and removal of their installed file
+internal/appserve/window_darwin_test.go      linux,windows  # tests the Darwin implementation's inherited flock and copy directory checks
+internal/tui/window_copy_darwin_test.go      linux,windows  # Setsid copy observed by macOS kern.proc.pid, lsof and ps while it holds the window port
 internal/tui/battery_darwin_test.go           linux,windows  # parses `pmset` output; the source file it covers is //go:build darwin
 internal/tui/stash_mode_test.go               windows  # reads and sets a pty slave's termios (unix.IoctlGetTermios, ICANON/IXON) on real ptys; Windows has no termios and its ConPTY keeps the stash key, so an unreadable mode reads raw there
 internal/tui/stash_mode_darwin_test.go        linux,windows  # holds only the darwin termios write request (unix.TIOCSETA) for stash_mode_test.go
