@@ -30,7 +30,7 @@ const macRunnerSelector = "${{ github.event_name != 'pull_request' && vars.MAC_R
 func TestWorkflows_SelfHostedOnlyThroughTheGuardedSelector(t *testing.T) {
 	root := repoRoot(t)
 	total := 0
-	for _, name := range []string{"ci.yml", "rigs.yml", "release.yml", "bisect.yml", "named-tests.yml"} {
+	for _, name := range []string{"ci.yml", "rigs.yml", "release.yml", "bisect.yml", "named-tests.yml", "tip.yml"} {
 		raw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", name))
 		if err != nil {
 			t.Fatal(err)
@@ -59,6 +59,7 @@ func TestWorkflows_SelfHostedOnlyThroughTheGuardedSelector(t *testing.T) {
 				t.Errorf("%s job %q: runs-on is %#v; only a plain string is allowed (a label list could name the Mac directly)", name, job, wf.Jobs[job].RunsOn)
 			case got == "macos-latest", got == macRunnerSelector:
 			case got == "ubuntu-latest" && name == "release.yml" && job == "release":
+			case got == "ubuntu-latest" && name == "tip.yml" && job == "start-tip": // it only waits and dispatches
 			default:
 				t.Errorf("%s job %q runs on %q: a job may reach a self-hosted runner only through the guarded selector %s (ini-8k1o), and never the workbench's", name, job, got, macRunnerSelector)
 			}

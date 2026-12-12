@@ -10,13 +10,13 @@ import (
 )
 
 // tipOnlyGroup is the only concurrency group ci.yml may use (ini-2jrh).
-// Scheduled tip runs resolve to one shared group per workflow, so at most one
+// Tip runs (a dispatch with tip=true) resolve to one shared group per workflow, so at most one
 // tip run runs and the newest waits; every other run (release/** pushes, pull
 // requests, dispatch) resolves to its own run id and is never cancelled or
 // replaced. GitHub drops an older pending run in a shared group even with
 // cancel-in-progress off, so a per-run group is the only way to never cancel:
 // a release gate's run must never be dropped.
-const tipOnlyGroup = "${{ github.workflow }}-${{ github.event_name == 'schedule' && 'tip' || github.run_id }}"
+const tipOnlyGroup = "${{ github.workflow }}-${{ inputs.tip && 'tip' || github.run_id }}"
 
 // TestWorkflows_OnlyTipRunsShareAConcurrencyGroup fences the release gate
 // against a cancelled run: a release-branch or tag run that a concurrency group

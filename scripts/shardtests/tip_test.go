@@ -8,50 +8,77 @@ import (
 	"time"
 )
 
-// ini-2jrh: a scheduled tip run does the work only when main has moved since
-// the previous tip run; every other event always does.
+// ini-2jrh: a tip run does the work only when main has moved since the last
+// tip run; every other run always does, and a dispatch an engineer made on
+// main is not a tip run.
 func TestTipGo_RunsOnlyWhenMainMoved(t *testing.T) {
 	const self, sha = int64(9), "aaaaaaaa11111111"
-	prev := func(id int64, head string) apiRun { return apiRun{ID: id, HeadSHA: head} }
-	cases := []struct {
-		name      string
-		event     string
-		scheduled []apiRun
-		want      bool
+	tip := func(id int64, head string) apiRun { return apiRun{ID: id, HeadSHA: head, DisplayTitle: tipTitle} }
+	byHand := apiRun{ID: 8, HeadSHA: sha, DisplayTitle: "CI"}
+	for _, c := range []struct {
+		name string
+		tip  bool
+		runs []apiRun
+		want bool
 	}{
-		{"main still since the last tip run", "schedule", []apiRun{prev(self, sha), prev(8, sha)}, false},
-		{"main moved", "schedule", []apiRun{prev(self, sha), prev(8, "bbbbbbbb")}, true},
-		{"the first tip run", "schedule", []apiRun{prev(self, sha)}, true},
-		{"nothing listed", "schedule", nil, true},
-		{"only the newest other run counts", "schedule", []apiRun{prev(8, "bbbbbbbb"), prev(7, sha)}, true},
-		{"a release gate push at the same sha", "push", []apiRun{prev(8, sha)}, true},
-		{"a dispatch", "workflow_dispatch", []apiRun{prev(8, sha)}, true},
-		{"a pull request", "pull_request", nil, true},
-	}
-	for _, c := range cases {
-		got, why := tipGo(c.event, sha, self, c.scheduled)
+		{"main still since the last tip run", true, []apiRun{tip(self, sha), tip(8, sha)}, false},
+		{"main moved", true, []apiRun{tip(self, sha), tip(8, "bbbbbbbb")}, true},
+		{"the first tip run", true, []apiRun{tip(self, sha)}, true},
+		{"nothing listed", true, nil, true},
+		{"only the newest other tip run counts", true, []apiRun{tip(8, "bbbbbbbb"), tip(7, sha)}, true},
+		{"a dispatch by hand at the same sha is not a tip run", true, []apiRun{byHand, tip(7, "bbbbbbbb")}, true},
+		{"not a tip run", false, []apiRun{tip(8, sha)}, true},
+	} {
+		got, why := tipGo(c.tip, sha, self, c.runs)
 		if got != c.want || why == "" {
 			t.Errorf("%s: go=%v (%q), want %v", c.name, got, why, c.want)
 		}
 	}
 }
 
-// The tip step refuses to guess: with no token it cannot read the previous
-// tip run, so a schedule run fails, and writes no answer.
-func TestRunTip_AScheduleRunThatCannotReadThePreviousRunFails(t *testing.T) {
+// The waiter's clock, injected: ten minutes from the last tip run's creation,
+// nothing when there is none, and a dispatch by hand does not hold it.
+func TestTipWait_TenMinutesFromTheLastTipRun(t *testing.T) {
+	at := time.Date(2026, 12, 12, 17, 0, 0, 0, time.UTC)
+	tip := apiRun{ID: 8, DisplayTitle: tipTitle, CreatedAt: at}
+	byHand := apiRun{ID: 9, DisplayTitle: "CI", CreatedAt: at.Add(8 * time.Minute)}
+	for _, c := range []struct {
+		name string
+		runs []apiRun
+		now  time.Time
+		want time.Duration
+	}{
+		{"three minutes after", []apiRun{tip}, at.Add(3 * time.Minute), 7 * time.Minute},
+		{"exactly ten minutes after", []apiRun{tip}, at.Add(10 * time.Minute), 0},
+		{"an hour after", []apiRun{tip}, at.Add(time.Hour), 0},
+		{"a dispatch by hand in between", []apiRun{byHand, tip}, at.Add(9 * time.Minute), time.Minute},
+		{"no tip run yet", []apiRun{byHand}, at, 0},
+	} {
+		if got := tipWait(c.runs, c.now); got != c.want {
+			t.Errorf("%s: wait %s, want %s", c.name, got, c.want)
+		}
+	}
+	if tipEvery != 10*time.Minute {
+		t.Errorf("tipEvery is %s, want ten minutes", tipEvery)
+	}
+}
+
+// The tip check refuses to guess: with no token it cannot read the last tip
+// run, so a tip run fails, and writes no answer.
+func TestRunTip_ATipRunThatCannotReadTheLastOneFails(t *testing.T) {
 	t.Setenv("GH_TOKEN", "")
 	t.Setenv("GITHUB_TOKEN", "")
 	out := filepath.Join(t.TempDir(), "output")
 	t.Setenv("GITHUB_OUTPUT", out)
-	err := runTip([]string{"-repo", "o/r", "-event", "schedule", "-sha", "abc", "-run-id", "1"})
-	if err == nil || !strings.Contains(err.Error(), "previous tip run") {
-		t.Fatalf("runTip with no token: %v, want a failure naming the previous tip run", err)
+	err := runTip([]string{"-repo", "o/r", "-tip=true", "-sha", "abc", "-run-id", "1"})
+	if err == nil || !strings.Contains(err.Error(), "last tip run") {
+		t.Fatalf("runTip with no token: %v, want a failure naming the last tip run", err)
 	}
 	if b, _ := os.ReadFile(out); len(b) != 0 {
 		t.Fatalf("wrote %q to GITHUB_OUTPUT on a failure", b)
 	}
-	// The twin: a push needs no API and always writes go=true.
-	if err := runTip([]string{"-repo", "o/r", "-event", "push", "-sha", "abc", "-run-id", "1"}); err != nil {
+	// The twin: any other run needs no API and always writes go=true.
+	if err := runTip([]string{"-repo", "o/r", "-tip=false", "-sha", "abc", "-run-id", "1"}); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(out); string(b) != "go=true\n" {

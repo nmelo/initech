@@ -263,20 +263,21 @@ func TestCIWorkflow_TheJobSetIsTheGateThenTheWork(t *testing.T) {
 	}
 }
 
-// ini-2jrh: a push to main runs no full suite; release/**
-// pushes still do (the release gate's exact-sha run on release/gate-<sha>);
-// the tip run is a schedule every ten minutes; pull requests and dispatch
-// keep working. Every job doing the work, the census included, runs only when
-// the gate's tip check said go, so a skipped tip run does no work and is
-// never full; the tip check is the gate's first step after setup-go, before
-// the load gate, which it also guards.
-func TestCIWorkflow_MainPushesRunNothingAndTheTipRunsEveryTenMinutes(t *testing.T) {
+// ini-2jrh: a push to main runs no full suite; release/** pushes still do (the
+// release gate's exact-sha run on release/gate-<sha>). A tip run is a dispatch
+// with tip=true, started only by tip.yml; pull requests and plain dispatches
+// keep working, and no schedule is used (they start hours late here). Every
+// job doing the work, the census included, runs only when the gate's tip check
+// said go, so a skipped tip run does no work and is never full; the tip check
+// comes before the load gate, which it also guards.
+func TestCIWorkflow_MainPushesRunNothingAndTipRunsAreGated(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(repoRootForWorkflows(t), ".github", "workflows", "ci.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var w struct {
-		On map[string]yaml.Node `yaml:"on"`
+		RunName string               `yaml:"run-name"`
+		On      map[string]yaml.Node `yaml:"on"`
 	}
 	if err := yaml.Unmarshal(raw, &w); err != nil {
 		t.Fatal(err)
@@ -284,26 +285,30 @@ func TestCIWorkflow_MainPushesRunNothingAndTheTipRunsEveryTenMinutes(t *testing.
 	var push struct {
 		Branches []string `yaml:"branches"`
 	}
-	var schedule []struct {
-		Cron string `yaml:"cron"`
+	var dispatch struct {
+		Inputs map[string]struct {
+			Type    string `yaml:"type"`
+			Default bool   `yaml:"default"`
+		} `yaml:"inputs"`
 	}
-	pn, sn := w.On["push"], w.On["schedule"]
+	pn, dn := w.On["push"], w.On["workflow_dispatch"]
 	if err := pn.Decode(&push); err != nil {
 		t.Fatal(err)
 	}
-	if err := sn.Decode(&schedule); err != nil {
+	if err := dn.Decode(&dispatch); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(push.Branches, ",") != "release/**" {
 		t.Errorf("ci.yml push branches %v, want only release/**: a push to main runs no full suite", push.Branches)
 	}
-	if len(schedule) != 1 || schedule[0].Cron != "*/10 * * * *" {
-		t.Errorf("ci.yml schedule %+v, want one '*/10 * * * *': the tip run", schedule)
+	if tip, ok := dispatch.Inputs["tip"]; !ok || tip.Type != "boolean" || tip.Default {
+		t.Errorf("ci.yml dispatch input tip %+v, want a boolean, false by default: a plain dispatch always runs", tip)
 	}
-	_, pr := w.On["pull_request"]
-	_, dispatch := w.On["workflow_dispatch"]
-	if !pr || !dispatch || len(w.On) != 4 {
-		t.Errorf("ci.yml triggers %d (pull_request %v, workflow_dispatch %v), want push, schedule, pull_request and workflow_dispatch: an engineer must still run the full suite on a branch", len(w.On), pr, dispatch)
+	if w.RunName != "${{ inputs.tip && '"+tipTitle+"' || '' }}" {
+		t.Errorf("run-name %q: a tip run is told by the title %q", w.RunName, tipTitle)
+	}
+	if _, pr := w.On["pull_request"]; !pr || len(w.On) != 3 {
+		t.Errorf("ci.yml has %d triggers (pull_request %v), want push, pull_request and workflow_dispatch", len(w.On), pr)
 	}
 	ci := readCI(t)
 	const goIf = "needs.gate.outputs.go == 'true'"
@@ -337,4 +342,93 @@ func TestCIWorkflow_MainPushesRunNothingAndTheTipRunsEveryTenMinutes(t *testing.
 	if tip < 0 || gate < 0 || tip > gate {
 		t.Errorf("gate job: tip check at step %d, load gate at %d; want the tip check first", tip, gate)
 	}
+}
+
+// tip.yml starts the tip run (ini-2jrh): on a push to main only, on a hosted
+// runner (its wait never holds the shared Mac), one waiter at a time with the
+// newest pending one kept, and the only workflow whose token may start others.
+func TestTipWorkflow_WaitsHostedOneAtATimeAndAloneMayStartWorkflows(t *testing.T) {
+	type wf struct {
+		On          map[string]yaml.Node `yaml:"on"`
+		Permissions yaml.Node            `yaml:"permissions"`
+		Concurrency struct {
+			Group  string `yaml:"group"`
+			Cancel bool   `yaml:"cancel-in-progress"`
+		} `yaml:"concurrency"`
+		Jobs map[string]struct {
+			RunsOn      string    `yaml:"runs-on"`
+			Permissions yaml.Node `yaml:"permissions"`
+			Steps       []struct {
+				Run string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	files, err := filepath.Glob(filepath.Join(repoRootForWorkflows(t), ".github", "workflows", "*.y*ml"))
+	if err != nil || len(files) < 5 {
+		t.Fatalf("found %d workflows (%v): this test is not reading them", len(files), err)
+	}
+	var sawTip bool
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var w wf
+		if err := yaml.Unmarshal(raw, &w); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		mayStart := strings.Contains(permissionText(w.Permissions), "actions:write")
+		for _, j := range w.Jobs {
+			mayStart = mayStart || strings.Contains(permissionText(j.Permissions), "actions:write")
+		}
+		if filepath.Base(f) != "tip.yml" {
+			if mayStart {
+				t.Errorf("%s may start workflows (actions: write); only tip.yml may", filepath.Base(f))
+			}
+			continue
+		}
+		sawTip = true
+		var push struct {
+			Branches []string `yaml:"branches"`
+		}
+		pn := w.On["push"]
+		if err := pn.Decode(&push); err != nil {
+			t.Fatal(err)
+		}
+		if len(w.On) != 1 || strings.Join(push.Branches, ",") != "main" {
+			t.Errorf("tip.yml triggers %d, push branches %v; want a push to main alone", len(w.On), push.Branches)
+		}
+		if w.Concurrency.Group != "tip-waiter" || w.Concurrency.Cancel {
+			t.Errorf("tip.yml concurrency %+v, want one waiter group with cancel off", w.Concurrency)
+		}
+		job, ok := w.Jobs["start-tip"]
+		if !mayStart || !ok || len(w.Jobs) != 1 || job.RunsOn != "ubuntu-latest" {
+			t.Errorf("tip.yml: may start %v, jobs %d, start-tip on %q; want one hosted job that may start ci.yml", mayStart, len(w.Jobs), job.RunsOn)
+		}
+		var starts bool
+		for _, st := range job.Steps {
+			starts = starts || strings.HasPrefix(st.Run, "go run ./scripts/shardtests starttip ")
+		}
+		if !starts {
+			t.Error("tip.yml never runs shardtests starttip: no tip run would ever start")
+		}
+	}
+	if !sawTip {
+		t.Error("no tip.yml: nothing runs the full suite on main")
+	}
+}
+
+// permissionText is a permissions block as key:value words, "write-all" whole.
+func permissionText(n yaml.Node) string {
+	if n.Kind == yaml.ScalarNode {
+		if n.Value == "write-all" {
+			return "actions:write"
+		}
+		return n.Value
+	}
+	var b strings.Builder
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		fmt.Fprintf(&b, "%s:%s ", n.Content[i].Value, n.Content[i+1].Value)
+	}
+	return b.String()
 }

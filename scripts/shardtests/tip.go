@@ -2,12 +2,14 @@ package main
 
 // The tip run and the run's timing (ini-2jrh).
 //
-// A push to main no longer runs the full suite. ci.yml runs it on a schedule
-// against main's tip, at most every ten minutes, and only when main has moved
-// since the previous tip run: `shardtests tip` decides that in the gate job,
-// before the load gate, and every job doing the work waits on its answer. A
-// tip run that skips does no work and has skipped jobs, so it is never a full
-// run for anything (scripts/cigreen, scripts/releaseguard).
+// A push to main does not run the full suite. It starts tip.yml, one small job
+// on a GitHub-hosted runner: `shardtests starttip` waits until ten minutes
+// after the last tip run was created, then dispatches ci.yml on main with
+// tip=true, unless main has not moved since. A GitHub schedule is not used:
+// this repository's schedules start hours late. ci.yml's gate job checks once
+// more (`shardtests tip`) before the load gate, and every job doing the work
+// waits on its answer. A tip run that skips does no work and has skipped
+// jobs, so it is never a full run for anything (scripts/cigreen).
 //
 // `shardtests timing` records, for every run from the first, its queue wait
 // and its run time in the run's summary, so the next change to this is made
@@ -31,6 +33,7 @@ type apiRun struct {
 	ID           int64     `json:"id"`
 	HeadSHA      string    `json:"head_sha"`
 	Event        string    `json:"event"`
+	DisplayTitle string    `json:"display_title"`
 	Status       string    `json:"status"`
 	CreatedAt    time.Time `json:"created_at"`
 	RunStartedAt time.Time `json:"run_started_at"`
@@ -46,23 +49,48 @@ type apiJob struct {
 	CompletedAt time.Time `json:"completed_at"`
 }
 
-// tipGo reports whether a run does the work, and why. Every event but a
-// schedule does. A scheduled run does unless the newest other scheduled run
-// (runs come newest first) was at the same sha: main has not moved since.
-func tipGo(event, sha string, self int64, scheduled []apiRun) (bool, string) {
-	if event != "schedule" {
-		return true, event + " run: always the full suite"
-	}
-	for _, r := range scheduled {
-		if r.ID == self {
-			continue
+// tipTitle is ci.yml's run-name for a tip run: how one is told from a
+// dispatch an engineer made on main.
+const tipTitle = "Tip run"
+
+// tipEvery is the least time between two tip runs' creation (the
+// full suite on main's tip at most every ten minutes).
+const tipEvery = 10 * time.Minute
+
+// lastTip is the newest tip run in runs (newest first) other than self.
+func lastTip(runs []apiRun, self int64) (apiRun, bool) {
+	for _, r := range runs {
+		if r.ID != self && r.DisplayTitle == tipTitle {
+			return r, true
 		}
-		if r.HeadSHA == sha {
-			return false, fmt.Sprintf("main has not moved since tip run %d at %s", r.ID, short(sha))
-		}
-		return true, fmt.Sprintf("main moved: tip run %d was at %s, main is at %s", r.ID, short(r.HeadSHA), short(sha))
 	}
-	return true, "no earlier tip run"
+	return apiRun{}, false
+}
+
+// tipGo reports whether a ci.yml run does the work, and why. Every run but a
+// tip run does. A tip run does unless the last tip run was at the same sha:
+// main has not moved since.
+func tipGo(tip bool, sha string, self int64, runs []apiRun) (bool, string) {
+	if !tip {
+		return true, "not a tip run: always the full suite"
+	}
+	last, ok := lastTip(runs, self)
+	if !ok {
+		return true, "no earlier tip run"
+	}
+	if last.HeadSHA == sha {
+		return false, fmt.Sprintf("main has not moved since tip run %d at %s", last.ID, short(sha))
+	}
+	return true, fmt.Sprintf("main moved: tip run %d was at %s, main is at %s", last.ID, short(last.HeadSHA), short(sha))
+}
+
+// tipWait is how long to wait at now before another tip run may be created.
+func tipWait(runs []apiRun, now time.Time) time.Duration {
+	last, ok := lastTip(runs, 0)
+	if !ok {
+		return 0
+	}
+	return max(0, last.CreatedAt.Add(tipEvery).Sub(now))
 }
 
 func short(sha string) string {
@@ -72,8 +100,9 @@ func short(sha string) string {
 	return sha
 }
 
-// apiGet reads one GitHub API path with the job's token.
-func apiGet(path string, v any) error {
+// apiCall makes one GitHub API call with the job's token. v receives the
+// answer when not nil.
+func apiCall(method, path, body string, v any) error {
 	token := os.Getenv("GH_TOKEN")
 	if token == "" {
 		token = os.Getenv("GITHUB_TOKEN")
@@ -81,27 +110,33 @@ func apiGet(path string, v any) error {
 	if token == "" {
 		return errors.New("no GH_TOKEN or GITHUB_TOKEN to read the GitHub API with")
 	}
-	req, err := http.NewRequest("GET", "https://api.github.com/"+path, nil)
+	req, err := http.NewRequest(method, "https://api.github.com/"+path, strings.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	got, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s", path, resp.Status)
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("%s %s: %s", method, path, resp.Status)
 	}
-	return json.Unmarshal(body, v)
+	if v == nil {
+		return nil
+	}
+	return json.Unmarshal(got, v)
 }
+
+func apiGet(path string, v any) error { return apiCall("GET", path, "", v) }
+
+func apiSend(method, path, body string) error { return apiCall(method, path, body, nil) }
 
 // appendFile appends text to the file named by env (GITHUB_OUTPUT,
 // GITHUB_STEP_SUMMARY); nothing when env is unset, as off GitHub.
@@ -121,34 +156,83 @@ func appendFile(env, text string) error {
 	return f.Close()
 }
 
-// runTip writes go=true or go=false to $GITHUB_OUTPUT. A schedule run whose
-// previous tip run cannot be read fails: it never guesses.
+// tipRuns lists ci.yml's recent dispatched runs on main, newest first.
+func tipRuns(repo string) ([]apiRun, error) {
+	var page struct {
+		Runs []apiRun `json:"workflow_runs"`
+	}
+	err := apiGet(fmt.Sprintf("repos/%s/actions/workflows/ci.yml/runs?event=workflow_dispatch&branch=main&per_page=50", repo), &page)
+	return page.Runs, err
+}
+
+// runTip writes go=true or go=false to $GITHUB_OUTPUT. A tip run whose last
+// tip run cannot be read fails: it never guesses.
 func runTip(args []string) error {
 	fs := flag.NewFlagSet("tip", flag.ExitOnError)
 	repo := fs.String("repo", "", "owner/name")
-	event := fs.String("event", "", "the run's event")
+	tip := fs.Bool("tip", false, "this is a tip run (ci.yml's tip input)")
 	sha := fs.String("sha", "", "the run's commit")
 	self := fs.Int64("run-id", 0, "this run's id")
 	fs.Parse(args)
-	if *repo == "" || *event == "" || *sha == "" || *self == 0 {
-		return errors.New("tip needs -repo, -event, -sha and -run-id")
+	if *repo == "" || *sha == "" || *self == 0 {
+		return errors.New("tip needs -repo, -sha and -run-id")
 	}
-	var scheduled []apiRun
-	if *event == "schedule" {
-		var page struct {
-			Runs []apiRun `json:"workflow_runs"`
+	var runs []apiRun
+	if *tip {
+		var err error
+		if runs, err = tipRuns(*repo); err != nil {
+			return fmt.Errorf("could not read the last tip run: %w", err)
 		}
-		if err := apiGet(fmt.Sprintf("repos/%s/actions/workflows/ci.yml/runs?event=schedule&per_page=5", *repo), &page); err != nil {
-			return fmt.Errorf("could not read the previous tip run: %w", err)
-		}
-		scheduled = page.Runs
 	}
-	run, why := tipGo(*event, *sha, *self, scheduled)
+	run, why := tipGo(*tip, *sha, *self, runs)
 	fmt.Printf("TIP: go=%v: %s\n", run, why)
 	if err := appendFile("GITHUB_OUTPUT", fmt.Sprintf("go=%v\n", run)); err != nil {
 		return err
 	}
-	return appendFile("GITHUB_STEP_SUMMARY", fmt.Sprintf("### Tip run: %s\n\n%s\n\n", map[bool]string{true: "runs", false: "skipped"}[run], why))
+	return appendFile("GITHUB_STEP_SUMMARY", fmt.Sprintf("### Tip check: %s\n\n%s\n\n", map[bool]string{true: "runs", false: "skipped"}[run], why))
+}
+
+// runStartTip is tip.yml's one step: wait until a tip run may be created,
+// then start one on main, unless main has not moved since the last.
+func runStartTip(args []string) error {
+	fs := flag.NewFlagSet("starttip", flag.ExitOnError)
+	repo := fs.String("repo", "", "owner/name")
+	fs.Parse(args)
+	if *repo == "" {
+		return errors.New("starttip needs -repo")
+	}
+	var runs []apiRun
+	for {
+		var err error
+		if runs, err = tipRuns(*repo); err != nil {
+			return fmt.Errorf("could not read the last tip run: %w", err)
+		}
+		// Read again after every wait: a tip run may have started meanwhile.
+		// The job's own timeout bounds the loop.
+		d := tipWait(runs, time.Now())
+		if d == 0 {
+			break
+		}
+		fmt.Printf("TIP: waiting %s: the last tip run is under ten minutes old\n", d.Round(time.Second))
+		time.Sleep(d)
+	}
+	var branch struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	if err := apiGet(fmt.Sprintf("repos/%s/branches/main", *repo), &branch); err != nil {
+		return err
+	}
+	if run, why := tipGo(true, branch.Commit.SHA, 0, runs); !run {
+		fmt.Println("TIP:", why)
+		return nil
+	}
+	if err := apiSend("POST", fmt.Sprintf("repos/%s/actions/workflows/ci.yml/dispatches", *repo), `{"ref":"main","inputs":{"tip":"true"}}`); err != nil {
+		return fmt.Errorf("could not start the tip run: %w", err)
+	}
+	fmt.Printf("TIP: started a tip run on main at %s\n", short(branch.Commit.SHA))
+	return nil
 }
 
 // timingReport is a run's queue wait and run time, as Markdown: the wait from

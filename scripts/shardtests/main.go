@@ -542,7 +542,7 @@ func runCensus(args []string) error {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: shardtests run|census|tip|timing|bisect|named ...")
+		fmt.Fprintln(os.Stderr, "usage: shardtests run|census|tip|starttip|timing|bisect|named ...")
 		os.Exit(2)
 	}
 	var err error
@@ -553,6 +553,8 @@ func main() {
 		err = runCensus(os.Args[2:])
 	case "tip":
 		err = runTip(os.Args[2:])
+	case "starttip":
+		err = runStartTip(os.Args[2:])
 	case "timing":
 		err = runTiming(os.Args[2:])
 	case "bisect":

@@ -1,5 +1,9 @@
 name: CI
 
+# A tip run is told from any other run by this name (scripts/shardtests/tip.go);
+# every other run keeps GitHub's own.
+run-name: ${{ inputs.tip && 'Tip run' || '' }}
+
 on:
   push:
     # release/** (ini-cctz, the first release cut from a branch): for a push
@@ -9,18 +13,14 @@ on:
     # run only when github.event_name != 'pull_request', so a pull_request run is lighter,
     # and a PR into main runs on the merge ref rather than the branch sha.
     #
-    # MAIN IS NOT HERE (ini-2jrh): a push to main runs no
-    # full suite. The schedule below runs it on main's tip at most every ten
-    # minutes, and only when main has moved; a change is green once a full run
-    # on a commit that contains it passes (scripts/cigreen). A release cut
-    # still needs its own full run at the exact sha: the gate pushes
-    # release/gate-<sha>, which this trigger runs.
+    # MAIN IS NOT HERE (ini-2jrh): a push to main runs no full suite. It
+    # starts tip.yml, a small hosted job that dispatches this workflow on
+    # main's tip with tip=true, at most every ten minutes and only when main
+    # has moved; a change is green once a full run on a commit that contains it
+    # passes (scripts/cigreen). A release cut still needs its own full run at
+    # the exact sha: the gate pushes release/gate-<sha>, which this trigger
+    # runs. No schedule: this repository's schedules start hours late.
     branches: ['release/**']
-  # THE TIP RUN (ini-2jrh): GitHub runs a schedule on main's tip. The gate
-  # job's first step skips the work when main has not moved since the last
-  # tip run, so a still main starts nothing but that check.
-  schedule:
-    - cron: '*/10 * * * *'
   pull_request:
     branches: [main]
   # For MEASURING a branch on the operator's Mac (ini-bus5): a review branch
@@ -28,6 +28,11 @@ on:
   # how a change to this file is timed on the runner pool main uses. NOT A
   # GATE: write-access only, and shipper's gate counts push runs only.
   workflow_dispatch:
+    inputs:
+      tip:
+        description: A tip run, started by tip.yml only (skips when main has not moved)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,7 +47,7 @@ permissions:
 env:
   INITECH_CI_SANDBOX: "1"
 
-# RUNNER SELECTION (ini-8k1o). Push, schedule and dispatch jobs run on the
+# RUNNER SELECTION (ini-8k1o). Push and dispatch jobs run on the
 # operator's Mac -- self-hosted runners labelled nmbp14, arm64 macOS, the same
 # arch as GitHub's macos-latest -- when the repo variable MAC_RUNNER holds that
 # label. pull_request runs ALWAYS stay on GitHub-hosted macos-latest: the repo is
@@ -63,7 +68,7 @@ env:
 # dispatch -- gets its own group (its run id) and is never cancelled or
 # replaced.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'tip' || github.run_id }}
+  group: ${{ github.workflow }}-${{ inputs.tip && 'tip' || github.run_id }}
   cancel-in-progress: false
 
 # SPEED (ini-bus5, ini-p2ve): every release cut gates on this workflow, so its
@@ -119,10 +124,9 @@ jobs:
   # other jobs wait in GitHub's queue holding none. Gating inside each job had
   # a waiting run hold six runners and filled the host at a load of 4.8.
   #
-  # THE TIP CHECK comes first (ini-2jrh): on a schedule run it reads the
-  # previous tip run and answers go=false when main has not moved since, so
-  # the load gate and every job doing the work are skipped; every other event
-  # answers go=true. A run that skipped is never full (scripts/cigreen,
+  # THE TIP CHECK comes first (ini-2jrh): on a tip run it reads the last tip
+  # run and answers go=false when main has not moved since, so the load gate
+  # and every job doing the work are skipped; every other run answers go=true. A run that skipped is never full (scripts/cigreen,
   # scripts/releaseguard), and a tip check that cannot read the previous run
   # fails rather than guess.
   gate:
@@ -142,7 +146,8 @@ jobs:
         id: tip
         env:
           GH_TOKEN: ${{ github.token }}
-        run: go run ./scripts/shardtests tip -repo "$GITHUB_REPOSITORY" -event "$GITHUB_EVENT_NAME" -sha "$GITHUB_SHA" -run-id "$GITHUB_RUN_ID"
+          TIP: ${{ inputs.tip || false }}
+        run: go run ./scripts/shardtests tip -repo "$GITHUB_REPOSITORY" -tip="$TIP" -sha "$GITHUB_SHA" -run-id "$GITHUB_RUN_ID"
 
       - name: Wait for the shared Mac host (load gate)
         if: steps.tip.outputs.go == 'true'
@@ -185,7 +190,7 @@ jobs:
       # codesign, a local repository as the tap), and the
       # census leg (was its own job, census-leg): the env-gated census and
       # window-CLI integration tests, which no shard runs (their gate is off
-      # there), so the suite still runs once; on push, schedule and dispatch
+      # there), so the suite still runs once; on push and dispatch
       # only, as the job was. Each is about a minute and they share nothing (each
       # Python suite makes its own temp folder and fakes); one after another they
       # made build-and-test the push run's long pole. Each exit code is read on

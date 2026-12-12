@@ -1,0 +1,42 @@
+name: Tip
+
+# STARTS THE TIP RUN (ini-2jrh): a push to main runs no full suite; it runs
+# this one small job, which waits until ten minutes after the last tip run was
+# created and then dispatches ci.yml on main's tip with tip=true, unless main
+# has not moved since (scripts/shardtests starttip). So the full suite runs on
+# main's tip at most every ten minutes and only when main moves. No schedule
+# does this: this repository's schedules start hours late.
+#
+# One waiter at a time, and GitHub keeps only the newest pending one, so a
+# burst of pushes becomes one wait and one tip run, which runs whatever main's
+# tip is then.
+#
+# GITHUB-HOSTED on purpose: waiting must not hold a runner of the shared Mac.
+# Its token may start workflows (actions: write), here and nowhere else.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: tip-waiter
+  cancel-in-progress: false
+
+jobs:
+  start-tip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Start the tip run when ten minutes have passed and main has moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./scripts/shardtests starttip -repo "$GITHUB_REPOSITORY"

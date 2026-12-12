@@ -6,9 +6,9 @@
 // The required jobs are the job keys of .github/workflows/ci.yml at the tagged
 // commit, the one list shipper's gate reads; the guard keeps no list of its
 // own. It passes when one full ci.yml run at that commit concluded success
-// and its jobs are exactly that set, every one green: a push run (the gate's
-// release/gate-<sha> branch) or a scheduled tip run on main (ini-2jrh). A
-// commit with only a build job, a pull-request or dispatch run, a red,
+// and its jobs are exactly that set, every one green: a push run, which the
+// gate makes on release/gate-<sha>. A commit with only a build job, a
+// pull-request or dispatch run (a tip run on main is one, ini-2jrh), a red,
 // skipped or missing job, a full run only on a later commit, or no run at
 // all is refused.
 //
@@ -62,9 +62,9 @@ func expectedJobs(ciYAML []byte) ([]string, error) {
 	return keys, nil
 }
 
-// verdict returns nil when one run proves the commit green: a push or
-// scheduled tip run at sha that concluded success with exactly the expected
-// jobs, each a success (a tip run that skipped its work has skipped jobs).
+// verdict returns nil when one run proves the commit green: a push run
+// at sha that concluded success with exactly the expected jobs, each a
+// success.
 // Otherwise it returns why each run fell short.
 func verdict(sha string, expected []string, runs []Run) error {
 	if len(runs) == 0 {
@@ -75,8 +75,8 @@ func verdict(sha string, expected []string, runs []Run) error {
 		switch {
 		case r.HeadSHA != sha:
 			why = append(why, fmt.Sprintf("run %d is at %s, not %s", r.ID, r.HeadSHA, sha))
-		case r.Event != "push" && r.Event != "schedule":
-			why = append(why, fmt.Sprintf("run %d is a %s run, not push or a tip run", r.ID, r.Event))
+		case r.Event != "push":
+			why = append(why, fmt.Sprintf("run %d is a %s run, not push", r.ID, r.Event))
 		case r.Conclusion != "success":
 			why = append(why, fmt.Sprintf("run %d concluded %q", r.ID, r.Conclusion))
 		default:
