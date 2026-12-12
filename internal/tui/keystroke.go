@@ -133,6 +133,7 @@ var keystrokeScreenBudget = 100 * time.Millisecond
 // folder is a decision taken in the pane. Any other sender gets the dialog
 // words, the armed footer being one the dialog guard cannot read.
 //
+// New keys stay out of this prompt. A digit may select an option directly.
 // A screen that cannot be read inside the budget, and a pane no longer alive
 // (its last screen can still show the prompt), answer "": the existing verdict
 // stands. So a key sent at the instant the screen is held is not guarded.
@@ -152,8 +153,11 @@ func keystrokeTrustReason(rows []string, key string) string {
 		return "the folder trust prompt is up and Esc would exit Claude" + ask
 	case "ctrl-c":
 		return "the folder trust prompt is up and Ctrl-C twice would exit Claude" + ask
+	case "y", "n":
+		return ""
+	default:
+		return "the folder trust prompt is up" + ask
 	}
-	return ""
 }
 
 // keystrokeScreen reads p's screen inside keystrokeScreenBudget; ok is false
@@ -171,21 +175,16 @@ func keystrokeScreen(p *Pane) ([]string, bool) {
 	}
 }
 
-// keystrokeSequence runs a call with a sender already verified by the peer.
-func keystrokeSequence(p *Pane, keys []string, o sendOrigin) SendVerdict {
-	return keystrokeVerified(p, keys, o, nil)
-}
-
-// Hold sendMu for the whole sequence. An agent key cannot wait behind
-// a send. The app keeps its place in the operator's input queue.
-func keystrokeVerified(p *Pane, keys []string, o sendOrigin, stillCaller func() bool) SendVerdict {
+// Hold sendMu for the whole sequence. Local agents never wait behind a
+// send. Outside and app keys take their place in the input queue.
+func keystrokeVerified(p *Pane, keys []string, o keyOrigin, stillCaller func() bool) SendVerdict {
 	if reason := KeystrokeCheck(keys); reason != "" {
-		keystrokeLog(o.From, p.name, "-", "unknown", "unknown", "refused: invalid key list")
+		o.log(p.name, "-", "unknown", "unknown", "refused: invalid key list")
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: reason}
 	}
 	names := strings.Join(keys, ",")
-	if o.From == operatorSender {
-		if v, held := p.heldOperatorCall(func() SendVerdict {
+	if o.source != keyPane {
+		if v, held := p.heldInputCall(o.source == keyApp, func() SendVerdict {
 			return keystrokeLocked(p, keys, o, nil)
 		}); held {
 			return v
@@ -194,12 +193,12 @@ func keystrokeVerified(p *Pane, keys []string, o sendOrigin, stillCaller func() 
 	} else {
 		if reason, first := p.keystrokeRateRefusal(o.From, len(keys), time.Now()); reason != "" {
 			if first {
-				keystrokeLog(o.From, p.name, names, "unknown", "unknown", "refused: too many keys")
+				o.log(p.name, names, "unknown", "unknown", "refused: too many keys")
 			}
 			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: reason}
 		}
 		if !p.sendMu.TryLock() {
-			keystrokeLog(o.From, p.name, names, "unknown", "unknown", "refused: busy")
+			o.log(p.name, names, "unknown", "unknown", "refused: busy")
 			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: p.name + " has a send or another key in progress"}
 		}
 	}
@@ -208,8 +207,8 @@ func keystrokeVerified(p *Pane, keys []string, o sendOrigin, stillCaller func() 
 }
 
 // Called under sendMu, including when a held app key reaches replay.
-func keystrokeLocked(p *Pane, keys []string, o sendOrigin, stillCaller func() bool) SendVerdict {
-	operator := o.From == operatorSender
+func keystrokeLocked(p *Pane, keys []string, o keyOrigin, stillCaller func() bool) SendVerdict {
+	local := o.source == keyPane
 	names := strings.Join(keys, ",")
 	// The settled read before the next key is also the result of the
 	// previous key. Keep only the kinds, never labels or draft text.
@@ -218,7 +217,7 @@ func keystrokeLocked(p *Pane, keys []string, o sendOrigin, stillCaller func() bo
 		kinds[i] = string(kindUnknown)
 	}
 	logResult := func(count int, result string) {
-		keystrokeLog(o.From, p.name, names, strings.Join(kinds[:count], ","), strings.Join(kinds[1:count+1], ","), result)
+		o.log(p.name, names, strings.Join(kinds[:count], ","), strings.Join(kinds[1:count+1], ","), result)
 	}
 	refuse := func(n int, reason string) SendVerdict {
 		if len(keys) > 1 {
@@ -239,7 +238,7 @@ func keystrokeLocked(p *Pane, keys []string, o sendOrigin, stillCaller func() bo
 		}
 		var current func() bool
 		var screen keystrokeScreenRead
-		if !operator {
+		if local {
 			if !keystrokeSettled(p, wrote, keystrokeSettleBound) {
 				return refuse(i, p.name+"'s screen kept changing; a key is judged only on a settled screen")
 			}
@@ -247,21 +246,30 @@ func keystrokeLocked(p *Pane, keys []string, o sendOrigin, stillCaller func() bo
 				return refuse(i, "the sending pane changed")
 			}
 		}
-		switch r, v := p.dndOrigin(o, &broke); r {
+		switch r, v := p.dndOrigin(o.sendOrigin, &broke); r {
 		case dndOriginRefused:
 			return refuse(i, v.Reason)
 		case dndOriginWaits:
 			age, _ := p.dndAge(time.Now())
 			return refuse(i, keystrokeDNDReason(p.name, age))
 		}
-		if operator {
+		if !local {
 			if p.IsAlive() {
-				if rows, ok := keystrokeScreen(p); ok {
-					kinds[i] = string(keystrokeClassifyRows(p, rows).kind)
-					if reason := keystrokeTrustReason(rows, key); reason != "" {
-						kinds[i+1] = kinds[i]
-						return refuse(i, reason)
-					}
+				rows, _ := keystrokeScreen(p)
+				read := keystrokeClassifyRows(p, rows)
+				kinds[i] = string(read.kind)
+				var reason string
+				if o.source == keyOtherRig {
+					reason = otherRigKeyReason(p, rows, read)
+				} else {
+					reason = keystrokeTrustReason(rows, key)
+				}
+				if reason != "" {
+					kinds[i+1] = kinds[i]
+					return refuse(i, reason)
+				}
+				if o.outside() && key == "enter" && read.kind == kindComposer && read.ownsUntakenText(p) {
+					screen.held = read.held
 				}
 			}
 		} else {
@@ -296,15 +304,17 @@ func keystrokeLocked(p *Pane, keys []string, o sendOrigin, stillCaller func() bo
 		if result != childWritten {
 			return refuse(i, p.name+" is not reading its input")
 		}
-		if operator {
-			p.operatorKeys.Add(1) // heldOperatorCall already recorded typing on arrival.
+		if o.outside() {
+			p.outsideKeyWritten()
+		} else if o.source == keyApp {
+			p.operatorKeys.Add(1) // The app recorded typing on arrival.
 		}
 		if screen.kind == kindComposer {
 			p.untakenText = ""
 		}
 		wrote = time.Now()
 	}
-	if operator {
+	if !local {
 		if rows, ok := tryScreenRows(p); ok && !p.outputPending.Load() {
 			kinds[len(keys)] = string(keystrokeClassifyRows(p, rows).kind)
 		}
@@ -325,12 +335,12 @@ func keystrokeOperatorQuiet() time.Duration {
 	return time.Duration(config.DefaultTypingHoldQuietS) * time.Second
 }
 
-func keystrokeLog(from, to, names, before, after, result string) {
-	LogInfo("keystroke", "keys", "from", from, "to", to, "keys", names, "before", before, "after", after, "result", result)
+func (o keyOrigin) log(to, names, before, after, result string) {
+	LogInfo("keystroke", "keys", "from", o.From, "source", o.source, "to", to, "keys", names, "before", before, "after", after, "result", result)
 }
 
 // Refuse unknown payloads instead of silently discarding raw bytes on decode.
-func keystrokePayload(raw []byte) bool {
+func keystrokePayload(raw []byte, control bool) bool {
 	if len(raw) == 0 {
 		return true
 	}
@@ -351,7 +361,16 @@ func keystrokePayload(raw []byte) bool {
 			return false
 		}
 		switch field {
-		case "id", "action", "host", "target", "keys", "urgent", "from", "pane_key", "lines", "enter", "text":
+		case "keys":
+			// A null list is not an absent list in the single-key format.
+			if bytes.Equal(value, []byte("null")) {
+				return false
+			}
+		case "key_source":
+			if !control {
+				return false
+			}
+		case "id", "action", "host", "target", "urgent", "from", "pane_key", "lines", "enter", "text":
 		default:
 			return false
 		}
@@ -359,7 +378,10 @@ func keystrokePayload(raw []byte) bool {
 	return true
 }
 
-func keystrokeReject(from, target string, keys []string, reason string) IPCResponse {
+func (o keyOrigin) reject(target string, keys []string, reason string) IPCResponse {
+	if o.source == "" {
+		o.From, o.source = "unverified", "unknown"
+	}
 	if !agentNameRe.MatchString(target) {
 		target = "-"
 	}
@@ -367,7 +389,7 @@ func keystrokeReject(from, target string, keys []string, reason string) IPCRespo
 	if KeystrokeCheck(keys) == "" {
 		names = strings.Join(keys, ",")
 	}
-	keystrokeLog(from, target, names, "unknown", "unknown", "refused")
+	o.log(target, names, "unknown", "unknown", "refused")
 	return IPCResponse{Error: reason, Delivery: DeliveryNotDelivered}
 }
 
@@ -383,16 +405,18 @@ func keystrokeResponse(v SendVerdict) IPCResponse {
 // initech runs: the TUI, for a peer (host:agent) or another window's pane.
 type keystrokeForwarder interface {
 	keystrokeHostIsPeer(host string) bool
-	forwardKeystroke(conn net.Conn, req IPCRequest, rp *RemotePane)
+	forwardKeystroke(conn net.Conn, req IPCRequest, rp *RemotePane, o keyOrigin)
 }
 
 // handleIPCKeystroke is shared by the TUI and serve daemon. The caller
 // is verified here, before forwarding, and again before local agent keys.
 func handleIPCKeystroke(h IPCHost, conn net.Conn, req IPCRequest) {
-	from, err := keystrokeSender(h, conn, req)
-	reject := func(reason string) { writeIPCResponse(conn, keystrokeReject(from, req.Target, req.Keys, reason)) }
+	o, err := keystrokeSender(h, conn, req)
+	if legacyKey(req.Text, req.Keys) {
+		req.Keys, req.Text = []string{req.Text}, ""
+	}
+	reject := func(reason string) { writeIPCResponse(conn, o.reject(req.Target, req.Keys, reason)) }
 	if err != nil {
-		from = "unverified"
 		reject(err.Error())
 		return
 	}
@@ -408,7 +432,7 @@ func handleIPCKeystroke(h IPCHost, conn net.Conn, req IPCRequest) {
 		reject(reason)
 		return
 	}
-	if from == operatorSender && !OperatorKeystroke(req.Keys) {
+	if o.source == keyApp && !OperatorKeystroke(req.Keys) {
 		reject("the app can send only one of enter, esc, ctrl-c, y, n")
 		return
 	}
@@ -418,8 +442,8 @@ func handleIPCKeystroke(h IPCHost, conn net.Conn, req IPCRequest) {
 	}
 	fw, canForward := h.(keystrokeForwarder)
 	forward := func(p *RemotePane) {
-		req.From, req.PaneKey = from, ""
-		fw.forwardKeystroke(conn, req, p)
+		req.From, req.PaneKey = o.From, ""
+		fw.forwardKeystroke(conn, req, p, o)
 	}
 	if req.Host != "" && canForward && fw.keystrokeHostIsPeer(req.Host) {
 		forward(nil)
@@ -438,9 +462,9 @@ func handleIPCKeystroke(h IPCHost, conn net.Conn, req IPCRequest) {
 	case *Pane:
 		current := func() bool {
 			who, err := keystrokeSender(h, conn, req)
-			return err == nil && who == from
+			return err == nil && who == o
 		}
-		v := keystrokeVerified(p, req.Keys, sendOrigin{From: from, Urgent: req.Urgent}, current)
+		v := keystrokeVerified(p, req.Keys, o, current)
 		writeIPCResponse(conn, keystrokeResponse(v))
 		return
 	case *RemotePane:
@@ -462,15 +486,15 @@ func (t *TUI) keystrokeHostIsPeer(host string) bool {
 // keystroke control command (never as a send), and answers with its verdict.
 // rp is the pane when the caller already has it, else req's host:agent. A
 // peer that does not know the action answers "unknown action": older.
-func (t *TUI) forwardKeystroke(conn net.Conn, req IPCRequest, rp *RemotePane) {
+func (t *TUI) forwardKeystroke(conn net.Conn, req IPCRequest, rp *RemotePane, o keyOrigin) {
 	if rp == nil {
 		var errResp IPCResponse
 		if rp, errResp = t.findRemoteTarget(req); rp == nil {
-			writeIPCResponse(conn, keystrokeReject(req.From, req.Target, req.Keys, errResp.Error))
+			writeIPCResponse(conn, o.reject(req.Target, req.Keys, errResp.Error))
 			return
 		}
 	}
-	resp, err := rp.Request(ControlCmd{Action: "keystroke", Target: rp.Name(), Keys: req.Keys, From: req.From, Urgent: req.Urgent})
+	resp, err := rp.Request(o.control(rp.Name(), req.Keys))
 	if reason := peerFailure(resp, err); reason != "" {
 		switch {
 		case err == nil && strings.HasPrefix(resp.Error, "unknown action"):
@@ -479,11 +503,11 @@ func (t *TUI) forwardKeystroke(conn net.Conn, req IPCRequest, rp *RemotePane) {
 			// An initech before key lists reads no Text and types nothing (L11).
 			reason = "its initech is older; restart it for these keys"
 		}
-		writeIPCResponse(conn, keystrokeReject(req.From, req.Target, req.Keys, reason))
+		writeIPCResponse(conn, o.reject(req.Target, req.Keys, reason))
 		return
 	}
 	if resp.Delivery != DeliveryDelivered {
-		writeIPCResponse(conn, keystrokeReject(req.From, req.Target, req.Keys, "peer did not confirm the keys"))
+		writeIPCResponse(conn, o.reject(req.Target, req.Keys, "peer did not confirm the keys"))
 		return
 	}
 	writeIPCResponse(conn, IPCResponse{OK: true, Delivery: DeliveryDelivered})
@@ -492,15 +516,17 @@ func (t *TUI) forwardKeystroke(conn net.Conn, req IPCRequest, rp *RemotePane) {
 // keystrokeControl is a key from another machine for one of this daemon's
 // agents, with the local path's verdict.
 func (d *Daemon) keystrokeControl(cmd ControlCmd) ControlResp {
-	// This path is only on an authenticated control link. A legacy
-	// Text command carries no verified identity and cannot be upgraded.
+	o, valid := peerKeyOrigin(cmd)
+	if legacyKey(cmd.Text, cmd.Keys) {
+		cmd.Keys, cmd.Text = []string{cmd.Text}, ""
+	}
 	reject := func(reason string) ControlResp {
-		from := cmd.From
-		if from != operatorSender && !agentNameRe.MatchString(from) {
-			from = "unverified"
-		}
-		r := keystrokeReject(from, cmd.Target, cmd.Keys, reason)
+		r := o.reject(cmd.Target, cmd.Keys, reason)
 		return ControlResp{Error: r.Error, Delivery: r.Delivery}
+	}
+	if !valid {
+		o.From, o.source = "unverified", "unknown"
+		return reject("missing or invalid sending pane")
 	}
 	if reason := KeystrokeTarget("", cmd.Target); reason != "" {
 		return reject(reason)
@@ -511,18 +537,14 @@ func (d *Daemon) keystrokeControl(cmd ControlCmd) ControlResp {
 	if reason := KeystrokeCheck(cmd.Keys); reason != "" {
 		return reject(reason)
 	}
-	if cmd.From == operatorSender {
-		if !OperatorKeystroke(cmd.Keys) {
-			return reject("the app can send only one of enter, esc, ctrl-c, y, n")
-		}
-	} else if !agentNameRe.MatchString(cmd.From) {
-		return reject("missing or invalid sending pane")
+	if o.source == keyApp && !OperatorKeystroke(cmd.Keys) {
+		return reject("the app can send only one of enter, esc, ctrl-c, y, n")
 	}
 	p := d.findPane(cmd.Target)
 	if p == nil {
 		return reject(fmt.Sprintf("pane %q not found", cmd.Target))
 	}
-	v := keystrokeSequence(p, cmd.Keys, sendOrigin{From: cmd.From, Urgent: cmd.Urgent})
+	v := keystrokeVerified(p, cmd.Keys, o, nil)
 	return ControlResp{OK: v.Outcome == DeliveryDelivered, Delivery: v.Outcome, Error: v.Reason}
 }
 
@@ -532,45 +554,26 @@ type keystrokeIdentifier interface {
 	keystrokeCaller(conn net.Conn, req IPCRequest) (string, error)
 }
 
-// Preserve the app's existing claim only outside all pane processes,
-// with no pane key. A pane or foreign walk can never acquire it.
-func keystrokeSender(h IPCHost, conn net.Conn, req IPCRequest) (string, error) {
-	id, ok := h.(keystrokeIdentifier)
-	if !ok {
-		return "", fmt.Errorf("this initech cannot tell which pane a key comes from")
-	}
-	caller, err := id.keystrokeCaller(conn, req)
-	if err != nil {
-		return "", err
-	}
-	if caller == outsideSender {
-		if req.From == operatorSender && req.PaneKey == "" {
-			return operatorSender, nil
-		}
-		return "", fmt.Errorf("%s; outside every pane only the operator's app may press keys", connIdentityRule)
-	}
-	return caller, nil
-}
-
-// An orphan with no pane key is distinguishable from a failed walk.
+// A lost process read must still honor a live pane key. Never promote
+// a foreign walk to a local identity on the strength of a request field.
 func keystrokeCallerFrom(walked connIdentity, end walkEnd, key string, names []string, rig *rigPaneKey) (string, error) {
-	if end == walkOrphan && key == "" {
-		return outsideSender, nil
+	if end == walkPane {
+		return walked.agent, nil
 	}
-	id, err := identityFrom(walked, end, key, names, rig)
-	return id.agent, err
+	if end == walkLost {
+		LogWarn("keystroke", "process read failed, checking pane key before sender stamp")
+	}
+	if end != walkOtherInitech && key != "" {
+		if id, err := identityFrom(connIdentity{}, walkOrphan, key, names, rig); err == nil {
+			return id.agent, nil
+		}
+	}
+	return outsideSender, nil
 }
 
 // Only live panes with their original launch identity count. The fallback
 // key search must not resurrect a stopped or renamed super.
 func identifyKeystroke(conn net.Conn, key string, panes []*Pane) (string, error) {
-	if err := connPlatformError(runtime.GOOS); err != nil {
-		return "", err
-	}
-	pid, err := connPeerPID(conn)
-	if err != nil {
-		return "", fmt.Errorf("%s; could not identify your pane: %w", connIdentityRule, err)
-	}
 	var processes []connPaneProcess
 	var names []string
 	for _, p := range panes {
@@ -581,7 +584,13 @@ func identifyKeystroke(conn net.Conn, key string, panes []*Pane) (string, error)
 		}
 		p.mu.Unlock()
 	}
-	walked, end := walkAncestry(pid, processes, connParentPID, procIsInitech)
+	var walked connIdentity
+	var end walkEnd
+	if connPlatformError(runtime.GOOS) == nil {
+		if pid, err := connPeerPID(conn); err == nil {
+			walked, end = walkAncestry(pid, processes, connParentPID, procIsInitech)
+		}
+	}
 	return keystrokeCallerFrom(walked, end, key, names, currentPaneKey())
 }
 

@@ -342,10 +342,12 @@ type ControlCmd struct {
 	Lines  int    `json:"lines,omitempty"`
 	// Keys is a keystroke call's key names; From is then the
 	// sender the sending window verified.
-	Keys  []string `json:"keys,omitempty"`
-	Rows  int      `json:"rows,omitempty"`
-	Cols  int      `json:"cols,omitempty"`
-	Prune bool     `json:"prune,omitempty"` // reload_agents: also remove self-started agents no longer in config.
+	Keys []string `json:"keys,omitempty"`
+	// KeySource distinguishes a terminal, app or other rig on the control link.
+	KeySource string `json:"key_source,omitempty"`
+	Rows      int    `json:"rows,omitempty"`
+	Cols      int    `json:"cols,omitempty"`
+	Prune     bool   `json:"prune,omitempty"` // reload_agents: also remove self-started agents no longer in config.
 	// Wheel input from a viewer window (ini-di8h). X/Y are emulator-space
 	// coordinates the viewer computed from its own emulator, which is the
 	// same size as the child's; Wheel is "up" or "down"; Mods carries the
@@ -1468,8 +1470,8 @@ func (d *Daemon) handleControlStream(ctrl net.Conn, scanner *bufio.Scanner, peer
 
 		case "keystroke":
 			// Judge the sequence on the owning daemon's screen.
-			if !keystrokePayload(line) {
-				cmd.Keys = nil
+			if !keystrokePayload(line, true) {
+				cmd.Keys, cmd.Text = nil, ""
 			}
 			if !respond(cmd.ID, d.keystrokeControl(cmd)) {
 				return

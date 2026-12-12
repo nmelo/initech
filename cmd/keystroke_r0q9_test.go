@@ -95,6 +95,7 @@ var r0q9Delivered = tui.IPCResponse{OK: true, Delivery: tui.DeliveryDelivered}
 // AC1: the key goes on the wire as the keystroke action, named by the sender
 // as a send is; delivered prints its line, exit 0.
 func TestKeystroke_DeliveredPrintsItsLine(t *testing.T) {
+	t.Setenv(tui.PaneKeyEnv, "")
 	for _, key := range []string{"enter", "esc", "ctrl-c", "y", "n"} {
 		f := &r0q9TUI{resp: r0q9Delivered}
 		startR0q9TUI(t, f)
@@ -107,8 +108,9 @@ func TestKeystroke_DeliveredPrintsItsLine(t *testing.T) {
 			t.Errorf("%s: printed %q", key, out.String())
 		}
 		r := f.got()
-		// The key travels as a list; the TUI decides the sender.
-		if len(r) != 1 || r[0].Action != "keystroke" || r[0].Target != "a" || r[0].Text != "" || strings.Join(r[0].Keys, ",") != key || r[0].Urgent {
+		// Older windows read just Text and require the operator stamp.
+		// A current window still resolves the pane before using the stamp.
+		if len(r) != 1 || r[0].Action != "keystroke" || r[0].Target != "a" || r[0].Text != key || len(r[0].Keys) != 0 || r[0].From != tui.OperatorSender || r[0].Urgent {
 			t.Errorf("%s: requests %+v", key, r)
 		}
 	}
@@ -119,7 +121,7 @@ func TestKeystroke_DeliveredPrintsItsLine(t *testing.T) {
 	if err := keystrokeAgent(&many, "a", "", []string{"down", "down", "enter"}, false); err != nil || many.String() != "keys down, down, enter delivered to a\n" {
 		t.Errorf("three keys: %v, printed %q", err, many.String())
 	}
-	if r := f0.got(); len(r) != 1 || strings.Join(r[0].Keys, ",") != "down,down,enter" {
+	if r := f0.got(); len(r) != 1 || r[0].Text != "" || r[0].From != tui.OutsideSender || strings.Join(r[0].Keys, ",") != "down,down,enter" {
 		t.Errorf("three keys: requests %+v", r)
 	}
 	// From inside a pane the sender is that agent; --urgent rides along.

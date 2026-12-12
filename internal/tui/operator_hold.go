@@ -75,9 +75,16 @@ func (p *Pane) writeOperatorItem(it operatorItem) {
 // the caller takes sendMu as usual. The caller records the edit when it
 // writes, since a key refused at a trust prompt cannot change the box.
 func (p *Pane) heldOperatorCall(fn func() SendVerdict) (SendVerdict, bool) {
+	return p.heldInputCall(true, fn)
+}
+
+// Scripted keys wait in the same FIFO without starting a typing pause.
+func (p *Pane) heldInputCall(typing bool, fn func() SendVerdict) (SendVerdict, bool) {
 	h := &p.opHold
 	h.mu.Lock()
-	p.noteTyping()
+	if typing {
+		p.noteTyping()
+	}
 	if !h.on {
 		h.mu.Unlock()
 		return SendVerdict{}, false

@@ -18,16 +18,16 @@ each name exactly as written. Nothing else is typed: no bracketed paste and
 no Enter after it. A call with any other name, or more than eight keys, is
 refused whole before its first key.
 
-Who presses is decided by where the command runs, never by a name it
-carries: inside an agent's pane it is that agent. The operator's keys come
-from the window or the app. A command from outside the rig or outside
-all panes is refused. The app retains its five single keys.
+From a terminal or script with no agent identity, you can press any of
+these keys, including at a dialog. At Claude Code's folder trust prompt
+only y and n go through. Neither answers it. Open the pane to decide.
+The app keeps its five single keys (enter, esc, ctrl-c, y and n).
 
-The operator's key goes into whatever is on screen, except at Claude
-Code's folder trust prompt, where enter, esc and ctrl-c are refused because
-they would end the agent or trust the folder blind.
+An agent of another rig using INITECH_SOCKET can press keys in a plain
+box, including Enter on a draft. It cannot answer dialogs or trust prompts.
 
-An agent's keys are judged one by one on the pane's screen at that instant:
+Inside this rig, the sending pane identifies the agent even if its name
+is unset. Each key is checked against the current screen:
   - Claude Code's account dialog ("This session belongs to another
     account"): only the rig's super, and only up, down, and enter when the
     selected option reads "Copy to <login> and continue". Matched by its
@@ -42,10 +42,9 @@ The first key refused stops the call.
 Prints "key <key> delivered to <agent>" (or "keys <k1>, <k2> delivered to
 <agent>"), exit 0, once every key reached the agent's terminal. Otherwise it
 prints "not delivered to <agent>: <reason>", exit 1, saying how many keys
-went in. A key is never queued or held for later, and never wakes a
-suspended agent. Do-not-disturb lets the operator's keys through, and
-super's with --urgent; --urgent from anyone else is refused: "only super
-may break do-not-disturb".
+went in. A key never wakes a suspended agent. During a send, outside keys
+and app keys wait their turn. A local agent's key fails. Do-not-disturb
+lets the operator's keys through and either rig's super with --urgent.
 
 For an agent on another machine use host:agent; that machine's initech
 judges the keys on its own screen and answers.`,
@@ -112,6 +111,15 @@ func keystrokeVia(w io.Writer, call ipcCaller, target, host string, keys []strin
 			return fmt.Errorf("not delivered to %s: %s", name, reason)
 		}
 		req = withPaneKey(req)
+		// Older windows read only Text and the operator stamp. Keep their
+		// exact single-key format. Never give one a prefix of a list.
+		if tui.OperatorKeystroke(keys) {
+			req = stampSender(req)
+			req.Text, req.Keys = keys[0], nil
+			if req.From == tui.OutsideSender && req.PaneKey == "" {
+				req.From = tui.OperatorSender
+			}
+		}
 	}
 	clean := func(reason string) string {
 		if req.PaneKey != "" {

@@ -470,7 +470,7 @@ func TestKeystroke_TheSenderIsTheVerifiedCallerNotTheName(t *testing.T) {
 	})
 }
 
-// L1, L2, the operator key: who the caller is, by the walk's end and the key.
+// Only a live local process or matching local pane key names a local sender.
 func TestKeystrokeCaller_ByTheWalkAndTheKey(t *testing.T) {
 	rig, err := loadOrCreatePaneKey(filepath.Join(t.TempDir(), "pane-key"), time.Now())
 	if err != nil {
@@ -483,24 +483,20 @@ func TestKeystrokeCaller_ByTheWalkAndTheKey(t *testing.T) {
 		end    walkEnd
 		key    string
 		want   string
-		fails  bool
 	}{
-		{"a pane of this rig", connIdentity{agent: "eng1"}, walkPane, "", "eng1", false},
-		{"outside, no key", connIdentity{}, walkOrphan, "", outsideSender, false},
-		{"outside, a rig-derived operator key", connIdentity{}, walkOrphan, rig.paneKeyFor(operatorSender), "", true},
-		{"outside, an agent's key", connIdentity{}, walkOrphan, rig.paneKeyFor("super"), "super", false},
-		{"outside, a foreign key", connIdentity{}, walkOrphan, "00ff", "", true},
-		{"another rig or window", connIdentity{}, walkOtherInitech, "", "", true},
-		{"another rig with this rig's operator key", connIdentity{}, walkOtherInitech, rig.paneKeyFor(operatorSender), "", true},
-		{"a lost walk", connIdentity{}, walkLost, "", "", true},
+		{"a pane of this rig", connIdentity{agent: "eng1"}, walkPane, "", "eng1"},
+		{"outside, no key", connIdentity{}, walkOrphan, "", outsideSender},
+		{"outside, a rig-derived operator key", connIdentity{}, walkOrphan, rig.paneKeyFor(operatorSender), outsideSender},
+		{"outside, an agent's key", connIdentity{}, walkOrphan, rig.paneKeyFor("super"), "super"},
+		{"outside, a foreign key", connIdentity{}, walkOrphan, "00ff", outsideSender},
+		{"another rig or window", connIdentity{}, walkOtherInitech, "", outsideSender},
+		{"another rig with this rig's operator key", connIdentity{}, walkOtherInitech, rig.paneKeyFor(operatorSender), outsideSender},
+		{"a lost walk", connIdentity{}, walkLost, "", outsideSender},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := keystrokeCallerFrom(c.walked, c.end, c.key, names, rig)
-			if (err != nil) != c.fails || got != c.want {
+			if err != nil || got != c.want {
 				t.Fatalf("got %q err %v", got, err)
-			}
-			if err != nil && strings.Contains(err.Error(), c.key) && c.key != "" {
-				t.Errorf("the refusal names the key")
 			}
 		})
 	}
@@ -512,7 +508,7 @@ func TestKeystrokeAppClaim(t *testing.T) {
 	tu := newTestTUI(p)
 	tu.keystrokeIdentify = keyCaller(outsideSender)
 	for _, req := range []IPCRequest{
-		{Keys: []string{"enter"}},
+		{From: operatorSender, Keys: nil},
 		{From: operatorSender, PaneKey: "fixture", Keys: []string{"enter"}},
 		{From: operatorSender, Keys: []string{"down"}},
 		{From: operatorSender, Keys: []string{"enter", "enter"}},

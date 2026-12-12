@@ -147,9 +147,13 @@ func TestKeystrokeExactDraftOnce(t *testing.T) {
 
 func TestKeystrokeNoOperatorProofFromRigFile(t *testing.T) {
 	rig := &rigPaneKey{secret: make([]byte, paneKeyBytes)}
-	if got, err := keystrokeCallerFrom(connIdentity{}, walkOrphan, rig.paneKeyFor(operatorSender), []string{"super"}, rig); err == nil || got == operatorSender {
-		t.Fatal("a rig-derived key conveyed operator authority")
+	p, typed := r0q14At(t, "haiku310_write_prompt.txt")
+	tu := newTestTUI(p)
+	tu.keystrokeIdentify = func(_ net.Conn, req IPCRequest) (string, error) {
+		return keystrokeCallerFrom(connIdentity{}, walkOrphan, req.PaneKey, []string{"super"}, rig)
 	}
+	r := keyCall(t, tu, IPCRequest{Target: p.name, From: operatorSender, PaneKey: rig.paneKeyFor(operatorSender), Keys: []string{"enter"}})
+	checkKeyBytes(t, r, typed(), "")
 }
 
 func TestKeystrokeAuditNeverIncludesAnOption(t *testing.T) {
@@ -722,8 +726,8 @@ func TestKeystrokeForeignSuperHasNoGrant(t *testing.T) {
 				t.Fatalf("walk %d: %+v cursor %d", c.end, r, a.cursor)
 			}
 		}
-		if strings.Count(logs.String(), "from=unverified") != 3 {
-			t.Fatal("missing foreign caller refusals")
+		if strings.Count(logs.String(), "from=super source=other-rig") != 3 || strings.Count(logs.String(), "from=super source=pane") != 1 {
+			t.Fatal("the log must distinguish the three other-rig refusals from the local answer")
 		}
 	})
 }
