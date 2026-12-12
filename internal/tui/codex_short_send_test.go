@@ -115,7 +115,7 @@ func TestCodexShortSendStateChange(t *testing.T) {
 		"began":               {49, 10, shortCodexIdle, five, shortCodexFresh, "send", body + "\nThank you.", DeliverySteered, 1, nil},
 		"began with key":      {49, 10, shortCodexIdle, five, shortCodexFresh, "send", body + "\nThank you.", DeliveryUnconfirmed, 0, func(p *Pane, c *pkinFake) { c.pasted = p.noteOperatorKey }},
 		"ended":               {49, 12, shortCodexBusy, "• Finished the previous request\n\n" + crowded, shortCodexFresh, "send", body, DeliveryDelivered, 1, nil},
-		"after":               {49, 8, shortCodexIdle, working, shortCodexBusy, "send_after", body, DeliveryNotDelivered, 0, nil},
+		"after":               {49, 8, shortCodexIdle, working, shortCodexBusy, "send_after", body, DeliverySteered, 1, nil},
 		"after idle":          {49, 8, shortCodexIdle, crowded, shortCodexFresh, "send_after", body, DeliveryDelivered, 1, nil},
 		"changed after Enter": {49, 8, shortCodexIdle, crowded, working, "send", body, DeliveryNotDelivered, 1, nil},
 		"retry without turn":  {49, 8, shortCodexIdle, crowded, shortCodexFresh, "send", body, DeliveryUnconfirmed, 2, func(_ *Pane, c *pkinFake) { c.takes = func(n int) bool { return n == 2 } }},
@@ -180,11 +180,16 @@ func TestCodexShortSendAfterRelease(t *testing.T) {
 				if hold == "do not disturb" {
 					p.startDND()
 				}
-				if v := sendAfterFixture(t, app, p, shortCodexMsg); v.Delivery != DeliveryHeld {
-					t.Fatal(v)
+				p.receipts = newReceiptBook()
+				v := sendAfterFixture(t, app, p, shortCodexMsg)
+				_, id := SplitReceipt(v.Data)
+				if wire, _, _ := c.stream(); v.Delivery != DeliveryHeld || id == "" || wire != "" {
+					t.Fatalf("expected a hold before paste: %+v, PTY %q", v, wire)
 				}
 				c.paint(shortCodexIdle)
+				// The seat reads busy only during the released paste.
 				c.shows = strings.Replace(shortCodexBusy, shortCodexBox, shortCodexEcho, 1)
+				c.after = "› " + strings.ReplaceAll(shortCodexMsg, "\n", "\n  ") + "\n" + shortCodexIdle
 				if hold == "do not disturb" {
 					// Wait for drain completion. synctest.Wait alone can
 					// return while the drain is between two screen reads.
@@ -198,15 +203,29 @@ func TestCodexShortSendAfterRelease(t *testing.T) {
 					p.drainAgentQueue()
 				}
 				synctest.Wait()
-				if got, _, _ := c.stream(); got != string(bracketedBody(shortCodexMsg)) || c.enters.Load() != 0 {
-					t.Errorf("released --after while working: %q", got)
+				wire := string(bracketedBody(shortCodexMsg)) + "\r"
+				if got, _, _ := c.stream(); got != wire || c.enters.Load() != 1 {
+					t.Fatalf("release must submit exactly once, PTY %q", got)
 				}
+				if receipt := p.book().state(p.name, id); receipt.State != ReceiptTyped {
+					t.Fatalf("release receipt: %+v", receipt)
+				}
+				report := ""
 				for len(events) > 0 {
-					if ev := <-events; ev.ToSender == "not submitted: your text is in "+p.name+"'s box" {
-						return
+					if ev := <-events; ev.ToSender != "" {
+						report += ev.ToSender
 					}
 				}
-				t.Error("no not-submitted report to the sender")
+				if report != "delivered to "+p.name {
+					t.Errorf("release report %q", report)
+				}
+				const next = "Check the next example."
+				c.shows = strings.Replace(shortCodexIdle, codexHint, next, 1)
+				c.after = "› " + next + "\n" + shortCodexIdle
+				v = narrowSend(t, app, p, "send", next)
+				if got, _, _ := c.stream(); v.Delivery != DeliveryDelivered || got != wire+string(bracketedBody(next))+"\r" {
+					t.Fatalf("following send: %+v, PTY %q", v, got)
+				}
 			})
 		})
 	}

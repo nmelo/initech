@@ -842,13 +842,13 @@ func TestAgentSendSpinnerNeverReleasesHeldMail(t *testing.T) {
 }
 
 func TestAgentSendSteerNeedsNewProof(t *testing.T) {
-	for _, outcome := range []string{"missing", "already above", "native queued", "turn ended before proof", "confirmed first Enter"} {
+	for _, outcome := range []string{"missing", "already above", "native queued", "turn ended before proof", "ended with prefix", "ended with one full sample", "ended with older copy", "ended with conflicting turn", "ended without turn", "confirmed first Enter"} {
 		t.Run(outcome, func(t *testing.T) {
 			sendBubble(t, func(t *testing.T) {
 				busy := agentCapture(t, "local-codex-0170-busy")
 				const msg = "Reply Green after Blue, using no tools."
 				before := busy
-				if outcome == "already above" {
+				if outcome == "already above" || outcome == "ended with older copy" {
 					before = "› " + msg + "\n\n" + before
 				}
 				app, p, f := agentCaptureRig(t, "codex", before)
@@ -863,8 +863,26 @@ func TestAgentSendSteerNeedsNewProof(t *testing.T) {
 				case "native queued":
 					f.after = agentCapture(t, "local-codex-0170-queued-two")
 					want = DeliveryQueued
-				case "turn ended before proof":
+				case "turn ended before proof", "ended with older copy":
 					f.after = "› " + msg + "\n\n" + agentCapture(t, "local-codex-0170-idle")
+					if outcome == "turn ended before proof" {
+						want = DeliveryDelivered
+					}
+				case "ended with prefix", "ended with one full sample":
+					idle := agentCapture(t, "local-codex-0170-idle")
+					clipped := "› Reply Green after Blue…\n\n" + idle
+					f.after = clipped
+					if outcome == "ended with one full sample" {
+						f.after = "› " + msg + "\n\n" + idle
+						f.takes = func(int) bool {
+							time.AfterFunc(composerEchoPoll+composerEchoPoll/2, func() { f.paint(clipped) })
+							return true
+						}
+					}
+				case "ended with conflicting turn":
+					f.after = "› " + msg + "\n\n› A different message.\n\n" + agentCapture(t, "local-codex-0170-idle")
+				case "ended without turn":
+					f.after = agentCapture(t, "local-codex-0170-idle")
 				case "confirmed first Enter":
 					f.after = "› " + msg + "\n\n" + busy
 					want = DeliverySteered

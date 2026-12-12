@@ -125,7 +125,7 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 		}
 		return p.holdAgentMessage(QueuedMessage{Text: text, Enter: enter, From: from, Time: time.Now(), HeldForAgent: true, HeldForDialog: f.dialog || p.dialogLatched(), After: p.sendAfter}, f, reason)
 	}
-	v := p.typeAgentMessage(text, enter, p.sendAfter, f)
+	v := p.typeAgentMessage(text, enter, f)
 	if v.Outcome == DeliveryDeferred {
 		return p.holdAgentMessage(QueuedMessage{Text: text, Enter: enter, Time: time.Now(), From: from, After: p.sendAfter}, f, StuckInputDeferral)
 	}
@@ -184,7 +184,7 @@ func agyPasteBody(text string) []byte {
 // Grok confirms by clearing that exact draft. Other readers also need
 // evidence of a turn or a native queue entry. Codex can also confirm
 // a running task from its timer when the user turn has scrolled away.
-func (p *Pane) typeAgentMessage(text string, enter, after bool, before agentFrame) SendVerdict {
+func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) SendVerdict {
 	text, _ = cleanMessage(text) // A suspended or restored queue can predate the send-side cleaner.
 	if text == "" {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "empty message"}
@@ -258,9 +258,8 @@ func (p *Pane) typeAgentMessage(text string, enter, after bool, before agentFram
 			if changed && (r != codexReader || (!frame.codexScrolled && !r.matchesUntakenDraft(frame.paddedRows, text))) {
 				return p.unknownAgentSend(start)
 			}
-			if r == codexReader && enter && after && state.busy {
-				return notSubmitted()
-			}
+			// --after waits for idle before pasting. Once our draft
+			// is in the box, submit it even if work has resumed.
 			beforeEnter = frame
 			seenQueued = seenQueued || proofText.queueIndex(r, frame.queued) != -1
 			seenAbove = seenAbove || seenQueued || proofText.userTurn(r, frame.transcript)
@@ -298,6 +297,7 @@ func (p *Pane) typeAgentMessage(text string, enter, after bool, before agentFram
 	retried := false
 	deadline = entered.Add(submitConfirmWindow)
 	proofLastSample := false
+	fullLastSample := false
 	nextToolLastSample := false
 	// A scroll marker can authorize Enter on a known suffix, but the
 	// timer proof requires the whole literal draft before that Enter.
@@ -331,6 +331,14 @@ func (p *Pane) typeAgentMessage(text string, enter, after bool, before agentFram
 		} else {
 			proof = proof && !seenAbove && proofText.userTurn(r, f.transcript)
 		}
+		// After a task ends, a new complete user turn still proves
+		// delivery. A clipped preview cannot establish it here.
+		full := proof && state.busy && r == codexReader &&
+			proofText.match(latestCodexTurn(f.transcript), false) == proofFull
+		if full && fullLastSample && !f.busy {
+			return SendVerdict{Outcome: DeliveryDelivered}
+		}
+		fullLastSample = full
 		if proof && proofLastSample {
 			if state.busy {
 				if !f.busy || r == agyReader {
@@ -484,7 +492,7 @@ func (p *Pane) drainAgentQueue() {
 		p.mu.Unlock()
 		v := SendVerdict{Outcome: DeliveryDeferred}
 		if available && f.free() && !p.dialogLatched() && !p.inputWedged() {
-			v = p.typeAgentMessage(m.Text, m.Enter, m.After, f)
+			v = p.typeAgentMessage(m.Text, m.Enter, f)
 		}
 		// Publish the verdict before waking withdrawals. A deferred write
 		// leaves the receipt held and restores the queue under mu below.
