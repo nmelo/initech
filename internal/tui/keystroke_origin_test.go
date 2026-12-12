@@ -474,3 +474,41 @@ func TestKeystrokeLegacyPayload(t *testing.T) {
 		checkKeyBytes(t, r, typed(), want)
 	}
 }
+
+// The app and terminal use the same old single-key field. The app marker
+// retains the typing pause and the app's narrower list of keys. A local
+// pane still takes precedence over either stamp.
+func TestKeystrokeAppSource(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			name, fields, source, want string
+			local, typing              bool
+		}{
+			{"terminal", `"text":"enter"`, "terminal-or-script", "\r", false, false},
+			{"app", `"text":"enter","from_app":true`, "app", "\r", false, true},
+			{"app list", `"keys":["y","n"],"from_app":true`, "app", "", false, false},
+			{"app arrow", `"keys":["down"],"from_app":true`, "app", "", false, false},
+			{"app empty", `"from_app":true`, "app", "", false, false},
+			{"local", `"text":"enter","from_app":true`, "pane", "", true, false},
+		} {
+			p, typed := r0q14At(t, "haiku310_write_prompt.txt")
+			tu := newTestTUI(p)
+			tu.keystrokeIdentify = keyWalk(walkOrphan, "")
+			if tc.local {
+				tu.keystrokeIdentify = keyWalk(walkPane, "eng1")
+			}
+			logs := captureLogs(t)
+			raw := []byte(`{"action":"keystroke","target":"a","from":"@operator",` + tc.fields + `}`)
+			var req IPCRequest
+			if err := json.Unmarshal(raw, &req); err != nil {
+				t.Fatal(err)
+			}
+			r := dndCall(t, func(c net.Conn) { dispatchIPC(tu, c, req, raw) })
+			checkKeyBytes(t, r, typed(), tc.want)
+			_, typing := p.sinceOperatorKey(p.holdClockOrReal().Now())
+			if typing != tc.typing || !strings.Contains(logs.String(), "source="+tc.source) {
+				t.Errorf("%s: typing %t, log %q", tc.name, typing, logs.String())
+			}
+		}
+	})
+}

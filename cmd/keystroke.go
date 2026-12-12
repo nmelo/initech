@@ -106,19 +106,20 @@ func keystrokeVia(w io.Writer, call ipcCaller, target, host string, keys []strin
 		if !tui.OperatorKeystroke(keys) {
 			return fmt.Errorf("not delivered to %s: unknown key %q; keys are enter, esc, ctrl-c, y, n", name, keys[0])
 		}
+		req.FromApp = true
 	} else {
 		if reason := tui.KeystrokeCheck(keys); reason != "" {
 			return fmt.Errorf("not delivered to %s: %s", name, reason)
 		}
 		req = withPaneKey(req)
-		// Older windows read only Text and the operator stamp. Keep their
-		// exact single-key format. Never give one a prefix of a list.
-		if tui.OperatorKeystroke(keys) {
-			req = stampSender(req)
-			req.Text, req.Keys = keys[0], nil
-			if req.From == tui.OutsideSender && req.PaneKey == "" {
-				req.From = tui.OperatorSender
-			}
+	}
+	// Older windows read only Text and the operator stamp. Keep their
+	// exact single-key format. Never give one a prefix of a list.
+	if tui.OperatorKeystroke(keys) {
+		req = stampSender(req)
+		req.Text, req.Keys = keys[0], nil
+		if req.From == tui.OutsideSender && req.PaneKey == "" {
+			req.From = tui.OperatorSender
 		}
 	}
 	clean := func(reason string) string {

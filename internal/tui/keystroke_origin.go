@@ -43,16 +43,15 @@ func keystrokeSender(h IPCHost, conn net.Conn, req IPCRequest) (keyOrigin, error
 		o.From, o.source = operatorSender, keyApp
 	case outsideSender:
 		switch req.From {
-		case "", outsideSender:
-			o.From, o.source = operatorSender, keyCLI
-		case operatorSender:
-			if req.PaneKey != "" {
+		case "", outsideSender, operatorSender:
+			if req.PaneKey != "" && (req.FromApp || req.From == operatorSender) {
 				return o, fmt.Errorf("invalid keystroke sender")
 			}
-			o.From, o.source = operatorSender, keyApp
-			// The old CLI and app share the single-name format.
-			if req.Text != "" {
-				o.source = keyCLI
+			o.From, o.source = operatorSender, keyCLI
+			// The app uses the old Text format across upgrades. Also
+			// recognize the single-key list from a list-only app service.
+			if req.FromApp || (req.From == operatorSender && req.Text == "") {
+				o.source = keyApp
 			}
 		default:
 			o.source = keyOtherRig

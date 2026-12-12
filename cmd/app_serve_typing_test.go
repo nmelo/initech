@@ -45,7 +45,7 @@ func TestAppKeys_TheWordsAreTheCommands(t *testing.T) {
 			t.Errorf("%+v: service %+v, want verdict %q and the CLI's words %q", c.resp, got, c.verdict, cliWords)
 		}
 		reqs := f.got()
-		if len(reqs) != 2 || reqs[1].Action != "keystroke" || reqs[1].Target != "a" || reqs[1].Text != "" || len(reqs[1].Keys) != 1 || reqs[1].Keys[0] != "y" || reqs[1].PaneKey != "" || reqs[1].From != tui.OperatorSender || reqs[1].Urgent {
+		if len(reqs) != 2 || reqs[1].Action != "keystroke" || reqs[1].Target != "a" || reqs[0].FromApp || !reqs[1].FromApp || reqs[1].Text != "y" || len(reqs[1].Keys) != 0 || reqs[1].PaneKey != "" || reqs[1].From != tui.OperatorSender || reqs[1].Urgent {
 			t.Errorf("%+v: the service's request %+v, want one keystroke y for a from the operator, not urgent", c.resp, reqs)
 		}
 	}
@@ -148,5 +148,24 @@ func TestAppSend_ADeadSocketIsNotDelivered(t *testing.T) {
 	k := (&appBackend{}).Key(appserve.Rig{Name: "r", Socket: dead}, "a", "y")
 	if k.Verdict != tui.DeliveryNotDelivered || k.Words == "" {
 		t.Errorf("key to a dead socket: %+v", k)
+	}
+}
+
+// A running window may predate key lists. It sees only the name in Text
+// and the operator stamp. Every app key must work across the upgrade.
+func TestAppKeysOldWindow(t *testing.T) {
+	for _, name := range []string{"enter", "esc", "ctrl-c", "y", "n"} {
+		t.Run(name, func(t *testing.T) {
+			oldWindow := func(req tui.IPCRequest) (*tui.IPCResponse, error) {
+				if req.From != tui.OperatorSender || req.Text != name {
+					return &tui.IPCResponse{Error: `unknown key ""`, Delivery: tui.DeliveryNotDelivered}, nil
+				}
+				return &r0q9Delivered, nil
+			}
+			var line bytes.Buffer
+			if err := keystrokeVia(&line, oldWindow, "seat", "", []string{name}, false, tui.OperatorSender); err != nil || line.String() != "key "+name+" delivered to seat\n" {
+				t.Fatalf("old window got %q, %v", line.String(), err)
+			}
+		})
 	}
 }

@@ -366,6 +366,10 @@ func keystrokePayload(raw []byte, control bool) bool {
 			if bytes.Equal(value, []byte("null")) {
 				return false
 			}
+		case "from_app":
+			if control {
+				return false
+			}
 		case "key_source":
 			if !control {
 				return false

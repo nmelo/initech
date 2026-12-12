@@ -68,6 +68,7 @@ type IPCRequest struct {
 	// (ini-x8qm): a secret, never logged or echoed. Optional; an older window
 	// ignores it.
 	PaneKey  string   `json:"pane_key,omitempty"`
+	FromApp  bool     `json:"from_app,omitempty"`  // keystroke: app input starts the typing pause, unlike a CLI key.
 	Keys     []string `json:"keys,omitempty"`      // keystroke: the key names, in order
 	Detail   bool     `json:"detail,omitempty"`    // list: also read each pane's footer and dialog (status --json).
 	ForSec   int      `json:"for_sec,omitempty"`   // dnd on: end after this many seconds, not at turn end.
