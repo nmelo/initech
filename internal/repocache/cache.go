@@ -23,98 +23,103 @@ const (
 // Runner executes one bounded git or gh command.
 type Runner func(context.Context, string, ...string) ([]byte, error)
 
-type entry[T any] struct {
-	Value         T
-	AsOf, Next    time.Time
-	Failed, Final bool
+type check struct {
+	AsOf, Next time.Time
+	Failed     bool
+}
+
+// Each question has its own cooldown. The server's reset applies across
+// questions. Keep the original commit fields at the top level so an existing
+// answer is usable on upgrade. One file and one lock serve all run IDs.
+type repository struct {
+	check
+	Value     History
+	List      check
+	Runs      []Run
+	Waiting   map[string]*runState
+	Completed map[string]bool
+	Reset     time.Time
+
+	path string
+	lock *os.File
 }
 
 var errUnavailable = errors.New("repository read unavailable")
 
-// cached serializes the whole read/check/refresh/write on a separate inode:
-// replacing the answer must not release the lock. Record the attempt before
-// launching gh so even an interrupted or failed read observes the cooldown.
-func cached[T any](key string, now time.Time, refresh func(*entry[T]) error) (entry[T], error) {
-	var e entry[T]
+// Lock a separate inode so replacing the answer never releases the lock.
+func openRepo(slug string, now time.Time) (*repository, error) {
+	if !slugPattern.MatchString(slug) {
+		return nil, errUnavailable
+	}
 	root, err := os.UserCacheDir()
 	if err != nil {
-		return e, errUnavailable
+		return nil, errUnavailable
 	}
 	dir := filepath.Join(root, "initech", "repo")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return e, errUnavailable
+	if os.MkdirAll(dir, 0700) != nil {
+		return nil, errUnavailable
 	}
-	path := filepath.Join(dir, fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ToLower(key)))))
+	path := filepath.Join(dir, fmt.Sprintf("%x", sha256.Sum256([]byte("commits/"+strings.ToLower(slug)))))
 	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		return e, errUnavailable
+		return nil, errUnavailable
 	}
-	defer lock.Close()
 	if err := exclusive(lock, true); err != nil {
-		return e, errUnavailable
+		lock.Close()
+		return nil, errUnavailable
 	}
+	var r repository
 	path += ".json"
 	if b, err := os.ReadFile(path); err == nil {
-		if json.Unmarshal(b, &e) != nil {
-			e = entry[T]{}
+		if json.Unmarshal(b, &r) != nil {
+			r = repository{}
 		}
 	} else if !os.IsNotExist(err) {
-		return e, errUnavailable
+		lock.Close()
+		return nil, errUnavailable
 	}
-	if e.Final || now.Before(e.Next) {
-		if e.Failed {
-			return e, errUnavailable
+	r.path, r.lock = path, lock
+	for id, w := range r.Waiting {
+		if w == nil || !now.Before(w.Next) {
+			delete(r.Waiting, id)
 		}
-		return e, nil
 	}
-	e.Next = now.Add(interval)
-	e.Failed = true
-	if !store(path, e) {
-		return e, errUnavailable
-	}
-	if err := refresh(&e); err != nil {
-		// The failed attempt is already on disk. Save any server reset too.
-		if e.Next.After(now.Add(interval)) {
-			store(path, e)
-		}
-		return e, errUnavailable
-	}
-	e.Failed = false
-	e.AsOf = now
-	if !store(path, e) {
-		return e, errUnavailable
-	}
-	return e, nil
+	return &r, nil
 }
 
-func store(path string, v any) bool {
-	f, err := os.CreateTemp(filepath.Dir(path), ".answer-*")
+// Persist the attempt before asking. A crash or failed read must respect
+// the same interval as a success, including a longer server-supplied reset.
+func (r *repository) update(c *check, now time.Time, refresh func() error) error {
+	if now.Before(c.Next) {
+		if c.Failed {
+			return errUnavailable
+		}
+		return nil
+	}
+	if now.Before(r.Reset) {
+		return errUnavailable
+	}
+	c.Next, c.Failed = now.Add(interval), true
+	if !r.store() {
+		return errUnavailable
+	}
+	err := refresh()
+	if err == nil {
+		c.Failed = false
+		c.AsOf = now
+	}
+	if !r.store() || err != nil {
+		return errUnavailable
+	}
+	return nil
+}
+
+func (r *repository) store() bool {
+	f, err := os.CreateTemp(filepath.Dir(r.path), ".answer-*")
 	if err != nil {
 		return false
 	}
 	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(v)
-	return f.Close() == nil && err == nil && os.Rename(f.Name(), path) == nil
-}
-
-type runState struct {
-	Done, Exists bool
-}
-
-// RunCompleted asks once per repository and run ID, even across processes.
-// A completed run remains final. A failed read never turns into a missing run.
-func RunCompleted(slug, id string, now time.Time, lookup func() (string, bool, error)) (done, exists bool, err error) {
-	e, err := cached("run/"+slug+"/"+id, now, func(e *entry[runState]) error {
-		status, found, err := lookup()
-		if err != nil || (found && status == "") {
-			return errUnavailable
-		}
-		e.Value = runState{Done: found && status == "completed", Exists: found}
-		e.Final = e.Value.Done
-		return nil
-	})
-	if e.AsOf.IsZero() {
-		return false, true, errUnavailable
-	}
-	return e.Value.Done, e.Value.Exists, err
+	err = json.NewEncoder(f).Encode(r)
+	return f.Close() == nil && err == nil && os.Rename(f.Name(), r.path) == nil
 }

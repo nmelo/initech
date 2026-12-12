@@ -206,3 +206,34 @@ func TestRepoCache_OlderRequestAndPrivateDisposableFiles(t *testing.T) {
 		t.Fatalf("deleted answer: calls %d", calls)
 	}
 }
+
+func TestRepoCache_OfflineCloneStillAnswersSecondReport(t *testing.T) {
+	isolate(t)
+	src := Source{Slug: "demo/product", URL: "https://github.com/demo/product", Own: "own", Clones: []string{"own"}}
+	var fetches int
+	run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name != "git" {
+			t.Fatalf("git fallback reached %s", name)
+		}
+		switch {
+		case args[0] == "ls-remote":
+			return nil, errors.New("offline")
+		case args[2] == "remote":
+			return []byte(src.URL), nil
+		case args[2] == "fetch":
+			fetches++
+			return nil, context.DeadlineExceeded
+		case args[2] == "log" && args[3] == "origin/main":
+			return []byte("2026-10-31T21:20:00Z\tkept work"), nil
+		default:
+			t.Fatalf("unexpected command %v", args)
+			return nil, nil
+		}
+	}
+	for _, offset := range []int{0, 10, 179} {
+		h, _, note, err := Read(t.Context(), run, src, start.Add(time.Duration(offset)*time.Second), start.Add(-time.Hour))
+		if err != nil || len(h.Commits) != 1 || h.Commits[0].Subject != "kept work" || !strings.Contains(note, "timed out") || fetches != 1 {
+			t.Fatalf("second %d: %d commits, note %q, %v, %d fetches", offset, len(h.Commits), note, err, fetches)
+		}
+	}
+}

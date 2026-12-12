@@ -17,6 +17,7 @@ import (
 type Source struct {
 	Slug, URL, Own string
 	Clones         []string
+	OriginDir      string // use this product clone’s origin instead of a URL
 }
 
 // LocalSources lists the role and product clones without assuming that any
@@ -41,9 +42,10 @@ func LocalSources(root string, roles []string, product string) Source {
 // History holds at least the latest 100 commits (or all of a shorter
 // history), plus everything in the requested time window.
 type History struct {
-	Commits   []progress.Commit
-	Tip, ETag string
-	Since     time.Time
+	Commits      []progress.Commit
+	Tip, ETag    string
+	CloneWarning string `json:",omitempty"`
+	Since        time.Time
 }
 
 var (
@@ -54,16 +56,28 @@ var (
 )
 
 // Read returns the shared history and its last successful check. A nonzero
-// time with an error means the previous answer is still available. The note
-// is for the caller's own clone only and is never shared with another rig.
+// time with an error means the previous answer is still available. A clone
+// fallback carries its warning on every read until main is verified.
 func Read(ctx context.Context, run Runner, src Source, now, since time.Time) (History, time.Time, string, error) {
-	if !slugPattern.MatchString(src.Slug) {
-		return History{}, time.Time{}, "", errUnavailable
+	// A non-GitHub product has no shared GitHub key or API fallback.
+	if src.Slug == "" && src.OriginDir != "" {
+		tip := src.mainTip(ctx, run)
+		if tip == "" {
+			return History{}, time.Time{}, "", errUnavailable
+		}
+		cs, err := localLog(ctx, run, src.OriginDir, tip, since)
+		if err != nil {
+			return History{}, time.Time{}, "", errUnavailable
+		}
+		return History{Tip: tip, Commits: cs, Since: since}, now, "", nil
 	}
+	e, err := openRepo(src.Slug, now)
+	if err != nil {
+		return History{}, time.Time{}, "", err
+	}
+	defer e.lock.Close()
 	since = since.UTC().Truncate(time.Second)
-	var note string
-	var fallback []progress.Commit
-	e, err := cached("commits/"+src.Slug, now, func(e *entry[History]) error {
+	err = e.update(&e.check, now, func() error {
 		previous := e.Value
 		tip := src.mainTip(ctx, run)
 		if tip != "" && previous.Tip == tip && !since.Before(previous.Since) {
@@ -91,37 +105,38 @@ func Read(ctx context.Context, run Runner, src Source, now, since time.Time) (Hi
 				}
 			}
 		}
-		if own && warning != "" && tip == "" && e.AsOf.IsZero() {
+		if own && warning != "" && tip == "" && (e.AsOf.IsZero() || previous.CloneWarning != "") {
 			if cs, err := localLog(ctx, run, src.Own, "origin/main", since); err == nil {
-				fallback, note = cs, warning
-				return errUnavailable
+				e.Value = History{Commits: cs, Since: since, CloneWarning: warning}
+				return nil
 			}
 		}
 		next, reset, err := remoteHistory(ctx, run, src.Slug, previous, now, since)
-		if reset.After(e.Next) {
-			e.Next = reset
+		if reset.After(e.Reset) {
+			e.Reset = reset
 		}
 		if err == nil {
 			e.Value = next
 		}
 		return err
 	})
-	if note != "" {
-		return History{Commits: fallback, Since: since}, time.Time{}, note, nil
-	}
-	if !e.AsOf.IsZero() && since.Before(e.Value.Since) {
+	if err == nil && !e.AsOf.IsZero() && since.Before(e.Value.Since) {
 		return e.Value, e.AsOf, "", ErrShortWindow
 	}
-	return e.Value, e.AsOf, "", err
+	return e.Value, e.AsOf, e.Value.CloneWarning, err
 }
 
 func (s Source) mainTip(ctx context.Context, run Runner) string {
-	if s.URL == "" {
+	if s.URL == "" && s.OriginDir == "" {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, ReadBudget)
 	defer cancel()
-	out, err := run(ctx, "git", "ls-remote", "--", s.URL, "refs/heads/main")
+	args := []string{"ls-remote", "--", s.URL, "refs/heads/main"}
+	if s.OriginDir != "" {
+		args = []string{"-C", s.OriginDir, "ls-remote", "origin", "refs/heads/main"}
+	}
+	out, err := run(ctx, "git", args...)
 	fields := strings.Fields(string(out))
 	if err != nil || len(fields) != 2 || !objectID.MatchString(fields[0]) || fields[1] != "refs/heads/main" {
 		return ""

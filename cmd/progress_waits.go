@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -48,7 +47,7 @@ func (w *progressWorld) run(name string, args ...string) (string, error) {
 func (w *progressWorld) TagExists(name string) (bool, error) {
 	out, err := w.run("git", "ls-remote", "--tags", w.url, "refs/tags/"+name)
 	if err != nil {
-		*w.notes = append(*w.notes, fmt.Sprintf("tag %s not checked: %s", name, firstLine(err.Error())))
+		*w.notes = append(*w.notes, fmt.Sprintf("tag %s not checked", name))
 		return false, err
 	}
 	return strings.Contains(out, "refs/tags/"+name), nil
@@ -61,20 +60,7 @@ func (w *progressWorld) RunCompleted(id string) (done, exists bool, err error) {
 		*w.notes = append(*w.notes, fmt.Sprintf("run %s not checked: cannot tell the repo's GitHub owner/repo", id))
 		return false, true, fmt.Errorf("no slug")
 	}
-	done, exists, err = repocache.RunCompleted(w.slug, id, w.now, func() (string, bool, error) {
-		out, err := w.run("gh", "run", "view", id, "--repo", w.slug, "--json", "status")
-		if err != nil {
-			if msg := strings.ToLower(err.Error() + out); strings.Contains(msg, "not found") || strings.Contains(msg, "could not find") {
-				return "", false, nil
-			}
-			return "", true, err
-		}
-		var v struct {
-			Status string `json:"status"`
-		}
-		err = json.Unmarshal([]byte(out), &v)
-		return v.Status, true, err
-	})
+	done, exists, err = repocache.RunCompleted(context.Background(), progressRepoRunner(w.r), w.slug, id, w.now)
 	if err != nil {
 		*w.notes = append(*w.notes, fmt.Sprintf("run %s not checked in %s", id, w.slug))
 	} else if !exists {

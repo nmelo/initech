@@ -7,10 +7,16 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nmelo/initech/internal/repocache"
 )
 
-// GatherProduct (ini-61by): the product clone's origin/main, after a bounded
-// fetch, and its origin's runs.
+// A product is read by exact main SHA, without changing the checkout.
+const productTip = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+func productSource() repocache.Source {
+	return repocache.Source{OriginDir: "/rig/product", Clones: []string{"/rig/product"}}
+}
 
 type fakeCall struct {
 	name     string
@@ -47,19 +53,19 @@ func (f *fakeRunner) joined() []string {
 
 // twoRepos answers as a rig whose first repo is scaffolding and whose
 // product clone is /rig/product, on github.com/acme/product.
-func twoRepos(t *testing.T, fetchErr error) *fakeRunner {
+func twoRepos(t *testing.T, tipErr error) *fakeRunner {
 	t.Helper()
 	return &fakeRunner{reply: func(name string, args []string) ([]byte, error) {
 		all := name + " " + strings.Join(args, " ")
 		switch {
-		case strings.HasPrefix(all, "git -C /rig/product fetch"):
-			return nil, fetchErr
-		case strings.HasPrefix(all, "git -C /rig/product log origin/main"):
+		case strings.HasPrefix(all, "git -C /rig/product ls-remote origin"):
+			return []byte(productTip + "\trefs/heads/main"), tipErr
+		case strings.HasPrefix(all, "git -C /rig/product log "+productTip):
 			return []byte("2026-11-05T15:00:00Z\tfeat: product work (ini-1)\n2026-11-05T14:30:00Z\tfix: more product\n"), nil
 		case strings.HasPrefix(all, "git -C /rig/product remote get-url origin"):
 			return []byte("git@github.com:acme/product.git\n"), nil
-		case strings.HasPrefix(all, "gh run list -R acme/product"):
-			return []byte(`[{"conclusion":"success","createdAt":"2026-11-05T15:00:00Z","updatedAt":"2026-11-05T15:04:00Z"}]`), nil
+		case strings.HasPrefix(all, "gh api repos/acme/product/actions/runs?"):
+			return []byte(okHeader + `{"workflow_runs":[{"conclusion":"success","created_at":"2026-11-05T15:00:00Z","updated_at":"2026-11-05T15:04:00Z"}]}`), nil
 		case strings.Contains(all, "scaffold"):
 			return []byte(`[]`), nil
 		}
@@ -70,8 +76,9 @@ func twoRepos(t *testing.T, fetchErr error) *fakeRunner {
 // The key names the second repo: commits and runs are the product's.
 func TestGatherProduct_ReadsTheProductsMainAndRuns(t *testing.T) {
 	f := twoRepos(t, nil)
-	var in Input
-	if err := GatherProduct(context.Background(), f.run, "/rig/product", &in); err != nil {
+	isolateCache(t)
+	in := Input{Now: now}
+	if err := GatherRepo(t.Context(), f.run, productSource(), &in); err != nil {
 		t.Fatal(err)
 	}
 	if !in.HasRepo || !in.CommitsKnown || len(in.Commits) != 2 || in.Commits[0].Subject != "feat: product work (ini-1)" {
@@ -84,11 +91,11 @@ func TestGatherProduct_ReadsTheProductsMainAndRuns(t *testing.T) {
 		t.Fatalf("runs = %+v known=%v", in.Runs, in.RunsKnown)
 	}
 	calls := f.joined()
-	if len(calls) != 4 || !strings.HasPrefix(calls[0], "git -C /rig/product fetch") {
-		t.Fatalf("calls = %q, want fetch first, then log, remote, gh runs", calls)
+	if len(calls) != 4 || !strings.HasPrefix(calls[0], "git -C /rig/product remote get-url") || !strings.HasPrefix(calls[1], "git -C /rig/product ls-remote origin") || !strings.Contains(calls[2], " log "+productTip) {
+		t.Fatalf("calls = %q, want origin first, then tip, log by SHA, gh runs", calls)
 	}
 	for _, c := range calls {
-		if strings.Contains(c, "scaffold") || strings.HasPrefix(c, "gh api") {
+		if strings.Contains(c, "scaffold") || strings.Contains(c, "/commits?") || strings.Contains(c, " fetch ") {
 			t.Fatalf("read the wrong repo or the API commits: %q", c)
 		}
 	}
@@ -98,8 +105,9 @@ func TestGatherProduct_ReadsTheProductsMainAndRuns(t *testing.T) {
 // from the ctx the runner is handed; nothing waits.
 func TestGatherProduct_EveryReadIsBoundedByTheReadBudget(t *testing.T) {
 	f := twoRepos(t, nil)
-	var in Input
-	_ = GatherProduct(context.Background(), f.run, "/rig/product", &in)
+	isolateCache(t)
+	in := Input{Now: now}
+	_ = GatherRepo(t.Context(), f.run, productSource(), &in)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, c := range f.calls {
@@ -109,24 +117,25 @@ func TestGatherProduct_EveryReadIsBoundedByTheReadBudget(t *testing.T) {
 	}
 }
 
-// A failed fetch leaves the commits unknown, never a stale main.
-func TestGatherProduct_AFailedFetchIsUnknownNotStale(t *testing.T) {
+// With neither a tip nor an API answer, no stale log counts.
+func TestGatherProduct_UnverifiedMainIsUnknown(t *testing.T) {
 	f := twoRepos(t, errors.New("no network"))
-	var in Input
-	err := GatherProduct(context.Background(), f.run, "/rig/product", &in)
-	if err == nil || !strings.Contains(err.Error(), "fetch") {
-		t.Fatalf("err = %v, want the fetch named", err)
+	isolateCache(t)
+	in := Input{Now: now}
+	err := GatherRepo(t.Context(), f.run, productSource(), &in)
+	if err == nil || !strings.Contains(err.Error(), "commits not read") {
+		t.Fatalf("err = %v, want the missing commits named", err)
 	}
 	if in.CommitsKnown || len(in.Commits) != 0 {
-		t.Fatalf("commits read after a failed fetch: %+v", in.Commits)
+		t.Fatalf("commits read after a failed tip read: %+v", in.Commits)
 	}
 	for _, c := range f.joined() {
 		if strings.Contains(c, " log ") {
-			t.Fatalf("read the log after a failed fetch: %q", c)
+			t.Fatalf("read the log after a failed tip read: %q", c)
 		}
 	}
 	if !in.RunsKnown {
-		t.Fatal("a failed fetch also hid the runs, which do not need it")
+		t.Fatal("a failed tip read also hid the runs, which do not need it")
 	}
 }
 
@@ -136,8 +145,8 @@ func TestGatherProduct_NoGitHubOriginLeavesRunsUnknown(t *testing.T) {
 	f := &fakeRunner{reply: func(name string, args []string) ([]byte, error) {
 		all := name + " " + strings.Join(args, " ")
 		switch {
-		case strings.Contains(all, " fetch "):
-			return nil, nil
+		case strings.Contains(all, " ls-remote "):
+			return []byte(productTip + "\trefs/heads/main"), nil
 		case strings.Contains(all, " log "):
 			return []byte("2026-11-05T15:00:00Z\tx\n"), nil
 		case strings.Contains(all, "get-url"):
@@ -145,8 +154,9 @@ func TestGatherProduct_NoGitHubOriginLeavesRunsUnknown(t *testing.T) {
 		}
 		return nil, errors.New("unexpected: " + all)
 	}}
-	var in Input
-	err := GatherProduct(context.Background(), f.run, "/rig/product", &in)
+	isolateCache(t)
+	in := Input{Now: now}
+	err := GatherRepo(t.Context(), f.run, productSource(), &in)
 	if err == nil || in.RunsKnown || !in.CommitsKnown {
 		t.Fatalf("err=%v runsKnown=%v commitsKnown=%v", err, in.RunsKnown, in.CommitsKnown)
 	}
@@ -157,10 +167,10 @@ func TestGatherProduct_NoGitHubOriginLeavesRunsUnknown(t *testing.T) {
 	}
 	var none Input
 	called := false
-	if err := GatherProduct(context.Background(), func(context.Context, string, ...string) ([]byte, error) {
+	if err := GatherRepo(t.Context(), func(context.Context, string, ...string) ([]byte, error) {
 		called = true
 		return nil, nil
-	}, "", &none); err != nil || called || none.HasRepo {
+	}, repocache.Source{}, &none); err != nil || called || none.HasRepo {
 		t.Fatalf("no dir: err=%v called=%v hasRepo=%v", err, called, none.HasRepo)
 	}
 }
@@ -171,8 +181,8 @@ func TestGatherProduct_AnUnreadableLogLineIsAnError(t *testing.T) {
 		f := &fakeRunner{reply: func(name string, args []string) ([]byte, error) {
 			all := name + " " + strings.Join(args, " ")
 			switch {
-			case strings.Contains(all, " fetch "):
-				return nil, nil
+			case strings.Contains(all, " ls-remote "):
+				return []byte(productTip + "\trefs/heads/main"), nil
 			case strings.Contains(all, " log "):
 				return []byte(bad), nil
 			case strings.Contains(all, "get-url"):
@@ -180,8 +190,9 @@ func TestGatherProduct_AnUnreadableLogLineIsAnError(t *testing.T) {
 			}
 			return []byte(`[]`), nil
 		}}
-		var in Input
-		if err := GatherProduct(context.Background(), f.run, "/rig/product", &in); err == nil || in.CommitsKnown {
+		isolateCache(t)
+		in := Input{Now: now}
+		if err := GatherRepo(t.Context(), f.run, productSource(), &in); err == nil || in.CommitsKnown {
 			t.Errorf("%q: err=%v known=%v", bad, err, in.CommitsKnown)
 		}
 	}

@@ -240,12 +240,8 @@ func progressComments(r iexec.Runner, root string, beads []progress.Bead, notes 
 	return out
 }
 
-// progressCommits filters the shared history to the report's own window.
-func progressCommits(r iexec.Runner, p *config.Project, now, since time.Time, notes *[]string) (commits []progress.Commit, known bool) {
-	if len(p.Repos) == 0 {
-		return nil, false
-	}
-	run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
+func progressRepoRunner(r iexec.Runner) repocache.Runner {
+	return func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		if cr, ok := r.(contextRunner); ok {
 			out, err := cr.RunContext(ctx, name, args...)
 			return []byte(out), err
@@ -253,6 +249,14 @@ func progressCommits(r iexec.Runner, p *config.Project, now, since time.Time, no
 		out, err := r.Run(name, args...)
 		return []byte(out), err
 	}
+}
+
+// progressCommits filters the shared history to the report's own window.
+func progressCommits(r iexec.Runner, p *config.Project, now, since time.Time, notes *[]string) (commits []progress.Commit, known bool) {
+	if len(p.Repos) == 0 {
+		return nil, false
+	}
+	run := progressRepoRunner(r)
 	product, ok := p.ProductRepoDir()
 	if !ok {
 		product = ""

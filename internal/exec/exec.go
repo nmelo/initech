@@ -38,12 +38,24 @@ type Runner interface {
 // Safe for concurrent use (each call creates an independent exec.Cmd).
 type DefaultRunner struct{}
 
+// ReadCommand bounds output pipes and keeps background Git reads from
+// prompting on the controlling terminal. Set the child directory before
+// deriving its environment so PWD agrees with the actual directory.
+func ReadCommand(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	cmd.WaitDelay = 100 * time.Millisecond
+	if name == "git" {
+		cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0")
+	}
+	return cmd
+}
+
 // RunContext executes a command with cancellation, bounding the wait for output
 // pipes too (a descendant can inherit them after the command itself exits).
 // Runner remains unchanged; callers opt into this method when they need a bound.
 func (r *DefaultRunner) RunContext(ctx context.Context, name string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.WaitDelay = 100 * time.Millisecond
+	cmd := ReadCommand(ctx, "", name, args...)
 	out, err := cmd.CombinedOutput()
 	output := strings.TrimSpace(string(out))
 	if err != nil {

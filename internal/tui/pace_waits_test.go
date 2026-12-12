@@ -28,9 +28,9 @@ type waitsRig struct {
 func waitsTUI(t *testing.T, r *waitsRig) (*TUI, *lineRecorder) {
 	t.Helper()
 	isolateRepoCache(t)
-	origL, origC, origT, origG, origH, origB := bdListBeads, bdStatusCustom, gitTagExists, ghRunStatus, projectHasBeads, bdBeadComments
+	origL, origC, origT, origG, origH, origB := bdListBeads, bdStatusCustom, gitTagExists, waitRun, projectHasBeads, bdBeadComments
 	t.Cleanup(func() {
-		bdListBeads, bdStatusCustom, gitTagExists, ghRunStatus, projectHasBeads, bdBeadComments = origL, origC, origT, origG, origH, origB
+		bdListBeads, bdStatusCustom, gitTagExists, waitRun, projectHasBeads, bdBeadComments = origL, origC, origT, origG, origH, origB
 	})
 	bdListBeads = func(ctx context.Context, dir string) ([]bdBead, error) { r.lists.Add(1); return r.beads, nil }
 	bdStatusCustom = func(ctx context.Context, dir string) (string, error) {
@@ -38,10 +38,13 @@ func waitsTUI(t *testing.T, r *waitsRig) (*TUI, *lineRecorder) {
 	}
 	bdBeadComments = func(ctx context.Context, dir, id string) ([]progress.Comment, error) { return nil, nil }
 	gitTagExists = func(ctx context.Context, url, name string) (bool, error) { r.tagCalls.Add(1); return r.tags[name], nil }
-	ghRunStatus = func(ctx context.Context, slug, id string) (string, bool, error) {
+	waitRun = func(_ context.Context, name string, args ...string) ([]byte, error) {
 		r.runCalls.Add(1)
-		st, ok := r.runs[id]
-		return st, ok, nil
+		_, id, _ := strings.Cut(args[1], "/actions/runs/")
+		if st, ok := r.runs[id]; ok {
+			return []byte("HTTP/2.0 200 OK\r\n\r\n" + `{"status":"` + st + `"}`), nil
+		}
+		return []byte("HTTP/2.0 404 Not Found\r\n\r\n"), errors.New("missing")
 	}
 	projectHasBeads = func(string) bool { return false } // no crossing reads here
 	origW := bdSetWaitOverSent

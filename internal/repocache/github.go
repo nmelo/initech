@@ -24,24 +24,20 @@ func remoteHistory(ctx context.Context, run Runner, slug string, prev History, n
 	h := History{Since: since}
 	var reset time.Time
 	for page := 1; ; page++ {
+		if now.Before(reset) {
+			return History{}, reset, errUnavailable
+		}
 		path := "repos/" + slug + "/commits?sha=main&per_page=100"
 		if page > 1 {
 			path = fmt.Sprintf("repos/%s/commits?sha=%s&per_page=100&page=%d", slug, h.Tip, page)
 		}
-		args := []string{"api", path, "--include"}
-		if page == 1 && prev.ETag != "" {
-			args = append(args, "-H", "If-None-Match: "+prev.ETag)
+		tag := ""
+		if page == 1 {
+			tag = prev.ETag
 		}
-		data, err := run(ctx, "gh", args...)
-		r := textproto.NewReader(bufio.NewReader(bytes.NewReader(data)))
-		line, _ := r.ReadLine()
-		code := strings.Fields(line)
-		if len(code) < 2 || !strings.HasPrefix(code[0], "HTTP/") {
-			return History{}, reset, errUnavailable
-		}
-		headers, headerErr := r.ReadMIMEHeader()
-		reset = retryAt(headers, now, code[1])
-		if code[1] == "304" && page == 1 && prev.ETag != "" {
+		status, headers, body, err := api(ctx, run, path, tag)
+		reset = retryAt(headers, now, status)
+		if status == "304" && page == 1 && prev.ETag != "" {
 			if !since.Before(prev.Since) {
 				return prev, reset, nil
 			}
@@ -53,7 +49,7 @@ func remoteHistory(ctx context.Context, run Runner, slug string, prev History, n
 			h.Commits = h.Commits[:100:100]
 			continue
 		}
-		if err != nil || headerErr != nil || code[1] != "200" {
+		if err != nil || status != "200" {
 			return History{}, reset, errUnavailable
 		}
 		var rows []struct {
@@ -63,7 +59,7 @@ func remoteHistory(ctx context.Context, run Runner, slug string, prev History, n
 				Committer struct{ Date time.Time }
 			}
 		}
-		if json.NewDecoder(r.R).Decode(&rows) != nil || rows == nil {
+		if body.Decode(&rows) != nil || rows == nil {
 			return History{}, reset, errUnavailable
 		}
 		if page == 1 {
@@ -95,6 +91,27 @@ func remoteHistory(ctx context.Context, run Runner, slug string, prev History, n
 			return h, reset, nil
 		}
 	}
+}
+
+// api reads gh's status and headers even on a nonzero exit (including
+// HTTP 304). Never pass a command error or a header to a report or log.
+func api(ctx context.Context, run Runner, path, etag string) (string, textproto.MIMEHeader, *json.Decoder, error) {
+	args := []string{"api", path, "--include"}
+	if etag != "" {
+		args = append(args, "-H", "If-None-Match: "+etag)
+	}
+	data, err := run(ctx, "gh", args...)
+	r := textproto.NewReader(bufio.NewReader(bytes.NewReader(data)))
+	line, _ := r.ReadLine()
+	code := strings.Fields(line)
+	if len(code) < 2 || !strings.HasPrefix(code[0], "HTTP/") {
+		return "", nil, nil, errUnavailable
+	}
+	headers, headerErr := r.ReadMIMEHeader()
+	if err != nil || headerErr != nil {
+		return code[1], headers, nil, errUnavailable
+	}
+	return code[1], headers, json.NewDecoder(r.R), nil
 }
 
 // retryAt keeps only the deadline. Command errors, response bodies and

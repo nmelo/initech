@@ -3,12 +3,13 @@ package tui
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/nmelo/initech/internal/config"
+	iexec "github.com/nmelo/initech/internal/exec"
+	"github.com/nmelo/initech/internal/repocache"
 	"github.com/nmelo/initech/internal/rignumbers"
 )
 
@@ -20,7 +21,7 @@ const rigNumbersEvery = time.Minute
 // rigRun runs the repo reads (gh) for the rig numbers. A package variable so
 // tests stand in for gh and count its calls.
 var rigRun rignumbers.Runner = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, name, args...).Output()
+	return iexec.ReadCommand(ctx, "", name, args...).Output()
 }
 
 // rigNumbersState is window 1's rig numbers: the last result, the crossing
@@ -38,19 +39,24 @@ type rigNumbersState struct {
 }
 
 // GatherRigRepo reads the rig's repo numbers into in. With product_repo set
-// they are that clone's (its origin/main and its origin's runs); a
+// they are that clone's (its origin’s main and push runs); a
 // product_repo that is not a clone reads them as unknown, never the first
 // repo's. Without it they are the first repo's, by slug.
 func GatherRigRepo(ctx context.Context, run rignumbers.Runner, p *config.Project, slug string, in *rignumbers.Input) error {
+	src := repocache.Source{Slug: slug}
 	if p != nil && p.ProductRepo != "" {
 		dir, ok := p.ProductRepoDir()
 		if !ok {
 			in.HasRepo = true
-			return fmt.Errorf("product_repo %s is not a git clone", dir)
+			return fmt.Errorf("product_repo is not a git clone")
 		}
-		return rignumbers.GatherProduct(ctx, run, dir, in)
+		src = repocache.LocalSources(p.Root, p.Roles, dir)
+		src.OriginDir = dir
+	} else if p != nil && slug != "" && len(p.Repos) > 0 {
+		src = repocache.LocalSources(p.Root, p.Roles, "")
+		src.Slug, src.URL = slug, p.Repos[0].URL
 	}
-	return rignumbers.GatherRepo(ctx, run, slug, in)
+	return rignumbers.GatherRepo(ctx, run, src, in)
 }
 
 // rigSlug is the owner/repo of the rig's first repo, or "" when it has none
@@ -103,7 +109,7 @@ func (t *TUI) refreshRigNumbers(now time.Time) {
 		defer r.busy.Store(false)
 		err := GatherRigRepo(context.Background(), rigRun, t.project, slug, &in)
 		if err != nil && !r.ghDown {
-			LogWarn("rig-numbers", "repo numbers unknown; the gate and merge numbers print as ?", "err", err)
+			LogWarn("rig-numbers", "unavailable repo numbers print as ?", "err", err)
 		}
 		r.ghDown = err != nil
 		n := rignumbers.Compute(in)

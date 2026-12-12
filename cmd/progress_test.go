@@ -41,7 +41,7 @@ type progressFake struct {
 	data      string            // absolute path of testdata/progress
 	list      string            // bd list output instead of the fixture's
 	tags      string            // git ls-remote --tags output
-	runs      map[string]string // gh run view <id> status; absent is "not found"
+	runs      map[string]string // Actions run status; absent is "not found"
 	comments  map[string]string // bd comments <id> --json instead of the fixture's
 }
 
@@ -67,11 +67,12 @@ func (f *progressFake) RunInDir(dir, name string, args ...string) (string, error
 			return c, nil
 		}
 		return readFixture(data, "comments", args[1]+".json")
-	case name == "gh" && len(args) > 1 && args[0] == "run" && args[1] == "view":
-		if st, ok := f.runs[args[2]]; ok {
-			return `{"status":"` + st + `"}`, nil
+	case name == "gh" && len(args) > 1 && strings.Contains(args[1], "/actions/runs/"):
+		_, id, _ := strings.Cut(args[1], "/actions/runs/")
+		if st, ok := f.runs[id]; ok {
+			return "HTTP/2.0 200 OK\r\n\r\n" + `{"status":"` + st + `"}`, nil
 		}
-		return "", errors.New("could not find any workflow run with ID " + args[2])
+		return "HTTP/2.0 404 Not Found\r\n\r\n", errors.New("missing")
 	case name == "git" && args[0] == "ls-remote":
 		return f.tags, nil
 	case name == "gh":
@@ -634,7 +635,7 @@ func TestProgress_JudgesEveryKindOfWait(t *testing.T) {
 		if strings.Contains(c, "git ls-remote --tags") {
 			tagCalls++
 		}
-		if strings.Contains(c, "gh run view") {
+		if strings.Contains(c, "/actions/runs/") {
 			runCalls++
 		}
 	}

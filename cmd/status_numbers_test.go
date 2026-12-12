@@ -36,6 +36,9 @@ func (c *countingRigRun) install(t *testing.T) {
 			c.mu.Lock()
 			c.calls = append(c.calls, name+" "+strings.Join(args, " "))
 			c.mu.Unlock()
+			if strings.Contains(strings.Join(args, " "), "remote get-url origin") {
+				return []byte("https://github.com/acme/product"), nil
+			}
 			return []byte("[]"), nil
 		}
 	}
@@ -131,6 +134,7 @@ func TestStatusNumbers_JSONShapes(t *testing.T) {
 // ini-61by: with no numbers from window 1, status reads product_repo's
 // clone, not the first repo, through the same gather window 1 uses.
 func TestStatusNumbers_ComputedReadsTheProductRepo(t *testing.T) {
+	progressCacheHome(t)
 	var c countingRigRun
 	c.install(t)
 	root := t.TempDir()
@@ -139,9 +143,9 @@ func TestStatusNumbers_ComputedReadsTheProductRepo(t *testing.T) {
 	}
 	p := &config.Project{Name: "demo", Root: root, ProductRepo: "product",
 		Repos: []config.Repo{{URL: "https://github.com/acme/scaffold", Name: "scaffold"}}}
-	statusRigNumbers(&statusRead{}, p, time.Now())
+	statusRigNumbers(&statusRead{}, p, time.Unix(1800000000, 0))
 	joined := strings.Join(c.calls, "\n")
-	if !strings.Contains(joined, "git -C "+filepath.Join(root, "product")+" fetch") || strings.Contains(joined, "scaffold") {
+	if !strings.Contains(joined, "git -C "+filepath.Join(root, "product")+" ls-remote origin") || strings.Contains(joined, " fetch ") || strings.Contains(joined, "scaffold") {
 		t.Fatalf("status read %q, want the product clone and never the first repo", c.calls)
 	}
 }

@@ -65,7 +65,7 @@ func TestAppServe_ReportsSharePendingRunAndRememberCompletion(t *testing.T) {
 		check(0)
 		*now = now.Add(6 * time.Second)
 	}
-	queries := func() int { return strings.Count(strings.Join(f.calls, "\n"), "|gh run view ") }
+	queries := func() int { return strings.Count(strings.Join(f.calls, "\n"), "/actions/runs/") }
 	if queries() != 1 {
 		t.Fatalf("ten reports made %d run queries, want one", queries())
 	}
@@ -119,5 +119,47 @@ func TestAppServe_CachedCommitsAgeOutOfTheReportWindow(t *testing.T) {
 	}
 	if n := strings.Count(strings.Join(f.calls, "\n"), "|gh api "); n != 1 {
 		t.Fatalf("window slide made %d queries", n)
+	}
+}
+
+func TestAppServe_RunWaitsRespectCommitRateReset(t *testing.T) {
+	rig, f, now := appProgressFixture(t)
+	f.list = `[{"id":"fx-1","status":"waiting","metadata":{"wait_on":"run:123"}}]`
+	f.runs = map[string]string{"123": "in_progress"}
+	f.apiError = "HTTP/2.0 429 Too Many Requests\r\nRetry-After: 600\r\n\r\n"
+	initial := *now
+	for _, sec := range []int{0, 180, 599, 600} {
+		*now = initial.Add(time.Duration(sec) * time.Second)
+		if sec == 600 {
+			f.apiError = ""
+		}
+		if _, err := (&appBackend{runner: f}).Progress(rig, "fx-"); err != nil {
+			t.Fatal(err)
+		}
+		calls := strings.Join(f.calls, "\n")
+		views := strings.Count(calls, "/actions/runs/123")
+		if sec < 600 && views != 0 || sec == 600 && views != 1 {
+			t.Fatalf("second %d: %d waiting-run questions", sec, views)
+		}
+	}
+}
+
+func TestAppServe_RunWaitsShareARepositoryFile(t *testing.T) {
+	rig, f, _ := appProgressFixture(t)
+	for _, id := range []string{"123", "456", "789"} {
+		f.list = `[{"id":"fx-1","status":"waiting","metadata":{"wait_on":"run:` + id + `"}}]`
+		f.runs = map[string]string{id: "completed"}
+		rep, err := (&appBackend{runner: f}).Progress(rig, "fx-")
+		if err != nil || rep.WaitingOver != 1 {
+			t.Fatalf("run %s: %d over, %v", id, rep.WaitingOver, err)
+		}
+	}
+	root, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(filepath.Join(root, "initech", "repo"))
+	if err != nil || len(files) != 2 {
+		t.Fatalf("%d files for one repository, want answer + lock, %v", len(files), err)
 	}
 }

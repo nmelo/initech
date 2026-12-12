@@ -8,7 +8,6 @@ package tui
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -16,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	iexec "github.com/nmelo/initech/internal/exec"
 	"github.com/nmelo/initech/internal/progress"
 	"github.com/nmelo/initech/internal/repocache"
 )
@@ -26,31 +26,16 @@ const paceWaitEvery = time.Minute
 // gitTagExists reports whether the repo at url has refs/tags/<name>, bounded
 // by ctx. A package variable so tests stand in for git.
 var gitTagExists = func(ctx context.Context, url, name string) (bool, error) {
-	out, err := exec.CommandContext(ctx, "git", "ls-remote", "--tags", url, "refs/tags/"+name).Output()
+	out, err := iexec.ReadCommand(ctx, "", "git", "ls-remote", "--tags", url, "refs/tags/"+name).Output()
 	if err != nil {
 		return false, err
 	}
 	return strings.Contains(string(out), "refs/tags/"+name), nil
 }
 
-// ghRunStatus is GitHub's status for run id in slug, bounded by ctx; exists is
-// false for a run GitHub does not know. A package variable so tests stand in.
-var ghRunStatus = func(ctx context.Context, slug, id string) (status string, exists bool, err error) {
-	cmd := exec.CommandContext(ctx, "gh", "run", "view", id, "--repo", slug, "--json", "status")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		if m := strings.ToLower(string(out)); strings.Contains(m, "not found") || strings.Contains(m, "could not find") {
-			return "", false, nil
-		}
-		return "", true, err
-	}
-	var v struct {
-		Status string `json:"status"`
-	}
-	if err := json.Unmarshal(out, &v); err != nil {
-		return "", true, err
-	}
-	return v.Status, true, nil
+// waitRun runs a single Actions request on the poll goroutine.
+var waitRun repocache.Runner = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return iexec.ReadCommand(ctx, "", name, args...).Output()
 }
 
 // paceAnswer is the last answer about one target and when it was asked.
@@ -104,9 +89,7 @@ func (w paceWorld) RunCompleted(id string) (bool, bool, error) {
 		return false, true, fmt.Errorf("no GitHub repo in initech.yaml")
 	}
 	return w.ask("run:"+id, func(ctx context.Context) (bool, bool, error) {
-		return repocache.RunCompleted(w.slug, id, w.now, func() (string, bool, error) {
-			return ghRunStatus(ctx, w.slug, id)
-		})
+		return repocache.RunCompleted(ctx, waitRun, w.slug, id, w.now)
 	})
 }
 

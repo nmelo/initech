@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nmelo/initech/internal/config"
 	"github.com/nmelo/initech/internal/rignumbers"
@@ -18,6 +19,7 @@ import (
 
 func productRig(t *testing.T, productRepo string) *config.Project {
 	t.Helper()
+	isolateRepoCache(t)
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "product", ".git"), 0o755); err != nil {
 		t.Fatal(err)
@@ -40,16 +42,16 @@ func recordRun(calls *[]string) rignumbers.Runner {
 		all := name + " " + strings.Join(args, " ")
 		*calls = append(*calls, all)
 		switch {
-		case strings.Contains(all, " fetch "):
-			return nil, nil
-		case strings.Contains(all, " log origin/main"):
+		case strings.Contains(all, " ls-remote "):
+			return []byte(strings.Repeat("a", 40) + "\trefs/heads/main"), nil
+		case strings.Contains(all, " log "+strings.Repeat("a", 40)):
 			return []byte("2026-11-05T15:00:00Z\tfeat: product\n"), nil
 		case strings.Contains(all, "get-url origin"):
 			return []byte("https://github.com/acme/product.git\n"), nil
-		case strings.HasPrefix(all, "gh run list -R acme/product"), strings.HasPrefix(all, "gh run list -R acme/scaffold"):
-			return []byte(`[]`), nil
+		case strings.HasPrefix(all, "gh api repos/acme/product/actions/runs?"), strings.HasPrefix(all, "gh api repos/acme/scaffold/actions/runs?"):
+			return []byte("HTTP/2.0 200 OK\r\n\r\n" + `{"workflow_runs":[]}`), nil
 		case strings.HasPrefix(all, "gh api repos/acme/scaffold/commits"):
-			return []byte(`[]`), nil
+			return []byte("HTTP/2.0 200 OK\r\n\r\n[]"), nil
 		}
 		return nil, errors.New("unexpected: " + all)
 	}
@@ -59,7 +61,7 @@ func recordRun(calls *[]string) rignumbers.Runner {
 func TestGatherRigRepo_ProductRepoReadsTheProductNotTheFirstRepo(t *testing.T) {
 	p := productRig(t, "product")
 	var calls []string
-	var in rignumbers.Input
+	in := rignumbers.Input{Now: time.Unix(1800000000, 0)}
 	if err := GatherRigRepo(context.Background(), recordRun(&calls), p, rigSlug(p), &in); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +74,7 @@ func TestGatherRigRepo_ProductRepoReadsTheProductNotTheFirstRepo(t *testing.T) {
 			t.Fatalf("read the first repo with product_repo set: %q", c)
 		}
 	}
-	if !strings.Contains(strings.Join(calls, "\n"), "git -C "+dir+" fetch") || !strings.Contains(strings.Join(calls, "\n"), "gh run list -R acme/product") {
+	if !strings.Contains(strings.Join(calls, "\n"), "git -C "+dir+" log "+strings.Repeat("a", 40)) || strings.Contains(strings.Join(calls, "\n"), " fetch ") || !strings.Contains(strings.Join(calls, "\n"), "gh api repos/acme/product/actions/runs?") {
 		t.Fatalf("calls = %q", calls)
 	}
 }
@@ -81,10 +83,10 @@ func TestGatherRigRepo_ProductRepoReadsTheProductNotTheFirstRepo(t *testing.T) {
 func TestGatherRigRepo_WithoutTheKeyTheFirstRepoIsRead(t *testing.T) {
 	p := productRig(t, "")
 	var calls []string
-	var in rignumbers.Input
+	in := rignumbers.Input{Now: time.Unix(1800000000, 0)}
 	_ = GatherRigRepo(context.Background(), recordRun(&calls), p, rigSlug(p), &in)
 	got := strings.Join(calls, "\n")
-	if !strings.Contains(got, "gh api repos/acme/scaffold/commits") || strings.Contains(got, "git ") {
+	if !strings.Contains(got, "gh api repos/acme/scaffold/commits") || !strings.Contains(got, "git ls-remote") || strings.Contains(got, " fetch ") {
 		t.Fatalf("calls = %q, want today's first-repo reads", calls)
 	}
 }
@@ -94,7 +96,7 @@ func TestGatherRigRepo_WithoutTheKeyTheFirstRepoIsRead(t *testing.T) {
 func TestGatherRigRepo_ABadProductRepoIsUnknown(t *testing.T) {
 	p := productRig(t, "nowhere")
 	var calls []string
-	var in rignumbers.Input
+	in := rignumbers.Input{Now: time.Unix(1800000000, 0)}
 	err := GatherRigRepo(context.Background(), recordRun(&calls), p, rigSlug(p), &in)
 	if err == nil || !strings.Contains(err.Error(), "product_repo") {
 		t.Fatalf("err = %v", err)

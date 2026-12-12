@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/nmelo/initech/internal/color"
 	"github.com/nmelo/initech/internal/config"
+	iexec "github.com/nmelo/initech/internal/exec"
 	"github.com/nmelo/initech/internal/rignumbers"
 	"github.com/nmelo/initech/internal/tui"
 )
@@ -27,9 +27,7 @@ func init() {
 // numbers yet. A package variable so tests stand in for gh and bd.
 var statusRigRun = func(dir string) rignumbers.Runner {
 	return func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		c := exec.CommandContext(ctx, name, args...)
-		c.Dir = dir
-		return c.Output()
+		return iexec.ReadCommand(ctx, dir, name, args...).Output()
 	}
 }
 
