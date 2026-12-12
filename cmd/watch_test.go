@@ -80,7 +80,7 @@ func prepareWatch(t *testing.T, args ...string) {
 	t.Helper()
 	watchBead, watchStatus, watchCommentBy = "", "", ""
 	watchTo, watchReceipt, watchHeldFor = "", "", ""
-	watchWhy, watchUntil = "", ""
+	watchWhy, watchUntil, watchAgent = "", "", ""
 	watchDelivered, watchHoldIfAsleep, watchAll = false, false, false
 	watchMine, watchStale = false, false
 	for _, c := range watchCmd.Commands() {
@@ -290,6 +290,56 @@ func TestWatchCancel_SendsTheID_AndPrintsInitechsLine(t *testing.T) {
 	}
 	if r := f.requests(); len(r) != 1 || r[0].Action != "watch_cancel" || r[0].Target != "w12" {
 		t.Errorf("requests = %+v", r)
+	}
+}
+
+func TestWatchList_AgentShowsTheRequestedOwner(t *testing.T) {
+	t.Setenv("INITECH_AGENT", "")
+	f := startWatchFake(t, setOK(`[{"id":"w1","owner":"eng1","why":"check back"}]`))
+	out, err, code := runWatch(t, "list", "--agent", "eng1")
+	if err != nil || code != 0 || !strings.Contains(out, "eng1") || !strings.Contains(out, "check back") {
+		t.Fatalf("list --agent eng1: exit %d, output %q, error %v", code, out, err)
+	}
+	requests := f.requests()
+	var list tui.WatchListRequest
+	if len(requests) != 1 || requests[0].Action != "watch_list" || requests[0].Target != "eng1" ||
+		json.Unmarshal([]byte(requests[0].Text), &list) != nil || !list.All {
+		t.Fatalf("want a cross-agent list restricted to eng1, got %+v", requests)
+	}
+}
+
+func TestWatchList_AgentRefusalsExitOnceWithoutRows(t *testing.T) {
+	t.Setenv("INITECH_AGENT", "")
+	const denied = "only the direct lead can list this agent"
+	for _, tc := range []struct {
+		args  []string
+		reply tui.IPCResponse
+		want  string
+		calls int
+	}{
+		{[]string{"list", "--agent", "eng2"}, tui.IPCResponse{Error: denied}, denied, 1},
+		{[]string{"list", "--agent", "eng1", "--all"}, tui.IPCResponse{}, "--all", 0},
+		{[]string{"list", "--agent="}, tui.IPCResponse{}, "--agent", 0},
+		{[]string{"list", "--agent"}, tui.IPCResponse{}, "--agent", 0},
+		{[]string{"list", "--agent", "eng1"}, tui.IPCResponse{OK: true, Data: `[{"owner":"eng1"},{"owner":"eng2"}]`}, "restart", 1},
+		{[]string{"cancel", "w1"}, tui.IPCResponse{Error: "an agent cancels only its own"}, "only its own", 1},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			f := startWatchFake(t, func(tui.IPCRequest) tui.IPCResponse { return tc.reply })
+			prepareWatch(t, tc.args...)
+			var out bytes.Buffer
+			var code int
+			t.Cleanup(stubExitRoot(t, func(n int) { code = n }))
+			restore, stderr := captureStderr(t)
+			rootCmd.SetOut(&out)
+			rootCmd.SetErr(os.Stderr)
+			Execute()
+			restore()
+			if code != 1 || out.Len() != 0 || strings.Count(stderr.String(), "\n") != 1 ||
+				!strings.Contains(stderr.String(), tc.want) || len(f.requests()) != tc.calls {
+				t.Fatalf("exit %d, stdout %q, stderr %q, calls %d", code, out.String(), stderr.String(), len(f.requests()))
+			}
+		})
 	}
 }
 

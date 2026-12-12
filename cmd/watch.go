@@ -24,8 +24,9 @@ its condition becomes true, initech puts one line in your pane:
   [from initech, watch w12] FIRED: <why> (<what it saw>)
 and when the deadline passes first:
   [from initech, watch w12] MISSED: <why> (deadline 14:30 passed)
-Watches are kept across a restart of your pane and of the rig. Your super can
-list every watch; nobody cancels another agent's watch.
+Watches are kept across a restart of your pane and of the rig. Your direct
+lead can list your watches. Your super can list every watch. Only you can
+cancel your watches.
 
   initech watch set --bead ini-abc --status ready_for_qa --why '<line>' --until 2h
   initech watch set --bead ini-abc --comment-by lead1 --why '<line>' --until 16:00
@@ -34,7 +35,7 @@ list every watch; nobody cancels another agent's watch.
   initech watch set --to eng1 --receipt r7 --delivered --why '<line>' --until 30m
   initech watch set --to eng1 --receipt r7 --held-for 15m --why '<line>' --until 1h
   initech watch set --why '<line>' --until 12:00          A plain deadline
-  initech watch list [--all]
+  initech watch list [--agent <name> | --all]
   initech watch cancel w12
 
 Every refusal exits 1 with one line and sets nothing. Against an initech
@@ -44,7 +45,7 @@ without watches: "older initech running; restart it for watches", exit 2.`,
 var (
 	watchBead, watchStatus, watchCommentBy      string
 	watchTo, watchReceipt, watchHeldFor         string
-	watchWhy, watchUntil                        string
+	watchWhy, watchUntil, watchAgent            string
 	watchDelivered, watchHoldIfAsleep, watchAll bool
 	watchMine, watchStale                       bool
 )
@@ -81,10 +82,12 @@ If nothing turns stale by the deadline, only you get the quiet ending.`,
 }
 
 var watchListCmd = &cobra.Command{
-	Use:   "list",
-	Short: "List your watches; --all lists every watch in the rig (super or the operator)",
-	Args:  cobra.NoArgs,
-	RunE:  runWatchList,
+	Use:           "list",
+	Short:         "List your watches or those of an agent you lead",
+	Args:          cobra.NoArgs,
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	RunE:          runWatchList,
 }
 
 var watchCancelCmd = &cobra.Command{
@@ -108,6 +111,7 @@ func init() {
 	f.StringVar(&watchWhy, "why", "", "The line you get back (required, one line, at most 200 characters)")
 	f.StringVar(&watchUntil, "until", "", "The deadline: a duration, a clock time today, or RFC 3339 (required)")
 	f.BoolVar(&watchHoldIfAsleep, "hold-if-asleep", false, "If you are suspended when it ends, hold the line until you wake")
+	watchListCmd.Flags().StringVar(&watchAgent, "agent", "", "One agent's watches (its configured direct lead, super or the operator)")
 	watchListCmd.Flags().BoolVar(&watchAll, "all", false, "Every watch in the rig (super, or the operator outside any pane)")
 	watchCmd.AddCommand(watchSetCmd, watchListCmd, watchCancelCmd)
 	rootCmd.AddCommand(watchCmd)
@@ -250,8 +254,17 @@ func runWatchSet(cmd *cobra.Command, _ []string) error {
 }
 
 func runWatchList(cmd *cobra.Command, _ []string) error {
-	body, _ := json.Marshal(tui.WatchListRequest{All: watchAll})
-	resp, err := watchCall(cmd, tui.IPCRequest{Action: "watch_list", Text: string(body)})
+	if cmd.Flags().Changed("agent") && watchAgent == "" {
+		return errors.New("--agent needs a local agent name")
+	}
+	if watchAgent != "" && watchAll {
+		return errors.New("choose either --agent or --all")
+	}
+	// Older windows ignore Target. Ask for a cross-agent list so they
+	// refuse a lead instead of quietly returning the lead's own watches.
+	showOwner := watchAll || watchAgent != ""
+	body, _ := json.Marshal(tui.WatchListRequest{All: showOwner})
+	resp, err := watchCall(cmd, tui.IPCRequest{Action: "watch_list", Target: watchAgent, Text: string(body)})
 	if err != nil {
 		return err
 	}
@@ -259,11 +272,19 @@ func runWatchList(cmd *cobra.Command, _ []string) error {
 	if err := json.Unmarshal([]byte(resp.Data), &rows); err != nil {
 		return fmt.Errorf("reading the watch list: %w", err)
 	}
-	printWatchList(cmd.OutOrStdout(), rows, watchAll, watchNow())
+	if watchAgent != "" {
+		for _, row := range rows {
+			if row.Owner != watchAgent {
+				return errors.New("restart the running initech to list one agent's watches with --agent")
+			}
+		}
+	}
+	printWatchList(cmd.OutOrStdout(), rows, showOwner, watchNow())
 	return nil
 }
 
 func runWatchCancel(cmd *cobra.Command, args []string) error {
+	cmd.SilenceErrors = true // Execute prints the refusal once.
 	resp, err := watchCall(cmd, tui.IPCRequest{Action: "watch_cancel", Target: args[0]})
 	if err != nil {
 		return err
@@ -319,10 +340,10 @@ func watchCondition(w watch.Watch) string {
 	return "unknown condition"
 }
 
-// printWatchList writes one row per watch: id, owner (with --all), state,
+// printWatchList writes one row per watch: id, owner (with --agent or --all), state,
 // deadline, condition, why, and the notes (the other owners sharing its
 // check, and whether its line will wake a sleeping owner).
-func printWatchList(w io.Writer, rows []tui.WatchListing, all bool, now time.Time) {
+func printWatchList(w io.Writer, rows []tui.WatchListing, showOwner bool, now time.Time) {
 	if len(rows) == 0 {
 		fmt.Fprintln(w, "no watches")
 		return
@@ -330,7 +351,7 @@ func printWatchList(w io.Writer, rows []tui.WatchListing, all bool, now time.Tim
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, r := range rows {
 		cols := []string{r.ID}
-		if all {
+		if showOwner {
 			cols = append(cols, r.Owner)
 		}
 		deadline := r.Deadline.Local().Format("15:04")

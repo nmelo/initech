@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nmelo/initech/internal/config"
 	"github.com/nmelo/initech/internal/machine"
 	"github.com/nmelo/initech/internal/watch"
 )
@@ -154,6 +155,65 @@ func TestWatchIPC_SetListCancel_OwnerFromTheConnection(t *testing.T) {
 	}
 	if resp = watchIPC(t, tui, IPCRequest{Action: "watch_cancel", From: "eng6", Target: "w1"}); !resp.OK || resp.Data != "cancelled w1" {
 		t.Errorf("own cancel = %+v", resp)
+	}
+}
+
+func TestWatchIPC_DirectLeadListsOneAgentReadOnly(t *testing.T) {
+	stubAfter(t)
+	ui := watchTUI(t)
+	ui.project = &config.Project{Leads: map[string]string{
+		"eng1": "coach", "eng2": "other", "coach": "chief",
+	}}
+	for _, owner := range []string{"eng1", "eng2", "coach"} {
+		if r := setDeadline(t, ui, owner, 1); !r.OK {
+			t.Fatalf("set for %s: %s", owner, r.Error)
+		}
+	}
+	list := func(caller, target string) IPCResponse {
+		return watchIPC(t, ui, IPCRequest{Action: "watch_list", From: caller, Target: target, Text: `{"all":true}`})
+	}
+	for _, caller := range []string{"coach", "super", ""} {
+		r := list(caller, "eng1")
+		var rows []WatchListing
+		if !r.OK || json.Unmarshal([]byte(r.Data), &rows) != nil || len(rows) != 1 ||
+			rows[0].Owner != "eng1" || rows[0].ID != "w1" || rows[0].State != watch.Waiting {
+			t.Errorf("list eng1 as %q, want only its waiting w1, got %+v", caller, r)
+		}
+	}
+	refused := func(r IPCResponse) bool {
+		return !r.OK && r.Data == "" && r.Error != "" && !strings.ContainsAny(r.Error, "\r\n")
+	}
+	for _, tc := range []struct{ caller, target string }{
+		{"coach", "eng2"}, {"chief", "eng1"}, {"eng2", "eng1"}, {"coach", ""}, {"super", "remote:eng1"},
+	} {
+		if r := list(tc.caller, tc.target); !refused(r) {
+			t.Errorf("list as %q for %q should be refused, got %+v", tc.caller, tc.target, r)
+		}
+	}
+	r := watchIPC(t, ui, IPCRequest{Action: "watch_list", From: "coach"})
+	var own []WatchListing
+	if !r.OK || json.Unmarshal([]byte(r.Data), &own) != nil || len(own) != 1 || own[0].Owner != "coach" {
+		t.Errorf("plain list should still show only the lead's own watches, got %+v", r)
+	}
+	if r := watchIPC(t, ui, IPCRequest{Action: "watch_cancel", From: "coach", Target: "w1"}); !refused(r) ||
+		!strings.Contains(r.Error, "only its own") || ui.watches.WaitingFor("eng1") != 1 {
+		t.Errorf("lead cancel should leave w1 waiting, got %+v", r)
+	}
+	ui.project = nil
+	if r := list("coach", "eng1"); !refused(r) {
+		t.Errorf("list without a project should be refused, got %+v", r)
+	}
+}
+
+func TestWatchIPC_LeadComesFromTheConnection(t *testing.T) {
+	ui := watchTUI(t)
+	ui.project = &config.Project{Leads: map[string]string{"eng1": "coach"}}
+	watchIdentify = func(*TUI, net.Conn, string) (string, error) { return "eng2", nil }
+	conn := &fakeConn{}
+	ui.HandleExtended(conn, IPCRequest{Action: "watch_list", From: "coach", Target: "eng1", Text: `{"all":true}`}, nil)
+	var r IPCResponse
+	if err := json.Unmarshal(conn.written[:conn.findNewline()], &r); err != nil || r.OK || r.Data != "" || !strings.Contains(r.Error, "lead") {
+		t.Fatalf("claimed lead should be refused even for an empty list: %+v, %v", r, err)
 	}
 }
 

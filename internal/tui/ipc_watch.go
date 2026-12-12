@@ -2,8 +2,7 @@ package tui
 
 // ipc_watch.go is the IPC side of initech watch (set, list, cancel): the
 // wire shapes the command sends and reads. The request is JSON in
-// IPCRequest.Text, as cron's is; the owner is never in the request, it is
-// worked out from the connection.
+// IPCRequest.Text, as cron's is. The caller comes from the connection.
 
 import (
 	"encoding/json"
@@ -26,7 +25,8 @@ type WatchSetRequest struct {
 }
 
 // WatchListRequest is initech watch list's request (action watch_list): the
-// asker's own watches, or with All every watch in the rig.
+// asker's own watches, or with All a cross-agent list. IPCRequest.Target
+// restricts that list to one named owner.
 type WatchListRequest struct {
 	All bool `json:"all,omitempty"`
 }
@@ -113,7 +113,20 @@ func (t *TUI) handleIPCWatch(conn net.Conn, req IPCRequest) {
 					return
 				}
 			}
-			rows, err := watchList(t.watches, owner, list, now, watchKey, t.watchWakes)
+			listOwner := owner
+			if req.Target != "" {
+				if !agentNameRe.MatchString(req.Target) {
+					resp = IPCResponse{Error: "--agent needs a local agent name"}
+					return
+				}
+				if owner != "" && owner != superPaneName && (t.project == nil || t.project.Leads[req.Target] != owner) {
+					resp = IPCResponse{Error: "only the agent's direct lead, super or the operator can list its watches"}
+					return
+				}
+				// Apply the ordinary single-owner filter even for a whole-rig reader.
+				listOwner, list.All = req.Target, false
+			}
+			rows, err := watchList(t.watches, listOwner, list, now, watchKey, t.watchWakes)
 			if err != nil {
 				resp = IPCResponse{Error: err.Error()}
 				return
