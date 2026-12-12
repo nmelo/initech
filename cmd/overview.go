@@ -12,7 +12,7 @@ const initechOverview = "initech runs a team of AI coding agents for you, each i
 	"- **Work as beads.** Every task is a bead in the bd tracker; agents claim, deliver and hand work on through it, and each pane shows its bead and its effort's pace.\n" +
 	"- **Messages that never trample you.** `initech send` types into a pane only when its box is free, waits while you type in it, or while an agent is in do-not-disturb, and gives every held message a receipt you can withdraw.\n" +
 	"- **Watches.** An agent hands initech a wait (a bead reaching a status, a comment, a send delivered, or a plain deadline) with a reason and a deadline, and gets one line back when it fires or misses. Option+T shows every watch in the rig.\n" +
-	"- **Progress.** `initech progress` shows how an effort is moving: beads in flight, closes per hour, the critical path, and what is stuck or waiting.\n" +
+	"- **Progress.** `initech progress` shows how an effort is moving: beads in flight, closes per hour, the critical path, and what is stuck or waiting. `initech util` shows how much time each agent spent running or waiting for you, with averages for the group.\n" +
 	"- **Scheduled jobs.** `initech cron` puts a message or a short command into a pane on a schedule.\n" +
 	"- **The list strip.** An agent pins a short list above its pane's bottom bar, such as what waits on you.\n" +
 	"- **Your phone and tablet.** `initech app-serve` serves the initech iPhone and iPad app over your tailnet: your rigs and panes, what waits on you, progress, and a message to any agent.\n" +

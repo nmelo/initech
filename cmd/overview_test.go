@@ -30,6 +30,7 @@ var overviewCoverage = map[string]string{
 	"send": "Messages that never trample you", "dnd": "Messages that never trample you",
 	"watch":     "Watches",
 	"progress":  "Progress",
+	"util":      "Progress",
 	"cron":      "Scheduled jobs",
 	"strip":     "The list strip",
 	"app-serve": "Your phone and tablet",
@@ -157,6 +158,16 @@ func namedCommandProblems(commands []string, text string) []string {
 func TestOverview_EveryVisibleCommandIsCovered(t *testing.T) {
 	for _, p := range coverageProblems(visibleCommands(rootCmd), helpOverview(t), overviewCoverage, overviewPlumbing, notInOverview) {
 		t.Error(p)
+	}
+}
+
+func TestOverview_ProgressNamesUtil(t *testing.T) {
+	// A map entry alone would pass the coverage check without telling
+	// the reader which command reports the group's activity.
+	_, progress, _ := strings.Cut(helpOverview(t), "**Progress.**")
+	bullet, _, _ := strings.Cut(progress, "\n- ")
+	if !strings.Contains(bullet, "`initech util`") {
+		t.Error("the Progress bullet does not name initech util")
 	}
 }
 
