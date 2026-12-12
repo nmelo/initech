@@ -300,7 +300,14 @@ func TestLabelledBox_OnlyTheVerdictReadsTheWholeBox(t *testing.T) {
 			})
 		}
 	}
-	allowed := map[string]bool{"boxRunIsOurs→composerBoxRows": true, "openBottomBox→isBoxBorder": true}
+	allowed := map[string]bool{
+		"boxRunIsOurs→composerBoxRows": true,
+		"openBottomBox→isBoxBorder":    true,
+		// A labelled rule below a loose prompt can only disqualify it.
+		// It cannot complete a box or authorize Enter. See
+		// TestWithheldLabelledRuleCannotCompleteTheBox.
+		"submitFrameRows→isBoxBorder": true,
+	}
 	for c := range callers {
 		if !allowed[c] {
 			t.Errorf("unexpected caller %s", c)

@@ -100,11 +100,7 @@ func submitFrameRows(rows []string) (submitFrame, []string) {
 	// A wrapped message can itself contain ❯ or a row of dashes.
 	// Anchor the input at the frame before looking for a loose prompt.
 	if top, bottom, ok := lowestComposerFrame(rows); ok {
-		for _, row := range rows[bottom+1:] {
-			if isBoxBorder(row) || isScrolledBoxRule(row) {
-				return partialBox, nil
-			}
-		}
+		// Status lines below a complete box can contain dividers.
 		return wholeBox, rows[top+1 : bottom]
 	}
 	_, first, found := composerTailFromRows(rows)
