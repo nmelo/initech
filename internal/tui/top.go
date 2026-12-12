@@ -69,10 +69,7 @@ func (t *TUI) refreshTopData() {
 	}
 	t.top.reading = true
 	t.safeGo(func() {
-		tree, err := t.processes.sample(time.Now().Add(-topRefreshInterval))
-		if err != nil {
-			LogWarn("top", "keeping previous figures after process list failure", "err", err)
-		}
+		tree, err := t.sampleProcesses(time.Now().Add(-topRefreshInterval), t.processes.read)
 		t.runOnMain(func() {
 			t.top.reading = false
 			if err == nil && t.top.active && !t.top.cacheTime.IsZero() {

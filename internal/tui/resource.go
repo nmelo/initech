@@ -102,10 +102,8 @@ func (t *TUI) pollAllRSS() {
 	}
 
 	if len(snaps) > 0 {
-		tree, err := t.processes.sample(time.Time{})
-		if err != nil {
-			LogWarn("resource", "keeping previous pane memory after process list failure", "err", err)
-		} else {
+		tree, err := t.sampleProcesses(time.Time{}, t.processes.read)
+		if err == nil {
 			for _, s := range snaps {
 				s.pane.setMemoryRSS(tree.maxRSS(s.pid))
 			}

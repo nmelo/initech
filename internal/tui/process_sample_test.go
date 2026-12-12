@@ -194,3 +194,32 @@ func TestCeiling_SharedListIncludesWakesDuringCPURead(t *testing.T) {
 		}
 	})
 }
+
+func TestPollAllRSS_OneWarningPerOutageAcrossReaders(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ui, calls := samplePanes(t)
+		logs := captureLogs(t)
+		ui.ceiling.reads = ceilingAt(t, 1).reads()
+		ui.ceiling.reads.procTable = defaultCeilingReads().procTable
+		ui.pollAllRSS()
+		t.Setenv("PS_RESULT", "fail")
+		ui.pollAllRSS()
+		ui.stepCeiling(time.Now()) // the last good list is still fresh for the gate
+		ui.pollAllRSS()
+		<-time.After(2 * time.Second) // virtual time makes top request its own read
+		ui.cmdTop()
+		ui.refreshTopData()
+		synctest.Wait()
+		warnings := func() int { return strings.Count(logs.String(), "level=WARN") }
+		if n := warnings(); n != 1 || calls() != 4 {
+			t.Errorf("first outage: warnings=%d, reads=%d, want 1 and 4", n, calls())
+		}
+		t.Setenv("PS_RESULT", "ok")
+		ui.pollAllRSS()
+		t.Setenv("PS_RESULT", "empty")
+		ui.pollAllRSS()
+		if n := warnings(); n != 2 || calls() != 6 {
+			t.Errorf("after recovery and a new outage: warnings=%d, reads=%d, want 2 and 6", n, calls())
+		}
+	})
+}

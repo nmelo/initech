@@ -20,19 +20,22 @@ type processSampler struct {
 	latest atomic.Pointer[procTree]
 }
 
-// sample serializes reads and rechecks freshness after any other reader.
+// sampleProcesses serializes reads and rechecks freshness after any other reader.
 // A zero cutoff requests a new list for the monitor round.
-func (s *processSampler) sample(since time.Time) (*procTree, error) {
+func (t *TUI) sampleProcesses(since time.Time, read func() (*procTree, error)) (*procTree, error) {
+	s := &t.processes
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if tree := s.latest.Load(); tree != nil && !since.IsZero() && tree.taken.After(since) {
 		return tree, nil
 	}
-	read := s.read
 	if read == nil {
 		read = readResourceTree
 	}
 	tree, err := read()
+	// Only a successful read ends an outage. Serving a cached tree above
+	// must not rearm the warning between two failed polls.
+	t.ceiling.noteUnreadable("process table", err)
 	if err != nil {
 		return nil, err
 	}

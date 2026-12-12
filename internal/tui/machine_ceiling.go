@@ -33,15 +33,15 @@ var osGetpid = os.Getpid
 // ceilingReads are the machine reads a gate step makes. Package defaults in
 // production; tests stand in for every one.
 type ceilingReads struct {
-	dir       func() (string, error)                              // the machine folder (machine.Dir)
-	procTable func(*processSampler, time.Time) (*procTree, error) // shared tree for the awake count
-	freeKB    func() (int64, error)                               // reclaimable memory in KB
-	totalKB   func() (int64, error)                               // total memory in KB
-	swapKB    func() (int64, error)                               // swap in use in KB
-	load5     func() (float64, error)                             // the 5-minute load
-	cpu       func() (float64, error)                             // launch or uncached status
-	minuteCPU func(context.Context) (float64, error)              // background sample
-	alive     func(pid int) bool                                  // whether another rig's window 1 runs
+	dir       func() (string, error)                 // the machine folder (machine.Dir)
+	procTable func() (*procTree, error)              // shared tree for the awake count
+	freeKB    func() (int64, error)                  // reclaimable memory in KB
+	totalKB   func() (int64, error)                  // total memory in KB
+	swapKB    func() (int64, error)                  // swap in use in KB
+	load5     func() (float64, error)                // the 5-minute load
+	cpu       func() (float64, error)                // launch or uncached status
+	minuteCPU func(context.Context) (float64, error) // background sample
+	alive     func(pid int) bool                     // whether another rig's window 1 runs
 }
 
 // ceilingDefaults makes the reads a TUI uses when none were set. The
@@ -52,7 +52,7 @@ var ceilingDefaults = defaultCeilingReads
 func defaultCeilingReads() ceilingReads {
 	return ceilingReads{
 		dir:       machine.Dir,
-		procTable: (*processSampler).sample,
+		procTable: readResourceTree,
 		freeKB:    machine.ReclaimableKB,
 		totalKB:   machine.TotalKB,
 		swapKB:    machine.SwapUsedKB,
@@ -160,6 +160,10 @@ func (c *ceilingState) noteUnreadable(what string, err error) {
 		return
 	}
 	c.logged[what] = true
+	if what == "process table" {
+		LogWarn("resource", "process list unavailable, keeping previous pane figures", "err", err)
+		return
+	}
 	if what == machine.FileName {
 		LogWarn("ceiling", "keeping the last good settings or the defaults on first load", "err", err)
 		return
@@ -291,8 +295,7 @@ func (t *TUI) stepCeiling(now time.Time) (engaged, cleared bool) {
 	if !t.runOnMain(func() { sightings, since = t.localSightings() }) {
 		return false, false
 	}
-	tree, err := reads.procTable(&t.processes, since)
-	c.noteUnreadable("process table", err)
+	tree, err := t.sampleProcesses(since, reads.procTable)
 	if err == nil {
 		own := countAwake(tree, sightings)
 		r.Awake, r.AwakeOK = own, true
