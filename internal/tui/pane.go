@@ -464,6 +464,7 @@ type Pane struct {
 	// held mail as of its last write (ini-kbpo). nil: no held file.
 	heldDurable func() bool
 	sendAfter   bool   // Only read or written under sendMu.
+	sendClear   bool   // Only read or written under sendMu.
 	sendFrom    string // whose send is being typed (setSendFrom)
 	// sendReceipt is the receipt of the queued message being re-sent, so a
 	// hold inside the send keeps it (ini-yjcy). Under mu, set with sendFrom.
@@ -1399,8 +1400,8 @@ func (p *Pane) deliverCleanLocked(text string, enter, hold bool, o sendOrigin) S
 	if !hold {
 		p.operatorKeys.Add(1) // A viewer paste can now change the composer.
 	}
-	p.sendAfter = o.After
-	defer func() { p.sendAfter = false }()
+	p.sendAfter, p.sendClear = o.After, o.Clear
+	defer func() { p.sendAfter, p.sendClear = false, false }()
 	p.setSendFrom(o.From) // a hold inside the send keeps its sender (ini-8rkg)
 	p.setSendReceipt(o.Receipt)
 	defer p.setSendReceipt("")

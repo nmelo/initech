@@ -142,7 +142,7 @@ func (pm *peerManager) answerForwardSend(peerName string, req ControlResp) Contr
 		return ControlResp{Error: "unknown action"}
 	}
 	LogInfo("remote", "forward_send request", "peer", peerName, "target", req.Target)
-	v, err := pm.onForwardSend(req.Target, req.Text, req.Enter, sendOrigin{From: req.From, Urgent: req.Urgent, After: req.Action == "forward_send_after", Withdraw: req.Action == "forward_withdraw"})
+	v, err := pm.onForwardSend(req.Target, req.Text, req.Enter, sendOrigin{From: req.From, Urgent: req.Urgent, Clear: req.Clear, After: req.Action == "forward_send_after", Withdraw: req.Action == "forward_withdraw"})
 	if err != nil {
 		return ControlResp{Error: err.Error()}
 	}

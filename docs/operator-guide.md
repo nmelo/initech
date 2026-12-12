@@ -675,7 +675,7 @@ An agent holds at most 500 messages, or 1 MiB of message text, whichever comes f
 
 ### Held mail across a restart
 
-A held message, including a Codex, agy or Grok Build message held with `--after`, survives a restart of window 1, an upgrade's stop and start, and a crash. Window 1 writes every held message to `.initech/held.yaml` (readable only by you, 0600) whenever a queue changes, and reads it back at start before it takes a new send: each message goes back to its agent in the order it arrived, ahead of anything new. Do-not-disturb does not survive the restart, so its messages are delivered as `initech dnd off` delivers them; a suspended agent's messages wait for its wake; dialog messages wait for the dialog, their ten minutes counted from the restart; a message held for a Codex, agy or Grok Build draft gets its five minutes counted from the restart. A Codex pane that never shows its composer gets one minute from the time the pane starts. `initech serve` keeps its own file, `.initech/held-serve.yaml`. The log names counts and agents, never a message's words.
+A held message, including a Codex, agy or Grok Build message held with `--after`, survives a restart of window 1, an upgrade's stop and start, and a crash. A held `initech clear` keeps its `clear: true` marker so Codex gets the same single Enter and reset check after a restart. Window 1 writes every held message to `.initech/held.yaml` (readable only by you, 0600) whenever a queue changes, and reads it back at start before it takes a new send: each message goes back to its agent in the order it arrived, ahead of anything new. Do-not-disturb does not survive the restart, so its messages are delivered as `initech dnd off` delivers them; a suspended agent's messages wait for its wake; dialog messages wait for the dialog, their ten minutes counted from the restart; a message held for a Codex, agy or Grok Build draft gets its five minutes counted from the restart. A Codex pane that never shows its composer gets one minute from the time the pane starts. `initech serve` keeps its own file, `.initech/held-serve.yaml`. The log names counts and agents, never a message's words.
 
 When initech cannot keep a message it says so, never silently. A message that was being typed when initech stopped is not typed again; its sender gets `[from initech] the message to <agent> held since <time> may or may not have arrived`. A message to an agent that no longer exists: `held message to <agent> since <time> was not delivered: <agent> no longer exists`. More held for one agent than the held-mail limit takes: the oldest are kept and the sender of each other one is told `held message to <agent> since <time> was not delivered: <agent> is holding 500 messages (its limit); do not retry in a loop: send again after it has typed what it holds` (or `1 MiB of messages`). A held file that does not parse is renamed to `held.yaml.bad-<time>`, never deleted, and super is told. If the file cannot be written (disk full, permissions), the log says so once, and when window 1 exits it prints one line per agent with held mail, its count and senders, that could not be kept. Lines owed to an agent go to its pane through the send path; yours appear as a notice in window 1; anyone else's go to super. An older initech does not read the file: after a downgrade, held mail is lost as it was before, and the file waits for the next newer start.
 ### Watches across a restart
@@ -1020,10 +1020,19 @@ to <agent>: the message held only control characters (<n> removed)` (exit 1).
 An agent on another machine, named `host:agent` or by a bare name that resolves there, gets the same
 answers from that machine.
 
-`initech clear <agent>` sends `/clear`. If it steers into a working Codex task, the command prints
-`steered into <agent>'s running task`. If Codex or agy queues it for the next step, or Codex queues it behind
-the running task, the command prints the queue position. For a dialog or do-not-disturb hold on either
-agent, the command reports `held` with the reason and receipt.
+`initech clear <agent>` sends `/clear`. On Codex, initech checks that the input box shows the
+command, then presses Enter once. It prints `Cleared <agent>.` only if the seat was idle and two consecutive
+screen reads show the previous conversation gone, only the Codex version and folder above an empty
+input box, and no intervening operator key. The footer's context percentage plays no part in this check.
+If the seat was working or the screen does not show that change, the command reports
+`could not confirm` and exits 1. Check the pane before trying again. With several targets, it
+reports how many could not be cleared and exits 1 if any failed.
+Both the CLI and the window running the seat need to support this check. An older version of
+either can report `could not confirm` even when Codex cleared the conversation.
+
+For a dialog or do-not-disturb hold, the command reports `held` with the reason and receipt.
+An agy command queued for the next step prints its queue position.
+`initech send <agent> /clear` uses the ordinary send checks.
 
 Other commands that type into an agent (`assign`, `deliver`'s report, `add`, `restart`, `start`)
 treat not delivered as a failure and every other answer as sent.

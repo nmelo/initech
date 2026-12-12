@@ -63,6 +63,7 @@ type IPCRequest struct {
 	Text   string `json:"text"`            // Text to inject (for send).
 	Lines  int    `json:"lines"`           // Number of lines to return (for peek, 0 = all).
 	Enter  bool   `json:"enter"`           // Append Enter after text (for send).
+	Clear  bool   `json:"clear,omitempty"` // Only initech clear asks for proof of a reset.
 	Prune  bool   `json:"prune,omitempty"` // reload: also remove deconfigured self-started agents.
 	For    string `json:"for,omitempty"`   // Explicit owner, independent of the caller.
 	// LeadReport is a default deliver report. The lead must still be local
@@ -104,7 +105,16 @@ func (r IPCRequest) redacted() IPCRequest {
 
 // origin is who sent req, as its initech stamped it.
 func (req IPCRequest) origin() sendOrigin {
-	return sendOrigin{From: req.From, Urgent: req.Urgent, After: req.Action == "send_after"}
+	return sendOrigin{From: req.From, Urgent: req.Urgent, After: req.Action == "send_after", Clear: req.Clear}
+}
+
+// Keep the send options together when a window or peer owns the pane.
+// The relay supplies the action and the sender it verified.
+func (req IPCRequest) sendControl(action, from string) ControlCmd {
+	return ControlCmd{
+		Action: action, Target: req.Target, From: from, Urgent: req.Urgent,
+		Text: req.Text, Enter: req.Enter, Clear: req.Clear,
+	}
 }
 
 // IPCResponse is the JSON structure returned by the TUI socket.
@@ -2321,7 +2331,7 @@ func (t *TUI) sendViaRemote(conn net.Conn, rp *RemotePane, req IPCRequest) {
 	if action == "" {
 		action = "send"
 	}
-	resp, err := rp.Request(ControlCmd{Action: action, Text: req.Text, Enter: req.Enter, From: req.From, Urgent: req.Urgent})
+	resp, err := rp.Request(req.sendControl(action, req.From))
 	if reason := peerFailure(resp, err); reason != "" {
 		writeIPCResponse(conn, IPCResponse{Error: sendFailureLine(name, reason), Delivery: resp.Delivery, Data: resp.Error})
 		return

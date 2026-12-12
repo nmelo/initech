@@ -341,6 +341,7 @@ type ControlCmd struct {
 	Host   string `json:"host,omitempty"`
 	Text   string `json:"text,omitempty"`
 	Enter  bool   `json:"enter,omitempty"`
+	Clear  bool   `json:"clear,omitempty"`
 	Lines  int    `json:"lines,omitempty"`
 	// Keys is a keystroke call's key names; From is then the
 	// sender the sending window verified.
@@ -393,6 +394,7 @@ type ControlResp struct {
 	Target   string `json:"target,omitempty"`    // Agent name for forward_send.
 	Text     string `json:"text,omitempty"`      // Message text for forward_send.
 	Enter    bool   `json:"enter,omitempty"`     // Append Enter for forward_send.
+	Clear    bool   `json:"clear,omitempty"`     // forward_send: initech clear.
 	From     string `json:"from,omitempty"`      // forward_send: the sender (ini-x432).
 	Urgent   bool   `json:"urgent,omitempty"`    // forward_send: send --urgent (ini-x432).
 	StreamID uint32 `json:"stream_id,omitempty"` // yamux stream ID for stream_added.
@@ -803,7 +805,7 @@ func (d *Daemon) HandleSend(conn net.Conn, req IPCRequest) {
 		if req.Action == "" {
 			action = "forward_send"
 		}
-		fwd := ControlCmd{Action: action, Target: req.Target, Text: req.Text, Enter: req.Enter, From: req.From, Urgent: req.Urgent}
+		fwd := req.sendControl(action, req.From)
 		resp, err := d.forwardToClient(req.Host, clientCtrl, mu, fwd)
 		if err != nil {
 			writeIPCResponse(conn, IPCResponse{Error: err.Error()})

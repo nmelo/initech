@@ -45,6 +45,7 @@ type heldEntry struct {
 	Pane     string     `yaml:"pane"`
 	Text     string     `yaml:"text"`
 	Enter    bool       `yaml:"enter"`
+	Clear    bool       `yaml:"clear,omitempty"`
 	Time     time.Time  `yaml:"time"`
 	Kind     string     `yaml:"kind"`
 	Released *time.Time `yaml:"released,omitempty"`
@@ -75,7 +76,7 @@ func heldKindOf(m QueuedMessage) string {
 }
 
 func heldEntryOf(pane string, m QueuedMessage, state string) heldEntry {
-	e := heldEntry{Receipt: m.Receipt, Pane: pane, Text: m.Text, Enter: m.Enter, Time: m.Time, Kind: heldKindOf(m), From: m.From, State: state, WatchIDs: m.WatchIDs}
+	e := heldEntry{Receipt: m.Receipt, Pane: pane, Text: m.Text, Enter: m.Enter, Clear: m.Clear, Time: m.Time, Kind: heldKindOf(m), From: m.From, State: state, WatchIDs: m.WatchIDs}
 	if !m.Released.IsZero() {
 		r := m.Released
 		e.Released = &r
@@ -416,7 +417,7 @@ func requeueHeld(entries []heldEntry, panes func(string) *Pane, now time.Time) [
 			lines = append(lines, heldLine{e.From, fmt.Sprintf("held message to %s since %s was not delivered: %s no longer exists", e.Pane, since, e.Pane)})
 			continue
 		}
-		m := QueuedMessage{Receipt: e.Receipt, Text: e.Text, Enter: e.Enter, Time: e.Time, From: e.From, WatchIDs: e.WatchIDs}
+		m := QueuedMessage{Receipt: e.Receipt, Text: e.Text, Enter: e.Enter, Clear: e.Clear, Time: e.Time, From: e.From, WatchIDs: e.WatchIDs}
 		if m.Receipt == "" {
 			// Held by an initech that minted none: one now, so it can be
 			// withdrawn and watched (ini-yjcy). held.yaml stays version 1.

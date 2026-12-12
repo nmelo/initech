@@ -113,6 +113,7 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "cannot read an empty composer in the running task; use --after to hold the message"}
 	}
 	steer := workingSend && f.box && f.draft == "" && !f.dialog
+	m := QueuedMessage{Text: text, Enter: enter, From: from, After: p.sendAfter, Clear: p.sendClear}
 	if (!f.free() && !steer) || (backlog && !steer) || p.dialogLatched() || p.inputWedged() {
 		reason := "waiting for an empty input box"
 		switch {
@@ -125,16 +126,24 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 		case backlog:
 			reason = "waiting for earlier messages"
 		}
-		return p.holdAgentMessage(QueuedMessage{Text: text, Enter: enter, From: from, Time: time.Now(), HeldForAgent: true, HeldForDialog: f.dialog || p.dialogLatched(), After: p.sendAfter}, f, reason)
+		m.Time, m.HeldForAgent, m.HeldForDialog = time.Now(), true, f.dialog || p.dialogLatched()
+		return p.holdAgentMessage(m, f, reason)
 	}
-	v := p.typeAgentMessage(text, enter, f)
-	if p.onCodexTurn != nil {
-		p.onCodexTurn(p.cfg, text, enter, v)
-	}
+	v := p.typeAgentMessage(m, f)
+	p.noteCodexTurn(m, v)
 	if v.Outcome == DeliveryDeferred {
-		return p.holdAgentMessage(QueuedMessage{Text: text, Enter: enter, Time: time.Now(), From: from, After: p.sendAfter}, f, StuckInputDeferral)
+		m.Time = time.Now()
+		return p.holdAgentMessage(m, f, StuckInputDeferral)
 	}
 	return v
+}
+
+// Only initech clear checks for a reset. An ordinary send of the same
+// text can be delivered as a visible turn without clearing anything.
+func (p *Pane) noteCodexTurn(m QueuedMessage, v SendVerdict) {
+	if p.onCodexTurn != nil && (m.Text != "/clear" || m.Clear) {
+		p.onCodexTurn(p.cfg, m.Text, m.Enter, v)
+	}
 }
 
 func (p *Pane) unknownAgentSend(sent time.Time) SendVerdict {
@@ -189,8 +198,8 @@ func agyPasteBody(text string) []byte {
 // Grok confirms by clearing that exact draft. Other readers also need
 // evidence of a turn or a native queue entry. Codex can also confirm
 // a running task from its timer when the user turn has scrolled away.
-func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) SendVerdict {
-	text, _ = cleanMessage(text) // A suspended or restored queue can predate the send-side cleaner.
+func (p *Pane) typeAgentMessage(m QueuedMessage, before agentFrame) SendVerdict {
+	text, _ := cleanMessage(m.Text) // A suspended or restored queue can predate the send-side cleaner.
 	if text == "" {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "empty message"}
 	}
@@ -309,7 +318,7 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 		}
 		time.Sleep(composerEchoPoll)
 	}
-	if !enter {
+	if !m.Enter {
 		return SendVerdict{Outcome: DeliveryDelivered}
 	}
 	if r == grokReader && keys != p.operatorKeys.Load() {
@@ -323,6 +332,14 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 		return wrote == childWritten
 	}
 	if !pressEnter() {
+		return p.unknownAgentSend(start)
+	}
+	// A reset produces no user turn. It must never take the ordinary
+	// send's queue, turn or retry paths, even if the draft remains.
+	if r == codexReader && m.Clear && text == "/clear" {
+		if !before.busy && !state.busy && !before.codexEmptyConversation() && p.confirmCodexClear(keys) {
+			return SendVerdict{Outcome: DeliveryDelivered}
+		}
 		return p.unknownAgentSend(start)
 	}
 	entered := time.Now()
@@ -524,10 +541,8 @@ func (p *Pane) drainAgentQueue() {
 		p.mu.Unlock()
 		v := SendVerdict{Outcome: DeliveryDeferred}
 		if available && f.free() && !p.dialogLatched() && !p.inputWedged() {
-			v = p.typeAgentMessage(m.Text, m.Enter, f)
-			if p.onCodexTurn != nil {
-				p.onCodexTurn(p.cfg, m.Text, m.Enter, v)
-			}
+			v = p.typeAgentMessage(m, f)
+			p.noteCodexTurn(m, v)
 		}
 		// Publish the verdict before waking withdrawals. A deferred write
 		// leaves the receipt held and restores the queue under mu below.
@@ -644,7 +659,7 @@ func (p *Pane) queueForWake(text string, enter bool, o sendOrigin) SendVerdict {
 	m := QueuedMessage{Text: text, Enter: enter, From: o.From, Time: time.Now(), Receipt: o.Receipt}
 	if p.agentReader() != noAgentReader {
 		if p.agentReader() == codexReader {
-			m.HeldForAgent, m.After = true, o.After
+			m.HeldForAgent, m.After, m.Clear = true, o.After, o.Clear
 		}
 		return p.holdAgentMessage(m, agentFrame{}, "waiting for the agent to wake")
 	}

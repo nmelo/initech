@@ -203,3 +203,46 @@ func TestGrokClearReportsRefusal(t *testing.T) {
 		t.Fatalf("clear stdout %q stderr %q error %v", out.String(), errOut.String(), err)
 	}
 }
+
+// Run through the command's exit path. An unconfirmed send normally exits
+// 2, but clear counts failed targets and returns 1, even among successes.
+func TestRunClearCodexVerdicts(t *testing.T) {
+	t.Setenv("INITECH_AGENT", "")
+	t.Setenv("INITECH_SOCKET", startClearIPC(t, func(req tui.IPCRequest) tui.IPCResponse {
+		if !req.Clear || req.Action != "send" || req.Text != "/clear" || !req.Enter {
+			t.Errorf("missing clear request: %+v", req)
+		}
+		if req.Target == "second" {
+			return tui.IPCResponse{OK: true, Delivery: tui.DeliveryUnconfirmed, Data: "no proof"}
+		}
+		return tui.IPCResponse{OK: true, Delivery: tui.DeliveryDelivered}
+	}))
+	prev := refreshStableCopy
+	refreshStableCopy = func() {}
+	defer func() { refreshStableCopy = prev }()
+	defer rootCmd.SetArgs(nil)
+	defer clearCmd.SetOut(nil)
+	defer clearCmd.SetErr(nil)
+	var exit int
+	defer stubExitRoot(t, func(code int) { exit = code })()
+	for _, tc := range []struct {
+		targets  []string
+		code     int
+		out, err string
+	}{
+		{[]string{"first"}, 0, "Cleared first.\n", ""},
+		{[]string{"first", "second", "third"}, 1, "Cleared first.\nCleared third.\n", "could not confirm delivery to second: no proof; peek the pane\n1 agent(s) could not be cleared\n"},
+	} {
+		exit = 0
+		var out bytes.Buffer
+		rootCmd.SetArgs(append([]string{"clear"}, tc.targets...))
+		clearCmd.SetOut(&out)
+		restore, stderr := captureStderr(t)
+		clearCmd.SetErr(os.Stderr)
+		Execute()
+		restore()
+		if exit != tc.code || out.String() != tc.out || stderr.String() != tc.err {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", tc.targets, exit, out.String(), stderr.String())
+		}
+	}
+}

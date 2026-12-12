@@ -13,7 +13,7 @@ var clearAll bool
 var clearCmd = &cobra.Command{
 	Use:   "clear <agent> [agent2 ...]",
 	Short: "Send /clear to reset an agent's conversation context",
-	Long: `Sends /clear to the specified agent(s) to reset their Claude Code context.
+	Long: `Sends /clear to the specified agent(s) to reset their conversation.
 Use --all to clear every agent except super.
 
 Requires a running initech TUI session.`,
@@ -60,6 +60,7 @@ func runClear(cmd *cobra.Command, args []string) error {
 			Target: name,
 			Text:   "/clear",
 			Enter:  true,
+			Clear:  true,
 		})
 		if err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "%s: %v\n", name, err)

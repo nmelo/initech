@@ -405,6 +405,7 @@ type QueuedMessage struct {
 	Receipt string
 	Text    string
 	Enter   bool
+	Clear   bool // A held clear still gets only one Enter and needs reset evidence.
 	Time    time.Time
 	// HeldForDialog marks a message deferred because a dialog was open
 	// (ini-7txh), as opposed to mail queued for a suspended pane. Only held

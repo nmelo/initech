@@ -1,10 +1,51 @@
 package tui
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 )
+
+// Codex 0.177.3 leaves its version and folder above the composer after
+// /clear, even at eight rows. On taller panes the heading may already
+// have been visible above old turns. No other transcript rows may remain.
+var (
+	codexVersionRow = regexp.MustCompile(`^  >_ OpenAI Codex \(v[0-9][0-9A-Za-z.-]*\) *$`)
+	codexFolderRow  = regexp.MustCompile(`^     (?:/|~(?:/| |$)|[A-Za-z]:[\\/]|…/)`)
+)
+
+func (f agentFrame) codexEmptyConversation() bool {
+	rows := f.transcript
+	for len(rows) > 0 && strings.TrimSpace(rows[0]) == "" {
+		rows = rows[1:]
+	}
+	if len(rows) < 2 || !codexVersionRow.MatchString(rows[0]) || !codexFolderRow.MatchString(rows[1]) {
+		return false
+	}
+	rows = rows[2:]
+	if len(rows) > 0 && agyRule(rows[len(rows)-1]) {
+		rows = rows[:len(rows)-1] // Top edge of the ruled composer.
+	}
+	for _, row := range rows {
+		if strings.TrimSpace(stripBraille(row)) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// Use the same bounded sampling as a send. A missed read breaks the pair.
+func (p *Pane) confirmCodexClear(keys uint64) bool {
+	previous := false
+	_, ok := p.awaitAgentFrame(func(f agentFrame) bool {
+		current := f.free() && f.codexEmptyConversation() && !p.dialogLatched() && keys == p.operatorKeys.Load()
+		confirmed := current && previous
+		previous = current
+		return confirmed
+	})
+	return ok
+}
 
 // The composer can grow to the top padding and hide the status row.
 // Retain the last readable state for this paste only. A visible change

@@ -49,6 +49,7 @@ const OutsideSender = outsideSender
 // initech did not say (older than part 4) -- unknown, and held like an
 // agent's. Urgent is send --urgent.
 type sendOrigin struct {
+	Clear    bool // initech clear, distinct from sending the literal text "/clear".
 	After    bool // Hold until the working agent is idle.
 	Withdraw bool // A forwarded withdrawal never types its receipt.
 	From     string
@@ -328,7 +329,7 @@ func (p *Pane) holdIfDND(text string, enter bool, o sendOrigin) (SendVerdict, bo
 		held.Reason = withReceipt(held.Reason, m.Receipt)
 		return held, true
 	}
-	m := QueuedMessage{Text: text, Enter: enter, Time: now, DND: true, From: o.From, Receipt: o.Receipt, After: o.After}
+	m := QueuedMessage{Text: text, Enter: enter, Time: now, DND: true, From: o.From, Receipt: o.Receipt, After: o.After, Clear: o.Clear}
 	if limit := p.queueLimitLocked(m); limit != "" {
 		LogInfo("dnd", "SEND NOT DELIVERED: do-not-disturb queue at its limit", "pane", p.name, "queued", len(p.messageQueue), "limit", limit)
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: queueRefusal(p.name, limit, p.dndWhenLocked())}, true
