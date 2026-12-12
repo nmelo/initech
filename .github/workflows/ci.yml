@@ -15,11 +15,11 @@ on:
     #
     # MAIN IS NOT HERE (ini-2jrh): a push to main runs no full suite. It
     # starts tip.yml, a small hosted job that dispatches this workflow on
-    # main's tip with tip=true, at most every ten minutes and only when main
-    # has moved; a change is green once a full run on a commit that contains it
-    # passes (scripts/cigreen). A release cut still needs its own full run at
-    # the exact sha: the gate pushes release/gate-<sha>, which this trigger
-    # runs. No schedule: this repository's schedules start hours late.
+    # main's tip with tip=true, at most every ten minutes. Incomplete tips
+    # retry without a push. A change is green once a full run on a commit
+    # that contains it passes (scripts/cigreen). A release cut still needs
+    # its own full run at the exact sha. The gate pushes release/gate-<sha>
+    # for that run. This repository's schedules start hours late.
     branches: ['release/**']
   pull_request:
     branches: [main]
@@ -30,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       tip:
-        description: A tip run, started by tip.yml only (skips when main has not moved)
+        description: A tip run (skips an active or full tip at this commit)
         type: boolean
         default: false
 
@@ -124,14 +124,13 @@ jobs:
   # other jobs wait in GitHub's queue holding none. Gating inside each job had
   # a waiting run hold six runners and filled the host at a load of 4.8.
   #
-  # THE TIP CHECK comes first (ini-2jrh): on a tip run it reads the last tip
-  # run and answers go=false when main has not moved since, so the load gate
-  # and every job doing the work are skipped; every other run answers go=true. A run that skipped is never full (scripts/cigreen,
-  # scripts/releaseguard), and a tip check that cannot read the previous run
-  # fails rather than guess.
+  # THE TIP CHECK runs before the load gate. An active or full tip at
+  # this SHA suppresses duplicate work. A tip that skipped any job is
+  # incomplete, and tip.yml wakes on completion to check again. Failure to
+  # read the previous run fails this check. Other CI runs always proceed.
   gate:
     runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
-    timeout-minutes: 25  # the gate's 20-minute cap, then it lets the run go
+    timeout-minutes: 25  # the load gate fails the job at its 20-minute cap
     outputs:
       go: ${{ steps.tip.outputs.go }}
     steps:

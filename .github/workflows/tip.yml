@@ -1,42 +1,46 @@
 name: Tip
 
-# STARTS THE TIP RUN (ini-2jrh): a push to main runs no full suite; it runs
-# this one small job, which waits until ten minutes after the last tip run was
-# created and then dispatches ci.yml on main's tip with tip=true, unless main
-# has not moved since (scripts/shardtests starttip). So the full suite runs on
-# main's tip at most every ten minutes and only when main moves. No schedule
-# does this: this repository's schedules start hours late.
-#
-# One waiter at a time, and GitHub keeps only the newest pending one, so a
-# burst of pushes becomes one wait and one tip run, which runs whatever main's
-# tip is then.
-#
-# GITHUB-HOSTED on purpose: waiting must not hold a runner of the shared Mac.
-# Its token may start workflows (actions: write), here and nowhere else.
+# A push to main or a completed tip dispatch wakes the hosted waiter. It
+# rechecks main and the actual CI jobs. A full red or green tip stops it.
+# Incomplete tips retry without a push. Allow ten minutes between creations,
+# or thirty after three incomplete attempts in a row at the same commit.
 on:
   push:
+    branches: [main]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
 
 permissions:
   contents: read
   actions: write
 
-concurrency:
-  group: tip-waiter
-  cancel-in-progress: false
-
 jobs:
   start-tip:
+    # Only this hosted job can dispatch workflows. Check the source before
+    # taking the lock so an unrelated completion cannot displace a push.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.display_title == 'Tip run')
+    concurrency:
+      group: tip-waiter
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35  # setup and dispatch around the 30-minute interval
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main
 
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
 
-      - name: Start the tip run when ten minutes have passed and main has moved
+      - name: Start the next tip run if main still needs one
         env:
           GH_TOKEN: ${{ github.token }}
         run: go run ./scripts/shardtests starttip -repo "$GITHUB_REPOSITORY"

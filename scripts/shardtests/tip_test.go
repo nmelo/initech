@@ -8,12 +8,12 @@ import (
 	"time"
 )
 
-// ini-2jrh: a tip run does the work only when main has moved since the last
-// tip run; every other run always does, and a dispatch an engineer made on
-// main is not a tip run.
-func TestTipGo_RunsOnlyWhenMainMoved(t *testing.T) {
+// Non-tip dispatches do not affect the active tip check.
+func TestTipGo_IgnoresSelfAndManualRuns(t *testing.T) {
 	const self, sha = int64(9), "aaaaaaaa11111111"
-	tip := func(id int64, head string) apiRun { return apiRun{ID: id, HeadSHA: head, DisplayTitle: tipTitle} }
+	tip := func(id int64, head string) apiRun {
+		return apiRun{ID: id, HeadSHA: head, DisplayTitle: tipTitle, Status: "queued"}
+	}
 	byHand := apiRun{ID: 8, HeadSHA: sha, DisplayTitle: "CI"}
 	for _, c := range []struct {
 		name string
@@ -29,7 +29,11 @@ func TestTipGo_RunsOnlyWhenMainMoved(t *testing.T) {
 		{"a dispatch by hand at the same sha is not a tip run", true, []apiRun{byHand, tip(7, "bbbbbbbb")}, true},
 		{"not a tip run", false, []apiRun{tip(8, sha)}, true},
 	} {
-		got, why := tipGo(c.tip, sha, self, c.runs)
+		d, err := tipGo("o/r", c.tip, sha, self, c.runs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, why := d.run, d.why
 		if got != c.want || why == "" {
 			t.Errorf("%s: go=%v (%q), want %v", c.name, got, why, c.want)
 		}
@@ -54,7 +58,7 @@ func TestTipWait_TenMinutesFromTheLastTipRun(t *testing.T) {
 		{"a dispatch by hand in between", []apiRun{byHand, tip}, at.Add(9 * time.Minute), time.Minute},
 		{"no tip run yet", []apiRun{byHand}, at, 0},
 	} {
-		if got := tipWait(c.runs, c.now); got != c.want {
+		if got := tipWait(c.runs, c.now, 0); got != c.want {
 			t.Errorf("%s: wait %s, want %s", c.name, got, c.want)
 		}
 	}

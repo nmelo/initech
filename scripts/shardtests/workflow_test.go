@@ -344,22 +344,27 @@ func TestCIWorkflow_MainPushesRunNothingAndTipRunsAreGated(t *testing.T) {
 	}
 }
 
-// tip.yml starts the tip run (ini-2jrh): on a push to main only, on a hosted
+// A push or a completed tip dispatch on main wakes the same hosted
 // runner (its wait never holds the shared Mac), one waiter at a time with the
 // newest pending one kept, and the only workflow whose token may start others.
 func TestTipWorkflow_WaitsHostedOneAtATimeAndAloneMayStartWorkflows(t *testing.T) {
+	type lock struct {
+		Group  string `yaml:"group"`
+		Cancel bool   `yaml:"cancel-in-progress"`
+	}
 	type wf struct {
 		On          map[string]yaml.Node `yaml:"on"`
 		Permissions yaml.Node            `yaml:"permissions"`
-		Concurrency struct {
-			Group  string `yaml:"group"`
-			Cancel bool   `yaml:"cancel-in-progress"`
-		} `yaml:"concurrency"`
-		Jobs map[string]struct {
+		Jobs        map[string]struct {
+			If          string    `yaml:"if"`
+			Concurrency lock      `yaml:"concurrency"`
+			Timeout     int       `yaml:"timeout-minutes"`
 			RunsOn      string    `yaml:"runs-on"`
 			Permissions yaml.Node `yaml:"permissions"`
 			Steps       []struct {
-				Run string `yaml:"run"`
+				Run  string            `yaml:"run"`
+				Uses string            `yaml:"uses"`
+				With map[string]string `yaml:"with"`
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
@@ -395,23 +400,38 @@ func TestTipWorkflow_WaitsHostedOneAtATimeAndAloneMayStartWorkflows(t *testing.T
 		if err := pn.Decode(&push); err != nil {
 			t.Fatal(err)
 		}
-		if len(w.On) != 1 || strings.Join(push.Branches, ",") != "main" {
-			t.Errorf("tip.yml triggers %d, push branches %v; want a push to main alone", len(w.On), push.Branches)
+		var completed struct {
+			Workflows, Types, Branches []string
 		}
-		if w.Concurrency.Group != "tip-waiter" || w.Concurrency.Cancel {
-			t.Errorf("tip.yml concurrency %+v, want one waiter group with cancel off", w.Concurrency)
+		n := w.On["workflow_run"]
+		if err := n.Decode(&completed); err != nil {
+			t.Fatal(err)
+		}
+		if len(w.On) != 2 || strings.Join(push.Branches, ",") != "main" || strings.Join(completed.Workflows, ",") != "CI" || strings.Join(completed.Types, ",") != "completed" || strings.Join(completed.Branches, ",") != "main" {
+			t.Errorf("want push and completed CI on main only, got %v %+v", push, completed)
 		}
 		job, ok := w.Jobs["start-tip"]
+		if job.Timeout <= 30 {
+			t.Errorf("waiter timeout %d leaves no time around the 30-minute backoff", job.Timeout)
+		}
+		// A rejected event must not displace a pending push from the lock.
+		if job.Concurrency.Group != "tip-waiter" || job.Concurrency.Cancel {
+			t.Errorf("want one job-level waiter group with cancel off, got %+v", job.Concurrency)
+		}
+		const allowed = "github.event_name == 'push' || (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.path == '.github/workflows/ci.yml' && github.event.workflow_run.display_title == 'Tip run')"
+		if strings.Join(strings.Fields(job.If), " ") != allowed {
+			t.Errorf("pull requests, forks and non-tip workflows must never wake the waiter, got %q", job.If)
+		}
+		if len(job.Steps) != 3 || job.Steps[0].Uses != "actions/checkout@v5" || job.Steps[0].With["ref"] != "main" || len(job.Steps[0].With) != 1 || job.Steps[1].Uses != "actions/setup-go@v6" || job.Steps[2].Run != `go run ./scripts/shardtests starttip -repo "$GITHUB_REPOSITORY"` {
+			t.Errorf("waiter must check out only main and use no artifacts or event data in shell: %+v", job.Steps)
+		}
+		if strings.Count(string(raw), "github.event") != strings.Count(allowed, "github.event") {
+			t.Error("event data outside the waiter condition")
+		}
 		if !mayStart || !ok || len(w.Jobs) != 1 || job.RunsOn != "ubuntu-latest" {
 			t.Errorf("tip.yml: may start %v, jobs %d, start-tip on %q; want one hosted job that may start ci.yml", mayStart, len(w.Jobs), job.RunsOn)
 		}
-		var starts bool
-		for _, st := range job.Steps {
-			starts = starts || strings.HasPrefix(st.Run, "go run ./scripts/shardtests starttip ")
-		}
-		if !starts {
-			t.Error("tip.yml never runs shardtests starttip: no tip run would ever start")
-		}
+
 	}
 	if !sawTip {
 		t.Error("no tip.yml: nothing runs the full suite on main")

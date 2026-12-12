@@ -2,14 +2,10 @@ package main
 
 // The tip run and the run's timing (ini-2jrh).
 //
-// A push to main does not run the full suite. It starts tip.yml, one small job
-// on a GitHub-hosted runner: `shardtests starttip` waits until ten minutes
-// after the last tip run was created, then dispatches ci.yml on main with
-// tip=true, unless main has not moved since. A GitHub schedule is not used:
-// this repository's schedules start hours late. ci.yml's gate job checks once
-// more (`shardtests tip`) before the load gate, and every job doing the work
-// waits on its answer. A tip run that skips does no work and has skipped
-// jobs, so it is never a full run for anything (scripts/cigreen).
+// Pushes to main and completed tip dispatches wake the hosted waiter in
+// tip.yml. Both the waiter and ci.yml's gate check the actual jobs before
+// suppressing a retry. An active tip or a full tip (red or green) suffices.
+// Incomplete attempts count toward spacing, never toward coverage.
 //
 // `shardtests timing` records, for every run from the first, its queue wait
 // and its run time in the run's summary, so the next change to this is made
@@ -26,6 +22,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/nmelo/initech/scripts/internal/cirun"
 )
 
 // apiRun is one workflow run as the GitHub API reports it.
@@ -51,7 +49,7 @@ type apiJob struct {
 
 // tipTitle is ci.yml's run-name for a tip run: how one is told from a
 // dispatch an engineer made on main.
-const tipTitle = "Tip run"
+const tipTitle = cirun.TipTitle
 
 // tipEvery is the least time between two tip runs' creation (the
 // full suite on main's tip at most every ten minutes).
@@ -67,30 +65,84 @@ func lastTip(runs []apiRun, self int64) (apiRun, bool) {
 	return apiRun{}, false
 }
 
-// tipGo reports whether a ci.yml run does the work, and why. Every run but a
-// tip run does. A tip run does unless the last tip run was at the same sha:
-// main has not moved since.
-func tipGo(tip bool, sha string, self int64, runs []apiRun) (bool, string) {
-	if !tip {
-		return true, "not a tip run: always the full suite"
-	}
-	last, ok := lastTip(runs, self)
-	if !ok {
-		return true, "no earlier tip run"
-	}
-	if last.HeadSHA == sha {
-		return false, fmt.Sprintf("main has not moved since tip run %d at %s", last.ID, short(sha))
-	}
-	return true, fmt.Sprintf("main moved: tip run %d was at %s, main is at %s", last.ID, short(last.HeadSHA), short(sha))
+type tipDecision struct {
+	run        bool
+	why        string
+	incomplete int
 }
 
-// tipWait is how long to wait at now before another tip run may be created.
-func tipWait(runs []apiRun, now time.Time) time.Duration {
+// tipGo checks only the current streak at sha. An incomplete attempt can
+// follow a full one (a redundant dispatch that skipped), so look past it.
+func tipGo(repo string, tip bool, sha string, self int64, runs []apiRun) (tipDecision, error) {
+	if !tip {
+		return tipDecision{run: true, why: "not a tip run: always the full suite"}, nil
+	}
+	d := tipDecision{run: true, why: "no earlier tip run"}
+	var expected []string
+	for _, r := range runs {
+		if r.ID == self || r.DisplayTitle != tipTitle {
+			continue
+		}
+		if r.HeadSHA != sha {
+			if d.incomplete == 0 {
+				d.why = fmt.Sprintf("main moved: tip run %d was at %s, main is at %s", r.ID, short(r.HeadSHA), short(sha))
+			}
+			break
+		}
+		if r.Status != "completed" {
+			return tipDecision{why: fmt.Sprintf("tip run %d at %s is %s", r.ID, short(sha), r.Status)}, nil
+		}
+		if expected == nil {
+			var err error
+			if expected, err = tipJobs(repo, sha); err != nil {
+				return tipDecision{}, err
+			}
+		}
+		var page struct {
+			Jobs []cirun.Job `json:"jobs"`
+		}
+		if err := apiGet(fmt.Sprintf("repos/%s/actions/runs/%d/jobs?per_page=100", repo, r.ID), &page); err != nil {
+			return tipDecision{}, fmt.Errorf("read jobs for tip run %d: %w", r.ID, err)
+		}
+		if full, _ := cirun.Full(expected, page.Jobs); full {
+			return tipDecision{why: fmt.Sprintf("tip run %d at %s ran the full suite", r.ID, short(sha))}, nil
+		}
+		d.incomplete++
+		d.why = fmt.Sprintf("retry at %s after %d incomplete tip run(s)", short(sha), d.incomplete)
+	}
+	return d, nil
+}
+
+// The waiter may have checked out main before a newer push. Read the
+// workflow at the run's actual SHA, just as cigreen does.
+func tipJobs(repo, sha string) ([]string, error) {
+	var file struct {
+		Content []byte `json:"content"`
+	}
+	if err := apiGet(fmt.Sprintf("repos/%s/contents/.github/workflows/ci.yml?ref=%s", repo, sha), &file); err != nil {
+		return nil, err
+	}
+	expected, err := cirun.ExpectedJobs(file.Content)
+	if err != nil {
+		return nil, fmt.Errorf("parse ci.yml at %s: %w", short(sha), err)
+	}
+	if len(expected) == 0 {
+		return nil, fmt.Errorf("ci.yml at %s names no jobs", short(sha))
+	}
+	return expected, nil
+}
+
+// Count from creation even if the last attempt was cancelled before it ran.
+func tipWait(runs []apiRun, now time.Time, incomplete int) time.Duration {
 	last, ok := lastTip(runs, 0)
 	if !ok {
 		return 0
 	}
-	return max(0, last.CreatedAt.Add(tipEvery).Sub(now))
+	interval := tipEvery
+	if incomplete >= 3 {
+		interval = 30 * time.Minute
+	}
+	return max(0, last.CreatedAt.Add(interval).Sub(now))
 }
 
 func short(sha string) string {
@@ -184,7 +236,11 @@ func runTip(args []string) error {
 			return fmt.Errorf("could not read the last tip run: %w", err)
 		}
 	}
-	run, why := tipGo(*tip, *sha, *self, runs)
+	d, err := tipGo(*repo, *tip, *sha, *self, runs)
+	if err != nil {
+		return err
+	}
+	run, why := d.run, d.why
 	fmt.Printf("TIP: go=%v: %s\n", run, why)
 	if err := appendFile("GITHUB_OUTPUT", fmt.Sprintf("go=%v\n", run)); err != nil {
 		return err
@@ -193,7 +249,7 @@ func runTip(args []string) error {
 }
 
 // runStartTip is tip.yml's one step: wait until a tip run may be created,
-// then start one on main, unless main has not moved since the last.
+// then start one on main if it still needs a full tip run.
 func runStartTip(args []string) error {
 	fs := flag.NewFlagSet("starttip", flag.ExitOnError)
 	repo := fs.String("repo", "", "owner/name")
@@ -201,38 +257,45 @@ func runStartTip(args []string) error {
 	if *repo == "" {
 		return errors.New("starttip needs -repo")
 	}
-	var runs []apiRun
 	for {
-		var err error
-		if runs, err = tipRuns(*repo); err != nil {
+		runs, err := tipRuns(*repo)
+		if err != nil {
 			return fmt.Errorf("could not read the last tip run: %w", err)
 		}
-		// Read again after every wait: a tip run may have started meanwhile.
-		// The job's own timeout bounds the loop.
-		d := tipWait(runs, time.Now())
-		if d == 0 {
-			break
+		var branch struct {
+			Commit struct {
+				SHA string `json:"sha"`
+			} `json:"commit"`
 		}
-		fmt.Printf("TIP: waiting %s: the last tip run is under ten minutes old\n", d.Round(time.Second))
-		time.Sleep(d)
-	}
-	var branch struct {
-		Commit struct {
-			SHA string `json:"sha"`
-		} `json:"commit"`
-	}
-	if err := apiGet(fmt.Sprintf("repos/%s/branches/main", *repo), &branch); err != nil {
-		return err
-	}
-	if run, why := tipGo(true, branch.Commit.SHA, 0, runs); !run {
-		fmt.Println("TIP:", why)
+		if err := apiGet(fmt.Sprintf("repos/%s/branches/main", *repo), &branch); err != nil {
+			return err
+		}
+		sha := branch.Commit.SHA
+		if sha == "" {
+			return errors.New("main has no commit")
+		}
+		d, err := tipGo(*repo, true, sha, 0, runs)
+		if err != nil {
+			return err
+		}
+		if !d.run {
+			fmt.Println("TIP:", d.why)
+			return nil
+		}
+		if delay := tipWait(runs, time.Now(), d.incomplete); delay > 0 {
+			// Recheck both main and the attempts after every wait. A push
+			// resets the longer interval even while this waiter holds the lock.
+			wait := min(delay, tipEvery)
+			fmt.Printf("TIP: waiting %s before rechecking: %s\n", wait.Round(time.Second), d.why)
+			time.Sleep(wait)
+			continue
+		}
+		if err := apiSend("POST", fmt.Sprintf("repos/%s/actions/workflows/ci.yml/dispatches", *repo), `{"ref":"main","inputs":{"tip":"true"}}`); err != nil {
+			return fmt.Errorf("could not start the tip run: %w", err)
+		}
+		fmt.Printf("TIP: started a tip run on main at %s: %s\n", short(sha), d.why)
 		return nil
 	}
-	if err := apiSend("POST", fmt.Sprintf("repos/%s/actions/workflows/ci.yml/dispatches", *repo), `{"ref":"main","inputs":{"tip":"true"}}`); err != nil {
-		return fmt.Errorf("could not start the tip run: %w", err)
-	}
-	fmt.Printf("TIP: started a tip run on main at %s\n", short(branch.Commit.SHA))
-	return nil
 }
 
 // timingReport is a run's queue wait and run time, as Markdown: the wait from

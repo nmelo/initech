@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nmelo/initech/scripts/internal/cirun"
 )
 
 var set = []string{"build-and-test", "full-suite-1", "full-suite-2", "full-suite-census", "gate"}
@@ -87,7 +89,7 @@ func TestExpectedJobs_ReadsTheLiveCIYaml(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := expectedJobs(raw)
+	got, err := cirun.ExpectedJobs(raw)
 	if err != nil || !strings.Contains(strings.Join(got, ","), "full-suite-census") || len(got) < 8 {
 		t.Fatalf("ci.yml job keys %v (%v)", got, err)
 	}

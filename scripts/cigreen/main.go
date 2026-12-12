@@ -16,7 +16,8 @@
 //
 // Exit 0 only when green. Otherwise the last line says which: red (a full run
 // containing the change failed and none passed; names it), not yet (no full
-// run contains it), or on stderr why it could not answer. The built binary
+// run contains it, with incomplete tip counts and causes when known), or
+// on stderr why it could not answer. The built binary
 // exits 1, 2 and 3 for those; go run turns every one into 1. It reads the GitHub API with
 // GH_TOKEN, GITHUB_TOKEN or `gh auth token`.
 package main
@@ -30,27 +31,27 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
+	"github.com/nmelo/initech/scripts/internal/cirun"
 )
 
-// Job is one job of a run.
-type Job struct {
-	Name       string `json:"name"`
-	Conclusion string `json:"conclusion"`
-}
+// Job is a CI job, checked by both the waiter and cigreen.
+type Job = cirun.Job
 
 // Run is one completed ci.yml run, with what cigreen learned about it.
 type Run struct {
-	ID         int64     `json:"id"`
-	Event      string    `json:"event"`
-	HeadSHA    string    `json:"head_sha"`
-	Conclusion string    `json:"conclusion"`
-	CreatedAt  time.Time `json:"created_at"`
-	HTMLURL    string    `json:"html_url"`
+	ID           int64     `json:"id"`
+	Event        string    `json:"event"`
+	HeadBranch   string    `json:"head_branch"`
+	DisplayTitle string    `json:"display_title"`
+	HeadSHA      string    `json:"head_sha"`
+	Conclusion   string    `json:"conclusion"`
+	CreatedAt    time.Time `json:"created_at"`
+	HTMLURL      string    `json:"html_url"`
 
 	Contains bool     `json:"-"` // its head contains the asked sha
 	Expected []string `json:"-"` // ci.yml's job keys at its head
@@ -71,42 +72,8 @@ func counted(event string) bool {
 	return event == "push" || event == "schedule" || event == "workflow_dispatch"
 }
 
-// full reports whether r ran the whole suite: its jobs are exactly expected
-// and each one ran to success or failure. The reason says why not.
 func full(r Run) (bool, string) {
-	if len(r.Expected) == 0 {
-		return false, "no job list for its commit"
-	}
-	want := map[string]bool{}
-	for _, e := range r.Expected {
-		want[e] = true
-	}
-	seen := map[string]bool{}
-	for _, j := range r.Jobs {
-		if !want[j.Name] {
-			return false, "unexpected job " + j.Name
-		}
-		if seen[j.Name] {
-			return false, "job " + j.Name + " twice"
-		}
-		seen[j.Name] = true
-		if j.Conclusion != "success" && j.Conclusion != "failure" {
-			return false, fmt.Sprintf("job %s %s", j.Name, conclusionWord(j.Conclusion))
-		}
-	}
-	for _, e := range r.Expected {
-		if !seen[e] {
-			return false, "missing job " + e
-		}
-	}
-	return true, ""
-}
-
-func conclusionWord(c string) string {
-	if c == "" {
-		return "did not finish"
-	}
-	return c
+	return cirun.Full(r.Expected, r.Jobs)
 }
 
 // decide answers from runs (newest first): green from the newest full,
@@ -116,6 +83,8 @@ func conclusionWord(c string) string {
 func decide(runs []Run) (Verdict, []string) {
 	var lines []string
 	var red *Run
+	var incomplete int
+	var causes []string
 	for i := range runs {
 		r := runs[i]
 		if !counted(r.Event) || !r.Contains {
@@ -123,6 +92,13 @@ func decide(runs []Run) (Verdict, []string) {
 		}
 		ok, why := full(r)
 		if !ok {
+			if r.Event == "workflow_dispatch" && r.HeadBranch == "main" && r.DisplayTitle == cirun.TipTitle {
+				incomplete++
+				cause := incompleteCause(r)
+				if !slices.Contains(causes, cause) {
+					causes = append(causes, cause)
+				}
+			}
 			lines = append(lines, fmt.Sprintf("not full, not counted: run %d (%s at %s): %s", r.ID, r.Event, short(r.HeadSHA), why))
 			continue
 		}
@@ -140,7 +116,34 @@ func decide(runs []Run) (Verdict, []string) {
 	if red != nil {
 		return Red, append(lines, fmt.Sprintf("red: full run %d (%s at %s) contains it and failed; no full run containing it passed; its summary lists the failed tests %s", red.ID, red.Event, short(red.HeadSHA), red.HTMLURL))
 	}
+	if incomplete > 0 {
+		noun := "runs"
+		if incomplete == 1 {
+			noun = "run"
+		}
+		return NotYet, append(lines, fmt.Sprintf("not yet: %d tip %s did not finish (%s)", incomplete, noun, strings.Join(causes, ", ")))
+	}
 	return NotYet, append(lines, "not yet: no full run contains it")
+}
+
+func incompleteCause(r Run) string {
+	if r.Conclusion == "cancelled" {
+		return "cancelled"
+	}
+	for _, j := range r.Jobs {
+		if j.Name == "gate" && j.Conclusion == "failure" {
+			for _, step := range j.Steps {
+				if step.Conclusion == "failure" {
+					if strings.Contains(strings.ToLower(step.Name), "load gate") {
+						return "load gate"
+					}
+					return "gate setup"
+				}
+			}
+			return "gate"
+		}
+	}
+	return "incomplete jobs"
 }
 
 func short(sha string) string {
@@ -148,22 +151,6 @@ func short(sha string) string {
 		return sha[:8]
 	}
 	return sha
-}
-
-// expectedJobs is ci.yml's job keys, sorted.
-func expectedJobs(ciYAML []byte) ([]string, error) {
-	var wf struct {
-		Jobs map[string]yaml.Node `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal(ciYAML, &wf); err != nil {
-		return nil, err
-	}
-	keys := make([]string, 0, len(wf.Jobs))
-	for k := range wf.Jobs {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys, nil
 }
 
 func git(args ...string) (string, error) {
@@ -255,7 +242,7 @@ func run() (Verdict, error) {
 		if err != nil {
 			return 0, fmt.Errorf("read ci.yml at %s: %w", short(r.HeadSHA), err)
 		}
-		if r.Expected, err = expectedJobs([]byte(ci)); err != nil {
+		if r.Expected, err = cirun.ExpectedJobs([]byte(ci)); err != nil {
 			return 0, fmt.Errorf("parse ci.yml at %s: %w", short(r.HeadSHA), err)
 		}
 		var jobs struct {
@@ -275,11 +262,11 @@ func run() (Verdict, error) {
 	}
 	v, lines := decide(runs)
 	fmt.Printf("cigreen %s:\n", short(sha))
-	for _, l := range lines {
-		fmt.Println("  " + l)
-	}
 	if len(missing) > 0 {
 		fmt.Printf("  (%d run(s) at commits this clone lacks were not read: git fetch origin)\n", len(missing))
+	}
+	for _, l := range lines {
+		fmt.Println("  " + l)
 	}
 	return v, nil
 }
