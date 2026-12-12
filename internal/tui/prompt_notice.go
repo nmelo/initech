@@ -13,8 +13,8 @@ import (
 // resolve, a compound command with cd and a write) asks for approval even in
 // bypass mode, and blocks the command itself when the countdown runs out.
 // super is told once, from the pane rows the maintenance pass already read,
-// and answers in the pane or redirects the agent. initech never answers the
-// prompt and never types into the agent's pane for this.
+// and can redirect the agent or leave the prompt to the operator. initech
+// never answers the prompt or types into the agent's pane for this.
 
 // blockingPrompt is what a notice says about one open prompt, read from the
 // screen: the question, the reason line above it, and the time left as the
@@ -183,6 +183,10 @@ func (p *Pane) takeDuePromptNotice() (blockingPrompt, bool) {
 	return bp, true
 }
 
+// Match only the cleaned reason. Allow arguments before a delete flag,
+// but don't borrow a flag from a following command or a longer option.
+var deletePromptReason = regexp.MustCompile(`\b(rm|git clean)\b|\b(rsync\b[^;&|]* --delete|find\b[^;&|]* -delete)([^\w-]|$)`)
+
 // promptNoticeText is the line super reads.
 func promptNoticeText(agent string, bp blockingPrompt) string {
 	var b strings.Builder
@@ -190,7 +194,12 @@ func promptNoticeText(agent string, bp blockingPrompt) string {
 	if bp.Reason != "" {
 		fmt.Fprintf(&b, " Its screen gives the reason: %q.", bp.Reason)
 	}
-	fmt.Fprintf(&b, " Claude Code blocks it in %s. Answer it: initech keystroke %s y (or n), or tell %s to rewrite the command.", bp.Left, agent, agent)
+	fmt.Fprintf(&b, " Claude Code blocks it in %s.", bp.Left)
+	if deletePromptReason.MatchString(bp.Reason) {
+		fmt.Fprintf(&b, " Do not answer yes. Tell %s to rewrite the command so the folder it deletes is named exactly, or leave it for the operator.", agent)
+	} else {
+		fmt.Fprintf(&b, " Only the operator answers it in %s's pane; or tell %s to rewrite the command.", agent, agent)
+	}
 	return b.String()
 }
 

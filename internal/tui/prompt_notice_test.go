@@ -1,65 +1,121 @@
 package tui
 
 import (
-	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 const rmReason = "Dangerous rm operation on statically-unresolvable target: command substitution output"
 
-// Every captured screen reads as the prompt it shows, or as none. The corpus
-// is real Claude Code screens on Haiku: the rm safety prompt early and late
-// in its countdown at three widths, the screen after it blocked itself, and
-// dialogs without a countdown, which send nothing.
+const deleteAdvice = "Do not answer yes. Tell eng1 to rewrite the command so the folder it deletes is named exactly, or leave it for the operator."
+const operatorAdvice = "Only the operator answers it in eng1's pane; or tell eng1 to rewrite the command."
+
+func checkPromptAdvice(t *testing.T, line, want string) {
+	t.Helper()
+	if strings.Contains(line, "keystroke") || strings.Contains(line, " y ") || strings.Contains(line, " n ") {
+		t.Errorf("notice advises a key: %q", line)
+	}
+	if !strings.HasSuffix(line, " "+want) {
+		t.Errorf("notice %q, want ending %q", line, want)
+	}
+}
+
+// Claude Code on Haiku at three widths, early and late in the countdown.
+// Each screen is replayed as display text only. Nothing in it is executed.
+type deletePromptCapture struct {
+	file string
+	cols int
+	left string
+}
+
+func deletePromptCaptures() []deletePromptCapture {
+	return []deletePromptCapture{
+		{"haiku6if_prompt_rm_early_w100.txt", 100, "1:58"},
+		{"haiku6if_prompt_rm_early_w80.txt", 80, "1:57"},
+		{"haiku6if_prompt_rm_early_w32.txt", 32, "1:55"},
+		{"haiku6if_prompt_rm_late_w100.txt", 100, "0:18"},
+		{"haiku6if_prompt_rm_late_w80.txt", 80, "0:17"},
+		{"haiku6if_prompt_rm_late_w32.txt", 32, "0:15"},
+		{"haiku312_rm_guard_prompt_w80.txt", 80, "1:54"},
+		{"haiku312_rm_guard_prompt_w32.txt", 32, "1:53"},
+	}
+}
+
 func TestPromptNotice_EveryCaptureReadsRight(t *testing.T) {
-	type want struct {
-		ok           bool
-		reason, left string
-	}
-	cases := []struct {
-		file string
-		want want
-	}{
-		{"haiku6if_prompt_rm_early_w100.txt", want{true, rmReason, "1:58"}},
-		{"haiku6if_prompt_rm_early_w80.txt", want{true, rmReason, "1:57"}},
-		{"haiku6if_prompt_rm_early_w32.txt", want{true, rmReason, "1:55"}},
-		{"haiku6if_prompt_rm_late_w100.txt", want{true, rmReason, "0:18"}},
-		{"haiku6if_prompt_rm_late_w80.txt", want{true, rmReason, "0:17"}},
-		{"haiku6if_prompt_rm_late_w32.txt", want{true, rmReason, ""}},
-		{"haiku312_rm_guard_prompt_w80.txt", want{true, rmReason, "1:54"}},
-		{"haiku312_rm_guard_prompt_w32.txt", want{true, rmReason, ""}},
-		// Blocked and gone: nothing on screen to tell.
-		{"footer_corpus/haiku6if_prompt_rm_after_w100.txt", want{}},
-		{"footer_corpus/haiku312_rm_guard_autodenied_w80.txt", want{}},
-		// Dialogs with no auto-block countdown: not a prompt it cannot pass.
-		{"haiku316_trust_armed_w100.txt", want{}},
-		{"haiku316_trust_armed_w32.txt", want{}},
-	}
-	for _, c := range cases {
+	for _, c := range deletePromptCaptures() {
 		t.Run(c.file, func(t *testing.T) {
 			bp, ok := parseBlockingPrompt(lvxwFixture(t, c.file))
-			if ok != c.want.ok {
-				t.Fatalf("read %v (%+v), want %v", ok, bp, c.want.ok)
+			want := blockingPrompt{Question: promptQuestion, Reason: rmReason, Left: c.left}
+			if !ok || bp != want {
+				t.Fatalf("read %v (%+v), want %+v", ok, bp, want)
 			}
-			if !ok {
-				return
-			}
-			if bp.Question != promptQuestion || bp.Reason != c.want.reason {
-				t.Errorf("question %q reason %q, want %q", bp.Question, bp.Reason, c.want.reason)
-			}
-			if c.want.left != "" && bp.Left != c.want.left {
-				t.Errorf("left %q, want %q", bp.Left, c.want.left)
-			}
-			if c.want.left == "" && !regexpLeft.MatchString(bp.Left) {
-				t.Errorf("left %q is not M:SS", bp.Left)
+			checkPromptAdvice(t, promptNoticeText("eng1", bp), deleteAdvice)
+		})
+	}
+	for _, file := range []string{
+		// Blocked and gone.
+		"footer_corpus/haiku6if_prompt_rm_after_w100.txt",
+		"footer_corpus/haiku312_rm_guard_autodenied_w80.txt",
+		// Dialogs with no countdown.
+		"haiku316_trust_armed_w100.txt",
+		"haiku316_trust_armed_w32.txt",
+	} {
+		t.Run(file, func(t *testing.T) {
+			if bp, ok := parseBlockingPrompt(lvxwFixture(t, file)); ok {
+				t.Fatalf("unexpected blocking prompt: %+v", bp)
 			}
 		})
 	}
 }
 
-var regexpLeft = regexp.MustCompile(`^\d+:\d\d$`)
+func TestPromptNotice_OnlyNamedDeletesWarnAgainstYes(t *testing.T) {
+	// Only rm has a capture. The other three command forms are inferred,
+	// so exercise the formatter with reason strings, not invented screens.
+	for _, tc := range []struct{ reason, want string }{
+		{"rsync --delete", deleteAdvice},
+		{"rsync -a --delete src dst", deleteAdvice},
+		{"find -delete", deleteAdvice},
+		{"find . -type f -delete", deleteAdvice},
+		{"git clean -fd", deleteAdvice},
+		{"Compound command with cd and a write", operatorAdvice},
+		{"confirm the form", operatorAdvice},
+		{"rmdir", operatorAdvice},
+		{"rsync src dst", operatorAdvice},
+		{"rsync -delete", operatorAdvice},
+		{"rsync --delete-excluded", operatorAdvice},
+		{"rsync src dst && echo --delete", operatorAdvice},
+		{"find . -print", operatorAdvice},
+		{"find --delete", operatorAdvice},
+		{"find -deleted", operatorAdvice},
+		{"find . | echo -delete", operatorAdvice},
+		{"git cleanup", operatorAdvice},
+		{"unknown", operatorAdvice},
+		{"", operatorAdvice},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			bp := blockingPrompt{Question: promptQuestion, Reason: tc.reason, Left: "1:00"}
+			checkPromptAdvice(t, promptNoticeText("eng1", bp), tc.want)
+		})
+	}
+}
+
+func TestPromptNotice_RmWithoutAReasonLeavesTheAnswerToTheOperator(t *testing.T) {
+	rows := lvxwFixture(t, "haiku6if_prompt_rm_early_w80.txt")
+	rows = slices.DeleteFunc(rows, func(r string) bool {
+		return strings.HasPrefix(strings.TrimSpace(r), "│")
+	})
+	bp, ok := parseBlockingPrompt(rows)
+	if !ok || bp.Reason != "" || !strings.Contains(strings.Join(rows, " "), "rm -rf") {
+		t.Fatalf("want an open rm prompt with no reason, got %+v, open=%v", bp, ok)
+	}
+	want := "eng1 is at a prompt it cannot pass alone: Do you want to proceed? Claude Code blocks it in 1:57. " + operatorAdvice
+	if line := promptNoticeText("eng1", bp); line != want {
+		t.Fatalf("notice %q, want %q", line, want)
+	}
+}
 
 // A shape the parser does not know sends nothing, never half a notice: the
 // same real screen with the countdown's words changed, or the question
@@ -122,21 +178,45 @@ func noticeTUI(t *testing.T) (*TUI, *Pane, *lineRecorder) {
 	return newTestTUI(eng1, testPane("super")), eng1, r
 }
 
-// One line to super, with the agent, the question, the reason, the time
-// left and the two things super can do, once the prompt has stayed on
-// screen for the grace.
+// Replay the captures through the emulator and normal maintenance tick.
+// Record the line at dispatch and every byte that reaches the blocked pane.
 func TestPromptNotice_SuperGetsOneLine(t *testing.T) {
-	tui, eng1, r := noticeTUI(t)
-	t0 := time.Unix(1_000_000, 0)
-	observe(eng1, true, t0, t)
-	tui.sendPromptNotices()
-	observe(eng1, true, t0.Add(promptNoticeGrace), t)
-	tui.sendPromptNotices()
-	got := r.waitFor(1)
-	want := "super|initech|[from initech] eng1 is at a prompt it cannot pass alone: Do you want to proceed? Its screen gives the reason: \"" + rmReason +
-		"\". Claude Code blocks it in 1:57. Answer it: initech keystroke eng1 y (or n), or tell eng1 to rewrite the command."
-	if len(got) != 1 || got[0] != want {
-		t.Fatalf("lines %q\nwant %q", got, want)
+	for _, c := range deletePromptCaptures() {
+		t.Run(c.file, func(t *testing.T) {
+			rows := lvxwFixture(t, c.file)
+			synctest.Test(t, func(t *testing.T) {
+				eng1, _, typed := r0q9Pane(t, "eng1")
+				eng1.attn = &attentionSignal{}
+				eng1.agentType = "claude-code"
+				eng1.emu.Resize(c.cols, len(rows)+2)
+				lvxwPaint(eng1, rows)
+				r := recordInitechLines(t)
+				tui := newTestTUI(eng1, testPane("super"))
+				t0 := time.Now()
+				tui.modalMaintenance(t0)
+				synctest.Wait()
+				if got := r.all(); len(got) != 0 {
+					t.Fatalf("notice before the grace: %q", got)
+				}
+				tui.modalMaintenance(t0.Add(promptNoticeGrace))
+				synctest.Wait()
+				want := "super|initech|[from initech] eng1 is at a prompt it cannot pass alone: Do you want to proceed? Its screen gives the reason: \"" + rmReason +
+					"\". Claude Code blocks it in " + c.left + ". " + deleteAdvice
+				got := r.all()
+				if len(got) != 1 || got[0] != want {
+					t.Fatalf("lines %q\nwant %q", got, want)
+				}
+				t.Log(got[0])
+				tui.modalMaintenance(t0.Add(2 * promptNoticeGrace))
+				synctest.Wait()
+				if got := r.all(); len(got) != 1 {
+					t.Errorf("same open prompt sent %d lines", len(got))
+				}
+				if got := typed(); got != "" {
+					t.Errorf("blocked pane received %q", got)
+				}
+			})
+		})
 	}
 }
 
