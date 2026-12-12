@@ -8,6 +8,7 @@ package tui
 // What each kind reads, and how often:
 //
 //	bead_status    the bead poll's status and updated_at, every poll (no new bd call)
+//	bead_stale     the panel's family moves and stale window, every poll
 //	bead_comment   bd comments for that bead, only when its comment_count rose,
 //	               one read per bead per pass for every watch on it
 //	deadline       nothing; it fires at its deadline
@@ -62,6 +63,8 @@ type World interface {
 	Bead(id string) (bdBead, bool)
 	// BeadsReadAt is when the newest answered poll read the beads.
 	BeadsReadAt() time.Time
+	// StaleBeads is the rig panel's stale list, with crossing times.
+	StaleBeads() []staleBead
 	Comments(id string) ([]progress.Comment, bool)
 	// CommentsReadAt is when a bead's comments were last read; zero if never.
 	CommentsReadAt(id string) time.Time
@@ -90,16 +93,16 @@ type Checker interface {
 	Kind() watch.Kind
 	// Validate refuses a watch at set, with the line the setter reads.
 	Validate(params map[string]string, owner string, w World) error
-	// Key names the shared check: watches with one Key and one set time are
-	// judged once.
-	Key(params map[string]string) string
-	Judge(params map[string]string, set time.Time, w World) Verdict
+	// Key names the shared check. The scope can depend on the owner.
+	Key(watch.Watch) string
+	Judge(watch.Watch, World) Verdict
 }
 
 // watchCheckers is the fixed registry. Later kinds (idle, outside checks)
 // are added here and to World, never as free-form commands.
 var watchCheckers = map[watch.Kind]Checker{
 	watch.KindBeadStatus:    beadStatusCheck{},
+	watch.KindBeadStale:     beadStaleCheck{},
 	watch.KindBeadComment:   beadCommentCheck{},
 	watch.KindDeadline:      deadlineCheck{},
 	watch.KindSendDelivered: sendCheck{kind: watch.KindSendDelivered},
@@ -172,7 +175,8 @@ func (beadStatusCheck) Validate(p map[string]string, _ string, w World) error {
 	return nil
 }
 
-func (beadStatusCheck) Key(p map[string]string) string {
+func (beadStatusCheck) Key(wt watch.Watch) string {
+	p := wt.Params
 	return "bead_status|" + p["bead"] + "|" + p["status"]
 }
 
@@ -182,7 +186,8 @@ func (beadStatusCheck) Key(p map[string]string) string {
 // is a status no poll saw before the deadline (window 1 or bd down) and an
 // edit after it: that watch ends MISSED though the bead reached it in time,
 // since bd keeps no status-change time.
-func (beadStatusCheck) Judge(p map[string]string, _ time.Time, w World) Verdict {
+func (beadStatusCheck) Judge(wt watch.Watch, w World) Verdict {
+	p := wt.Params
 	var read time.Time
 	if w.BeadsKnown() {
 		read = w.BeadsReadAt()
@@ -220,11 +225,13 @@ func (beadCommentCheck) Validate(p map[string]string, owner string, w World) err
 	return validBead(p["bead"], w)
 }
 
-func (beadCommentCheck) Key(p map[string]string) string {
+func (beadCommentCheck) Key(wt watch.Watch) string {
+	p := wt.Params
 	return "bead_comment|" + p["bead"] + "|" + p["author"]
 }
 
-func (beadCommentCheck) Judge(p map[string]string, set time.Time, w World) Verdict {
+func (beadCommentCheck) Judge(wt watch.Watch, w World) Verdict {
+	p := wt.Params
 	cs, ok := w.Comments(p["bead"])
 	read := w.CommentsReadAt(p["bead"])
 	if !ok {
@@ -232,7 +239,7 @@ func (beadCommentCheck) Judge(p map[string]string, set time.Time, w World) Verdi
 	}
 	var first time.Time
 	for _, c := range cs {
-		if c.Author == p["author"] && c.CreatedAt.After(set) && (first.IsZero() || c.CreatedAt.Before(first)) {
+		if c.Author == p["author"] && c.CreatedAt.After(wt.Set) && (first.IsZero() || c.CreatedAt.Before(first)) {
 			first = c.CreatedAt
 		}
 	}
@@ -251,9 +258,9 @@ func (deadlineCheck) Validate(p map[string]string, _ string, _ World) error {
 	return needParams(p)
 }
 
-func (deadlineCheck) Key(map[string]string) string { return "deadline" }
+func (deadlineCheck) Key(watch.Watch) string { return "deadline" }
 
-func (deadlineCheck) Judge(map[string]string, time.Time, World) Verdict { return Verdict{} }
+func (deadlineCheck) Judge(watch.Watch, World) Verdict { return Verdict{} }
 
 // send_delivered and send_held: the owner's own held send to another agent.
 type sendCheck struct{ kind watch.Kind }
@@ -297,7 +304,8 @@ func (c sendCheck) Validate(p map[string]string, owner string, w World) error {
 	return nil
 }
 
-func (c sendCheck) Key(p map[string]string) string {
+func (c sendCheck) Key(wt watch.Watch) string {
+	p := wt.Params
 	k := string(c.kind) + "|" + p["pane"] + "|" + p["receipt"]
 	if c.kind == watch.KindSendHeld {
 		k += "|" + p["for"]
@@ -305,9 +313,9 @@ func (c sendCheck) Key(p map[string]string) string {
 	return k
 }
 
-func (c sendCheck) Judge(p map[string]string, _ time.Time, w World) Verdict {
+func (c sendCheck) Judge(wt watch.Watch, w World) Verdict {
 	// Receipts are held in memory, so they are read now.
-	v := c.judge(p, w)
+	v := c.judge(wt.Params, w)
 	v.ReadAt = w.Now()
 	return v
 }
@@ -362,7 +370,8 @@ type watchEnder interface {
 // left as it is. toSuper, if set, is told the id of a watch that ended
 // because initech dropped its send, or because nothing could be read for
 // watchUnreadBound past its deadline. The pass has one clock: w.Now().
-func judgeWatches(s watchEnder, w World, toSuper func(id string)) {
+// A true return asks the poll to finish judging after the panel's reads.
+func judgeWatches(s watchEnder, w World, toSuper func(id string)) (afterMoves bool) {
 	now := w.Now()
 	seen := map[string]Verdict{}
 	for _, wt := range s.Snapshot(now) {
@@ -379,13 +388,15 @@ func judgeWatches(s watchEnder, w World, toSuper func(id string)) {
 			}
 			continue
 		}
-		key := c.Key(wt.Params) + "@" + wt.Set.UTC().Format(time.RFC3339Nano)
+		key := c.Key(wt) + "@" + wt.Set.UTC().Format(time.RFC3339Nano)
 		v, done := seen[key]
 		if !done {
-			v = c.Judge(wt.Params, wt.Set, w)
+			v = c.Judge(wt, w)
 			seen[key] = v
 		}
 		switch {
+		case wt.Kind == watch.KindBeadStale && v.Unknown && !w.BeadsReadAt().Before(w.Now()):
+			afterMoves = true
 		case v.Never:
 			endWatch(s, wt.ID, watch.Missed, v.Detail, now, now)
 			if v.TellSuper && toSuper != nil {
@@ -393,6 +404,8 @@ func judgeWatches(s watchEnder, w World, toSuper func(id string)) {
 			}
 		case v.True && !v.At.After(wt.Deadline):
 			endWatch(s, wt.ID, watch.Fired, v.Detail, v.At, now)
+		case wt.Kind == watch.KindBeadStale && !v.ReadAt.Before(wt.Deadline):
+			endWatch(s, wt.ID, watch.Missed, watch.NothingStaleDetail, wt.Deadline, now)
 		case now.After(wt.Deadline) && !v.ReadAt.Before(wt.Deadline):
 			d := "its deadline passed"
 			if v.Unknown && v.Detail != "" {
@@ -412,6 +425,7 @@ func judgeWatches(s watchEnder, w World, toSuper func(id string)) {
 			}
 		}
 	}
+	return afterMoves
 }
 
 // endWatch ends one watch; a refusal (it ended already) is logged, never
@@ -495,8 +509,9 @@ func (t *TUI) noteWatchBeads(beads []bdBead, answered bool, now time.Time) {
 // passWorld is the World a pass and a set read: the newest bead poll, the
 // comments read for the comment watches, and the receipts.
 type passWorld struct {
-	t   *TUI
-	now time.Time
+	t     *TUI
+	now   time.Time
+	stale []staleBead
 }
 
 func (w passWorld) Now() time.Time   { return w.now }
@@ -522,7 +537,7 @@ func (w passWorld) Comments(id string) ([]progress.Comment, bool) {
 func (w passWorld) Receipt(pane, id string) ReceiptState { return watchReceipt(w.t, pane, id) }
 
 // watchWorld is the World for a pass or a set at now. Main goroutine.
-func (t *TUI) watchWorld(now time.Time) World { return passWorld{t: t, now: now} }
+func (t *TUI) watchWorld(now time.Time) World { return &passWorld{t: t, now: now} }
 
 // validateWatch refuses a watch of kind with params for owner, at set, with
 // the line the setter reads. Main goroutine.
@@ -539,7 +554,7 @@ func (t *TUI) validateWatch(kind watch.Kind, params map[string]string, owner str
 // from the main goroutine.
 func (t *TUI) watchValidate(kind watch.Kind, params map[string]string, owner string) error {
 	var err error
-	if !t.runOnMain(func() { err = t.validateWatch(kind, params, owner, time.Now()) }) {
+	if !t.runOnMain(func() { err = t.validateWatch(kind, params, owner, watchHandlerNow()) }) {
 		return fmt.Errorf("TUI shutting down")
 	}
 	return err
@@ -570,14 +585,15 @@ func (t *TUI) watchCommentBeads(now time.Time) map[string]bool {
 // judgeWatchPass judges window 1's waiting watches against the newest
 // World. It runs before watchesTick, so an ending is written in the same
 // tick. A window without a store does nothing. Main goroutine.
-func (t *TUI) judgeWatchPass(now time.Time) {
+func (t *TUI) judgeWatchPass(now time.Time) bool {
 	if t.watches == nil {
-		return
+		return false
 	}
 	// Super hears of a miss from delivery's MISSED rule, the one source
 	// (ini-kbpo), so the judge's hook is not wired.
-	judgeWatches(t.watches, t.watchWorld(now), nil)
+	afterMoves := judgeWatches(t.watches, t.watchWorld(now), nil)
 	t.deliverWatches(now)
+	return afterMoves
 }
 
 // armWatchTimer sets the one timer at the nearest waiting deadline after

@@ -33,6 +33,15 @@ type panelBead struct {
 	LastMoved  time.Time
 }
 
+// staleAt is the crossing the title row and stale watches share. A zero
+// result means the bead has no known crossing as of this snapshot.
+func (b panelBead) staleAt(now time.Time, window time.Duration) time.Time {
+	if b.Status != "in_progress" || b.LastMoved.IsZero() || now.Sub(b.LastMoved) < window {
+		return time.Time{}
+	}
+	return b.LastMoved.Add(window)
+}
+
 // panelAgent is one agent as the panel reads it. Since is when it entered
 // its current state; zero when not known (a remote agent).
 type panelAgent struct {
@@ -83,7 +92,7 @@ func panelTitleOf(beads []panelBead, agents []panelAgent, now time.Time, window 
 			nelson = append(nelson, b.ID)
 		case b.Status == "blocked":
 			blocked = append(blocked, b.ID)
-		case b.Status == "in_progress" && !b.LastMoved.IsZero() && now.Sub(b.LastMoved) >= window:
+		case !b.staleAt(now, window).IsZero():
 			stale = append(stale, b.ID)
 		}
 	}

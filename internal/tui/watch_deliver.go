@@ -26,8 +26,7 @@ import (
 //   - handed, its line gone from held mail with no drop recorded: it reads
 //     delivered and is never handed again (stop after typing).
 
-// watchWithdrawnSuffix ends 2B's detail for a send its owner withdrew: the
-// one MISSED ending that does not tell the owner's super (pm, ini-20r2).
+// watchWithdrawnSuffix ends 2B's detail for a send its owner withdrew.
 const watchWithdrawnSuffix = " was withdrawn"
 
 // watchReadyKey is the readiness waiter a STARTING watch line registers.
@@ -35,6 +34,9 @@ const watchReadyKey = "watch-line"
 
 // watchLineText is one ending's line in its owner's message.
 func watchLineText(w watch.Watch) string {
+	if w.NothingStale() {
+		return fmt.Sprintf("[from initech] watch %s ended: %s by %s", w.ID, w.Detail, w.Deadline.Local().Format("15:04"))
+	}
 	state := "FIRED"
 	if w.State == watch.Missed {
 		state = "MISSED"
@@ -217,12 +219,12 @@ func (t *TUI) markHandedAndRelease(p *Pane, ids []string, receipt string, now ti
 }
 
 // tellSuperOfMisses tells the owner's super once of each MISSED ending, but
-// not of a send its owner withdrew, nor when the owner is super itself or
+// not of a quiet stale watch or a withdrawn send, nor when the owner is super or
 // the line already went to super. The mark is written before the line, so a
 // restart never tells it twice.
 func (t *TUI) tellSuperOfMisses(now time.Time) {
 	for _, w := range t.watches.Snapshot(now) {
-		if w.State != watch.Missed || w.Delivery.SuperToldMissed || w.Delivery.ToSuper ||
+		if w.State != watch.Missed || w.NothingStale() || w.Delivery.SuperToldMissed || w.Delivery.ToSuper ||
 			w.Owner == superPaneName || strings.HasSuffix(w.Detail, watchWithdrawnSuffix) {
 			continue
 		}

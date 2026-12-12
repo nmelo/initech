@@ -83,6 +83,7 @@ func runWatch(t *testing.T, args ...string) (string, error, int) {
 	watchTo, watchReceipt, watchHeldFor = "", "", ""
 	watchWhy, watchUntil = "", ""
 	watchDelivered, watchHoldIfAsleep, watchAll = false, false, false
+	watchMine, watchStale = false, false
 	for _, c := range watchCmd.Commands() {
 		c.Flags().VisitAll(func(fl *pflag.Flag) { fl.Changed = false })
 	}
@@ -134,6 +135,8 @@ func TestWatchSet_EachCondition_IsItsKindAndParams_AndPrintsTheID(t *testing.T) 
 	}{
 		{[]string{"--bead", "ini-abc", "--status", "ready_for_qa"}, watch.KindBeadStatus, map[string]string{"bead": "ini-abc", "status": "ready_for_qa"}},
 		{[]string{"--bead", "ini-abc", "--comment-by", "lead1"}, watch.KindBeadComment, map[string]string{"bead": "ini-abc", "author": "lead1"}},
+		{[]string{"--bead", "a", "--stale"}, "bead_stale", map[string]string{"bead": "a"}},
+		{[]string{"--mine", "--stale"}, "bead_stale", map[string]string{"mine": "true"}},
 		{nil, watch.KindDeadline, nil},
 		{[]string{"--to", "eng1", "--receipt", "r7", "--delivered"}, watch.KindSendDelivered, map[string]string{"pane": "eng1", "receipt": "r7"}},
 		{[]string{"--to", "eng1", "--receipt", "r7", "--held-for", "15m"}, watch.KindSendHeld, map[string]string{"pane": "eng1", "receipt": "r7", "for": "15m0s"}},
@@ -193,6 +196,12 @@ func TestWatchSet_Refusals_ExitOne_OneLine_NothingSent(t *testing.T) {
 		"a deadline that is not one":    {"--why", "w", "--until", "soon"},
 		"two conditions":                {"--why", "w", "--until", "1h", "--bead", "ini-a", "--status", "closed", "--to", "eng1", "--receipt", "r1", "--delivered"},
 		"--status without --bead":       {"--why", "w", "--until", "1h", "--status", "closed"},
+		"--stale alone":                 {"--why", "w", "--until", "1h", "--stale"},
+		"--mine alone":                  {"--why", "w", "--until", "1h", "--mine"},
+		"--mine and --bead":             {"--why", "w", "--until", "1h", "--mine", "--bead", "a", "--stale"},
+		"--status and --stale":          {"--why", "w", "--until", "1h", "--bead", "a", "--status", "closed", "--stale"},
+		"--comment and --stale":         {"--why", "w", "--until", "1h", "--bead", "a", "--comment-by", "eng2", "--stale"},
+		"--mine with send":              {"--why", "w", "--until", "1h", "--mine", "--stale", "--to", "eng1", "--receipt", "r1", "--delivered"},
 		"--bead alone":                  {"--why", "w", "--until", "1h", "--bead", "ini-a"},
 		"--bead with both":              {"--why", "w", "--until", "1h", "--bead", "ini-a", "--status", "closed", "--comment-by", "lead1"},
 		"--to alone":                    {"--why", "w", "--until", "1h", "--to", "eng1", "--delivered"},
@@ -361,5 +370,18 @@ func TestWatch_UnderServe_IsExit1_AndClearStaysSilent(t *testing.T) {
 	rootCmd.SetArgs(nil)
 	if err != nil || strings.Contains(out.String(), "kept") {
 		t.Errorf("clear under serve: err %v, out %q", err, out.String())
+	}
+}
+
+func TestWatchStaleList(t *testing.T) {
+	var out bytes.Buffer
+	rows := []tui.WatchListing{
+		{Watch: watch.Watch{ID: "w1", Kind: "bead_stale", Params: map[string]string{"bead": "a"}, State: watch.Waiting}},
+		{Watch: watch.Watch{ID: "w2", Kind: "bead_stale", Params: map[string]string{"mine": "true"}, State: watch.Missed, Detail: "no watched bead turned stale"}},
+	}
+	printWatchList(&out, rows, false, watchClock)
+	if !strings.Contains(out.String(), "a turns stale") || !strings.Contains(out.String(), "one of my beads turns stale") ||
+		!strings.Contains(out.String(), "ended, nothing stale") || strings.Contains(out.String(), "missed") {
+		t.Fatalf("list: %s", out.String())
 	}
 }

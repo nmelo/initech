@@ -171,6 +171,7 @@ func (t *TUI) pollBeadsOnce(now time.Time) {
 		comments = readWatchComments(t.projectRoot, watched, beads, prev, now)
 	}
 	var due []paceCandidate
+	var afterMoves bool
 	t.runOnMain(func() {
 		if answered {
 			t.notePaceComments(beads, now)
@@ -187,11 +188,14 @@ func (t *TUI) pollBeadsOnce(now time.Time) {
 		if answered {
 			t.watchComments = comments
 		}
-		t.judgeWatchPass(now)
+		afterMoves = t.judgeWatchPass(now)
 		t.watchesTick(now)
 		t.armWatchTimer(now)
 	})
 	t.readPaceCrossings(due)
+	if afterMoves && len(due) > 0 {
+		t.runOnMain(func() { t.judgeWatchPass(now) })
+	}
 	if answered {
 		t.judgePaceWaits(beads, now)
 		t.pollKinds(beads, now)

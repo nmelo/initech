@@ -99,6 +99,9 @@ func (t *TUI) handleIPCWatch(conn net.Conn, req IPCRequest) {
 			if err == nil {
 				t.armWatchTimer(now) // 2B: a deadline nearer than the pass's next one
 				t.publishWatchedReceipts(now)
+				if set.Kind == watch.KindBeadStale && set.Params["mine"] == "true" {
+					id += alreadyStale(owner, t.watchWorld(now))
+				}
 			}
 			resp = watchReply(id, err)
 		case "watch_list":

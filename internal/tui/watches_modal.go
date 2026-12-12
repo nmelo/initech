@@ -105,7 +105,11 @@ func buildWatchesView(ws []watch.Watch, world World, starting func(owner string)
 		case watch.Fired:
 			r.mark, r.deadline = '✓', "fired "+watchDur(now.Sub(w.Ended))+" ago"
 		case watch.Missed:
-			r.mark, r.deadline = '!', "missed "+watchDur(now.Sub(w.Ended))+" ago"
+			if w.NothingStale() {
+				r.mark, r.deadline = '✓', w.StateLabel()
+			} else {
+				r.mark, r.deadline = '!', "missed "+watchDur(now.Sub(w.Ended))+" ago"
+			}
 		case watch.Cancelled:
 			r.mark, r.deadline = '×', "cancelled "+watchDur(now.Sub(w.Ended))+" ago"
 		default:
@@ -124,7 +128,7 @@ func buildWatchesView(ws []watch.Watch, world World, starting func(owner string)
 		if w.State == watch.Cancelled || !w.Delivery.Delivered.IsZero() || w.Delivery.ToSuper || w.Delivery.Dropped != "" {
 			v.endedHour++
 		}
-		if w.State == watch.Missed {
+		if r.mark == '!' {
 			v.missed++
 		}
 		v.ended = append(v.ended, r)
@@ -132,15 +136,14 @@ func buildWatchesView(ws []watch.Watch, world World, starting func(owner string)
 	sort.SliceStable(v.waiting, func(i, j int) bool {
 		return v.waiting[i].w.Deadline.Before(v.waiting[j].w.Deadline)
 	})
-	// Missed, then fired, then cancelled, the most recent ending first within
-	// each (AC-O, as the picture shows).
-	rank := map[watch.State]int{watch.Missed: 0, watch.Fired: 1, watch.Cancelled: 2}
+	// A quiet stale watch sorts with the other successful endings.
+	rank := map[rune]int{'!': 0, '✓': 1, '×': 2}
 	sort.SliceStable(v.ended, func(i, j int) bool {
-		a, b := v.ended[i].w, v.ended[j].w
-		if rank[a.State] != rank[b.State] {
-			return rank[a.State] < rank[b.State]
+		a, b := v.ended[i], v.ended[j]
+		if rank[a.mark] != rank[b.mark] {
+			return rank[a.mark] < rank[b.mark]
 		}
-		return a.Ended.After(b.Ended)
+		return a.w.Ended.After(b.w.Ended)
 	})
 	v.nWaiting = len(v.waiting)
 	return v
@@ -196,6 +199,11 @@ func watchWaitsFor(w watch.Watch, world World) []watchSeg {
 		return bead(p["bead"], ": "+p["status"])
 	case watch.KindBeadComment:
 		return bead(p["bead"], ": a comment by "+p["author"])
+	case watch.KindBeadStale:
+		if p["mine"] == "true" {
+			return []watchSeg{{text: "one of " + w.Owner + "'s beads turns stale"}}
+		}
+		return bead(p["bead"], " turns stale")
 	case watch.KindDeadline:
 		return []watchSeg{{text: "a time only"}}
 	case watch.KindSendDelivered:
@@ -786,7 +794,7 @@ func (t *TUI) drawWatchCells(fill func(x, y, w int, st tcell.Style), put func(x,
 		pad := 1
 		w := cols[c] - pad
 		text := cell
-		ended := r.w.State == watch.Fired || r.w.State == watch.Cancelled
+		ended := r.mark == '✓' || r.mark == '×'
 		switch {
 		case selected:
 			text = cell.Foreground(wmSelFg) // as top draws its selected row
@@ -799,12 +807,12 @@ func (t *TUI) drawWatchCells(fill func(x, y, w int, st tcell.Style), put func(x,
 		case none || r.mark == 0:
 		case c == wcMark:
 			mk := cell.Foreground(wmWarn)
-			switch r.w.State {
-			case watch.Fired:
+			switch r.mark {
+			case '✓':
 				mk = cell.Foreground(wmOK)
-			case watch.Missed:
+			case '!':
 				mk = cell.Foreground(wmBad)
-			case watch.Cancelled:
+			case '×':
 				mk = cell.Foreground(wmDim)
 			}
 			put(cx+pad, y, w, string(r.mark), mk)
@@ -835,7 +843,7 @@ func (t *TUI) drawWatchCells(fill func(x, y, w int, st tcell.Style), put func(x,
 			put(cx+pad, y, w, clip(r.age, w), cell.Foreground(wmDim))
 		case c == wcDeadline:
 			st := text
-			if r.w.State == watch.Missed {
+			if r.mark == '!' {
 				st = cell.Foreground(wmBad)
 			}
 			put(cx+pad, y, w, clip(r.deadline, w), st)
@@ -850,15 +858,17 @@ func (t *TUI) drawWatchCells(fill func(x, y, w int, st tcell.Style), put func(x,
 func watchDetailLines(r watchRow, now time.Time) []string {
 	w := r.w
 	ls := []string{
-		fmt.Sprintf("%s · set by %s · %s", w.ID, w.Owner, w.State),
+		fmt.Sprintf("%s · set by %s · %s", w.ID, w.Owner, w.StateLabel()),
 		"waits for: " + watchSegsText(r.waitsFor),
 		"why: " + w.Why,
 		fmt.Sprintf("set: %s (%s ago)", w.Set.In(now.Location()).Format("Jan 2 3:04 PM"), watchDur(now.Sub(w.Set))),
 		"deadline: " + w.Deadline.In(now.Location()).Format("Jan 2 3:04 PM"),
 	}
 	if w.State != watch.Waiting {
-		ended := fmt.Sprintf("ended: %s %s ago", w.State, watchDur(now.Sub(w.Ended)))
-		if w.Detail != "" {
+		ended := fmt.Sprintf("ended: %s %s ago", w.StateLabel(), watchDur(now.Sub(w.Ended)))
+		if w.NothingStale() {
+			ended = w.StateLabel() + " · " + watchDur(now.Sub(w.Ended)) + " ago"
+		} else if w.Detail != "" {
 			ended += " (" + w.Detail + ")"
 		}
 		ls = append(ls, ended)

@@ -11,7 +11,7 @@ import (
 // every watch already in a rig's file. Pinned by value.
 func TestKindsAndStates_AreTheStoredWords(t *testing.T) {
 	for got, want := range map[Kind]string{KindBeadStatus: "bead_status", KindBeadComment: "bead_comment",
-		KindDeadline: "deadline", KindSendDelivered: "send_delivered", KindSendHeld: "send_held"} {
+		KindBeadStale: "bead_stale", KindDeadline: "deadline", KindSendDelivered: "send_delivered", KindSendHeld: "send_held"} {
 		if string(got) != want {
 			t.Errorf("kind %q, want %q", got, want)
 		}

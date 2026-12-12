@@ -111,7 +111,7 @@ func watchKey(w watch.Watch) string {
 		return "deadline|" + w.ID
 	}
 	if c, ok := watchCheckers[w.Kind]; ok {
-		return string(w.Kind) + "|" + c.Key(w.Params)
+		return string(w.Kind) + "|" + c.Key(w)
 	}
 	keys := make([]string, 0, len(w.Params))
 	for k := range w.Params {

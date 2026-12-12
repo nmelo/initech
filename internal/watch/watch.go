@@ -11,14 +11,32 @@ import "time"
 // kept and listed, and never judged.
 type Kind string
 
-// The kinds of the first build.
+// The conditions this build knows.
 const (
 	KindBeadStatus    Kind = "bead_status"
 	KindBeadComment   Kind = "bead_comment"
+	KindBeadStale     Kind = "bead_stale"
 	KindDeadline      Kind = "deadline"
 	KindSendDelivered Kind = "send_delivered"
 	KindSendHeld      Kind = "send_held"
 )
+
+// NothingStaleDetail distinguishes an answered, quiet deadline from a
+// failed read without adding a fifth state to the watch file.
+const NothingStaleDetail = "no watched bead turned stale"
+
+// NothingStale reports a stale watch that ended with a fresh, quiet poll.
+func (w Watch) NothingStale() bool {
+	return w.Kind == KindBeadStale && w.State == Missed && w.Detail == NothingStaleDetail
+}
+
+// StateLabel is the ending or waiting state shown by list and the window.
+func (w Watch) StateLabel() string {
+	if w.NothingStale() {
+		return "ended, nothing stale"
+	}
+	return string(w.State)
+}
 
 // State is where a watch is: waiting, or one of its three endings.
 type State string

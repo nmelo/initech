@@ -295,7 +295,7 @@ func TestWithheldQuietDeadlineOutsideReceiptAndFailedSuper(t *testing.T) {
 			t.Errorf("missing reason or receipt in log: %+v, %s", r, logs.String())
 		}
 		check := sendCheck{kind: watch.KindSendDelivered}
-		result := check.Judge(map[string]string{"pane": p.name, "receipt": id}, time.Time{}, u.watchWorld(time.Now()))
+		result := check.Judge(watch.Watch{Params: map[string]string{"pane": p.name, "receipt": id}}, u.watchWorld(time.Now()))
 		if result.True || !result.Never || !strings.Contains(result.Detail, r.Why) {
 			t.Fatalf("watch misreported missing Enter: %+v", result)
 		}
@@ -456,7 +456,7 @@ func TestWithheldDrainKeepsSenderAndReceipt(t *testing.T) {
 		if err := check.Validate(args, "eng5", world); err != nil {
 			t.Fatalf("sender cannot watch the original receipt: %v", err)
 		}
-		if verdict := check.Judge(args, time.Time{}, world); verdict.True || verdict.Never || verdict.Unknown {
+		if verdict := check.Judge(watch.Watch{Params: args}, world); verdict.True || verdict.Never || verdict.Unknown {
 			t.Fatalf("watch did not wait for Enter: %+v", verdict)
 		}
 		repaintReports(events)
@@ -466,7 +466,7 @@ func TestWithheldDrainKeepsSenderAndReceipt(t *testing.T) {
 		if len(out) != 1 || out[0].From != "eng5" || !strings.Contains(out[0].ToSender, id) || p.book().state(p.name, id).State != ReceiptTyped {
 			t.Fatalf("sender or receipt lost: %+v", out)
 		}
-		if verdict := check.Judge(args, time.Time{}, world); !verdict.True {
+		if verdict := check.Judge(watch.Watch{Params: args}, world); !verdict.True {
 			t.Fatalf("watch missed the late Enter: %+v", verdict)
 		}
 	})

@@ -29,6 +29,8 @@ list every watch; nobody cancels another agent's watch.
 
   initech watch set --bead ini-abc --status ready_for_qa --why '<line>' --until 2h
   initech watch set --bead ini-abc --comment-by lead1 --why '<line>' --until 16:00
+  initech watch set --bead <id> --stale --why 'check progress' --until 2h
+  initech watch set --mine --stale --why 'check my work' --until 2h
   initech watch set --to eng1 --receipt r7 --delivered --why '<line>' --until 30m
   initech watch set --to eng1 --receipt r7 --held-for 15m --why '<line>' --until 1h
   initech watch set --why '<line>' --until 12:00          A plain deadline
@@ -44,6 +46,7 @@ var (
 	watchTo, watchReceipt, watchHeldFor         string
 	watchWhy, watchUntil                        string
 	watchDelivered, watchHoldIfAsleep, watchAll bool
+	watchMine, watchStale                       bool
 )
 
 // watchNow is the clock watch set resolves --until against; tests set it.
@@ -55,6 +58,9 @@ var watchSetCmd = &cobra.Command{
 	Long: `Sets a watch and prints its id. One condition, or none for a plain deadline:
   --bead <id> --status <status>      the bead reaches that status (one bd knows)
   --bead <id> --comment-by <agent>   a comment on the bead by that author
+  --bead <id> --stale                the bead turns stale on the rig panel
+  --mine --stale                     any bead assigned to you turns stale,
+                                     including assignments you take later
   --to <agent> --receipt <id> --delivered
                                      your held send to that agent is delivered
   --to <agent> --receipt <id> --held-for <duration>
@@ -65,7 +71,11 @@ sense after you have been cleared. --until is the deadline in local time: a
 duration (45m, 2h), a clock time today (14:30; a time already past is refused,
 never moved to tomorrow) or an RFC 3339 time. --hold-if-asleep keeps the line
 until you wake instead of waking you. Run it from your agent's pane: the
-watch's owner is the pane that runs the command.`,
+watch's owner is the pane that runs the command.
+
+--mine uses one slot and lists any beads already stale after the watch ID.
+The first poll with new stale beads names them together and ends the watch.
+If nothing turns stale by the deadline, only you get the quiet ending.`,
 	Args: cobra.NoArgs,
 	RunE: runWatchSet,
 }
@@ -87,6 +97,8 @@ var watchCancelCmd = &cobra.Command{
 func init() {
 	f := watchSetCmd.Flags()
 	f.StringVar(&watchBead, "bead", "", "The bead the condition is about")
+	f.BoolVar(&watchMine, "mine", false, "With --stale, watch beads assigned to you")
+	f.BoolVar(&watchStale, "stale", false, "With --bead or --mine, fire when a bead turns stale on the rig panel")
 	f.StringVar(&watchStatus, "status", "", "With --bead: fire when the bead reaches this status")
 	f.StringVar(&watchCommentBy, "comment-by", "", "With --bead: fire on a comment by this author")
 	f.StringVar(&watchTo, "to", "", "With --receipt: the agent your send went to")
@@ -126,17 +138,29 @@ func watchRequest(now time.Time) (tui.WatchSetRequest, error) {
 	}
 	req.Why, req.Deadline, req.HoldIfAsleep = why, deadline, watchHoldIfAsleep
 
-	beadCond := watchBead != "" || watchStatus != "" || watchCommentBy != ""
+	beadCond := watchBead != "" || watchStatus != "" || watchCommentBy != "" || watchMine || watchStale
 	sendCond := watchTo != "" || watchReceipt != "" || watchDelivered || watchHeldFor != ""
 	switch {
 	case beadCond && sendCond:
 		return req, errors.New("one condition per watch: a bead condition or a send condition, not both")
 	case beadCond:
 		switch {
+		case watchMine && !watchStale:
+			return req, errors.New("--mine needs --stale")
+		case watchStale:
+			if watchMine == (watchBead != "") || watchStatus != "" || watchCommentBy != "" {
+				return req, errors.New("use --bead <id> --stale or --mine --stale as the only condition")
+			}
+			req.Kind = watch.KindBeadStale
+			if watchMine {
+				req.Params = map[string]string{"mine": "true"}
+			} else {
+				req.Params = map[string]string{"bead": watchBead}
+			}
 		case watchBead == "":
 			return req, errors.New("--status and --comment-by go with --bead")
 		case (watchStatus == "") == (watchCommentBy == ""):
-			return req, errors.New("--bead takes one of --status or --comment-by")
+			return req, errors.New("--bead takes one of --status, --comment-by or --stale")
 		case watchStatus != "":
 			req.Kind, req.Params = watch.KindBeadStatus, map[string]string{"bead": watchBead, "status": watchStatus}
 		default:
@@ -277,6 +301,11 @@ func watchCondition(w watch.Watch) string {
 		return fmt.Sprintf("%s reaches %s", p["bead"], p["status"])
 	case watch.KindBeadComment:
 		return fmt.Sprintf("a comment on %s by %s", p["bead"], p["author"])
+	case watch.KindBeadStale:
+		if p["mine"] == "true" {
+			return "one of my beads turns stale"
+		}
+		return p["bead"] + " turns stale"
 	case watch.KindDeadline:
 		return "the deadline"
 	case watch.KindSendDelivered:
@@ -305,7 +334,7 @@ func printWatchList(w io.Writer, rows []tui.WatchListing, all bool, now time.Tim
 		if r.Deadline.Local().YearDay() != now.Local().YearDay() || r.Deadline.Year() != now.Year() {
 			deadline = r.Deadline.Local().Format("Jan 2 15:04")
 		}
-		cols = append(cols, string(r.State), "until "+deadline, watchCondition(r.Watch), r.Why)
+		cols = append(cols, r.StateLabel(), "until "+deadline, watchCondition(r.Watch), r.Why)
 		var notes []string
 		if len(r.Sharers) > 0 {
 			notes = append(notes, "shared with "+strings.Join(r.Sharers, ", "))

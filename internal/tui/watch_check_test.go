@@ -20,6 +20,7 @@ type fakeWorld struct {
 	now      time.Time
 	beads    map[string]bdBead
 	known    bool
+	stale    []staleBead
 	comments map[string][]progress.Comment
 	receipts map[string]ReceiptState
 	reads    map[string]int
@@ -33,9 +34,10 @@ func newFakeWorld(now time.Time) *fakeWorld {
 	return &fakeWorld{now: now, beads: map[string]bdBead{}, known: true,
 		comments: map[string][]progress.Comment{}, receipts: map[string]ReceiptState{}, reads: map[string]int{}}
 }
-func (w *fakeWorld) Now() time.Time   { return w.now }
-func (w *fakeWorld) BeadsKnown() bool { return w.known }
-func (w *fakeWorld) HasBeads() bool   { return !w.noBeads }
+func (w *fakeWorld) Now() time.Time          { return w.now }
+func (w *fakeWorld) BeadsKnown() bool        { return w.known }
+func (w *fakeWorld) StaleBeads() []staleBead { return w.stale }
+func (w *fakeWorld) HasBeads() bool          { return !w.noBeads }
 func (w *fakeWorld) BeadsReadAt() time.Time {
 	if w.beadsAt.IsZero() {
 		return w.now
@@ -528,6 +530,11 @@ func TestWatchCheck_BeadKindsAreRefusedInARigWithoutBeads(t *testing.T) {
 	}
 	if err := watchCheckers[watch.KindBeadComment].Validate(map[string]string{"bead": "ini-a", "author": "qa2"}, "eng4", w); err == nil || err.Error() != "this rig has no beads" {
 		t.Fatalf("bead_comment: err %v", err)
+	}
+	for _, params := range []map[string]string{{"bead": "a"}, {"mine": "true"}} {
+		if err := watchCheckers[watch.KindBeadStale].Validate(params, "eng4", w); err == nil || err.Error() != "this rig has no beads" {
+			t.Fatalf("bead_stale %v: err %v", params, err)
+		}
 	}
 }
 
