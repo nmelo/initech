@@ -281,7 +281,7 @@ func TestCensus_TheSendPathReadsThePTYThroughItsSnapshot(t *testing.T) {
 // first write; only the send path's two entries reach it; and sendText, the
 // entry every sender uses, cleans first so its verdict carries the count.
 func TestCensus_EveryMessageIsCleanedBeforeItIsTyped(t *testing.T) {
-	callers := map[string]map[string]bool{"sendPaneTextLocked": {}, "bracketedBody": {}, "Pane.writeBody": {}, "cleanMessage": {}}
+	callers := map[string]map[string]bool{"sendPaneTextLocked": {}, "bracketedBody": {}, "agyPasteBody": {}, "Pane.writeBody": {}, "cleanMessage": {}}
 	var cleanAt, firstWrite token.Pos
 	inventoryCalls(t, func(fn, file string, _ bool, call *ast.CallExpr) {
 		p := selectorPath(call.Fun)
@@ -305,7 +305,8 @@ func TestCensus_EveryMessageIsCleanedBeforeItIsTyped(t *testing.T) {
 		"sendPaneTextLocked": "Pane.deliverClean TUI.injectText",
 		// FlushPaste is the operator's own paste into the focused pane: their
 		// typing at the keyboard, not a message, and not cleaned.
-		"bracketedBody":  "Pane.FlushPaste Pane.deliverClean Pane.typeAgentMessage sendPaneTextLocked",
+		"bracketedBody":  "Pane.FlushPaste Pane.deliverClean Pane.typeAgentMessage agyPasteBody sendPaneTextLocked",
+		"agyPasteBody":   "Pane.typeAgentMessage",
 		"Pane.writeBody": "Pane.deliverClean Pane.typeAgentMessage sendPaneTextLocked",
 	}
 	for callee, w := range want {

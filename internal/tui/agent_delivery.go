@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"crypto/rand"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/clipperhouse/uax29/v2/graphemes"
 )
 
 const (
@@ -138,6 +141,45 @@ func (p *Pane) unknownAgentSend(sent time.Time) SendVerdict {
 	return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: reason}
 }
 
+// Measured on agy 1.5.30. Beyond either limit a paste becomes a numbered
+// placeholder. Its count cannot distinguish our text from another draft.
+const (
+	agy1530PasteRunes = 1000
+	agy1530PasteLines = 15
+)
+
+// A folded paste can sit beside a literal piece. Even an exact match after
+// trimming spaces cannot prove ownership of the text behind that label.
+var agyFoldedDraft = regexp.MustCompile(`\[Pasted text #\d+ (?:\d+ chars|\+\d+ lines)\]`)
+
+// agyPasteBody frames one draft as adjacent literal pastes. Keep them in a
+// single input item so the pane's writer cannot insert a key between them.
+// A single grapheme that cannot fit has no safe split point.
+func agyPasteBody(text string) []byte {
+	var body []byte
+	start, runes, lines := 0, 0, 1
+	g := graphemes.FromString(text)
+	for g.Next() {
+		n := utf8.RuneCountInString(g.Value())
+		if n > agy1530PasteRunes {
+			return nil
+		}
+		newline := strings.HasSuffix(g.Value(), "\n")
+		if runes+n > agy1530PasteRunes || (newline && lines == agy1530PasteLines) {
+			body = append(body, bracketedBody(text[start:g.Start()])...)
+			start, runes, lines = g.Start(), 0, 1
+		}
+		runes += n
+		if newline {
+			lines++
+		}
+	}
+	if start == 0 {
+		return bracketedBody(text)
+	}
+	return append(body, bracketedBody(text[start:])...)
+}
+
 // typeAgentMessage runs with sendMu held. A visible echo permits submission.
 // Grok confirms by clearing that exact draft. Other readers also need
 // evidence of a new turn or a native queue entry.
@@ -149,7 +191,17 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	r := p.agentReader()
 	start := time.Now()
 	keys := p.operatorKeys.Load()
-	wrote := p.writeBody(bracketedBody(text), "agent-bracketed")
+	var body []byte
+	idleAgy := r == agyReader && !before.busy
+	if idleAgy {
+		body = agyPasteBody(text)
+		if body == nil {
+			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("one character exceeds agy's paste limit of %d Unicode code points", agy1530PasteRunes)}
+		}
+	} else {
+		body = bracketedBody(text)
+	}
+	wrote := p.writeBody(body, "agent-bracketed")
 	if wrote != childWritten {
 		if wrote == childNotReached {
 			return SendVerdict{Outcome: DeliveryDeferred, Reason: StuckInputDeferral}
@@ -174,6 +226,9 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	deadline := time.Now().Add(submitConfirmWindow)
 	for {
 		frame := p.readAgentFrame()
+		if idleAgy && agyFoldedDraft.MatchString(frame.draft) {
+			return p.unknownAgentSend(start)
+		}
 		if frame.box && frame.busy == before.busy && !frame.dialog && !p.dialogLatched() && ours(frame) {
 			beforeEnter = frame
 			seenQueued = seenQueued || proofText.queueIndex(r, frame.queued) != -1
