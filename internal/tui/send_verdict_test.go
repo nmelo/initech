@@ -47,14 +47,43 @@ func TestSendVerdict_ABoxThatClearsAnswersDelivered(t *testing.T) {
 	})
 }
 
+// Feed the actual send report into a settled grid. A genuine stall uses
+// the same event type as a failed send and must stay in the same place.
+func checkDeliveryInLogOnly(t *testing.T, events <-chan AgentEvent, prefix string) {
+	t.Helper()
+	reports := repaintReports(events)
+	if len(reports) != 1 || !strings.HasPrefix(reports[0].Detail, prefix) {
+		t.Fatalf("expected one %q report, got %+v", prefix, reports)
+	}
+	ev := reports[0]
+	u, s := ysr2TUI(t, "eng1", "eng2")
+	defer closeTestEmus(u)
+	defer s.Fini()
+	u.handleAgentEvent(AgentEvent{Type: EventAgentStalled, Pane: "eng1", Detail: "no output for 15m"})
+	u.render()
+	w, h := s.Size()
+	if !strings.Contains(readScreenRect(s, 0, h-2, w, 1), "[eng1] no output for 15m") {
+		t.Fatal("the stall warning was not visible before the send report")
+	}
+	before := ysr2Cells(s)
+	u.handleAgentEvent(ev)
+	u.render()
+	if ysr2Cells(s) != before {
+		t.Errorf("send changed the grid or notices:\n%s", readScreenRect(s, 0, h-4, w, 4))
+	}
+	if len(u.eventLog) != 2 || u.eventLog[1] != ev {
+		t.Errorf("event log lost the send report: %+v", u.eventLog)
+	}
+}
+
 // Criterion 1: our text still in the box after the one resend answers not
-// delivered, as an error, naming the agent and the toast's reason.
+// delivered, as an error, naming the agent and the reason.
 func TestSendVerdict_TextKeptThroughTheRetryAnswersNotDelivered(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		nma5Window(t, 300*time.Millisecond)
 		f := &pkinFake{body: nma5Body, after: "❯ ", takes: func(int) bool { return false }}
-		tui, _ := v69Rig(t, f)
-		resp := v69Send(t, tui, "eng2", nma5Body, true)
+		p, events := pkinSendRig(t, f)
+		resp := v69Send(t, newTestTUI(p), "eng2", nma5Body, true)
 		want := "not delivered to eng2: Enter not taken twice; the text is still in the composer"
 		if resp.OK || resp.Error != want || resp.Delivery != DeliveryNotDelivered {
 			t.Fatalf("reply %+v, want error %q", resp, want)
@@ -62,6 +91,7 @@ func TestSendVerdict_TextKeptThroughTheRetryAnswersNotDelivered(t *testing.T) {
 		if n := f.enters.Load(); n != 2 {
 			t.Fatalf("sent %d Enters, want 2: the retry is unchanged", n)
 		}
+		checkDeliveryInLogOnly(t, events, "NOT delivered (")
 	})
 }
 
@@ -93,16 +123,18 @@ func TestSendVerdict_AWithheldSubmitAnswersCouldNotConfirm(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		nma5Window(t, 300*time.Millisecond)
 		f := &pkinFake{body: nma5Body, shows: "❯ ", after: "❯ ", takes: func(int) bool { return true }}
-		tui, p := v69Rig(t, f)
-		resp := v69Send(t, tui, "eng2", nma5Body, true)
+		p, events := pkinSendRig(t, f)
+		resp := v69Send(t, newTestTUI(p), "eng2", nma5Body, true)
 		words, id := SplitReceipt(resp.Data)
-		if !resp.OK || resp.Delivery != DeliveryUnconfirmed || words != withheldVerdictReason || id == "" || p.book().state(p.name, id).State != ReceiptHeld {
+		const reason = "submit withheld, awaiting composer repaint"
+		if !resp.OK || resp.Delivery != DeliveryUnconfirmed || words != reason || id == "" || p.book().state(p.name, id).State != ReceiptHeld {
 			t.Fatalf("reply %+v, want OK, unconfirmed, the withheld reason", resp)
 		}
 		if n := f.enters.Load(); n != 0 {
 			t.Fatalf("sent %d Enters, want none: the belt withholds", n)
 		}
 		p.clearPendingSubmit()
+		checkDeliveryInLogOnly(t, events, reason+" (receipt "+id+")")
 	})
 }
 

@@ -304,13 +304,13 @@ func TestWithheldQuietDeadlineOutsideReceiptAndFailedSuper(t *testing.T) {
 		if len(lines.all()) != 0 {
 			t.Fatal("the notice looped into the failed pane")
 		}
-		for _, n := range u.notifications {
-			if n.event.Pane == "" && n.event.Detail == got[0].ToSender && id != "" &&
-				strings.Contains(n.event.Detail, id) && strings.Contains(n.event.Detail, "not submitted") {
-				return
-			}
+		if len(u.notifications) != 0 || len(u.eventLog) != 1 || u.eventLog[0] != got[0] {
+			t.Fatalf("want one logged outcome and no operator notice, got log %+v, notices %+v", u.eventLog, u.notifications)
 		}
-		t.Fatalf("no operator notice for %q: %+v", id, u.notifications)
+		if !strings.Contains(got[0].Detail, id) || !strings.HasPrefix(got[0].Detail, notSubmittedPrefix) ||
+			!strings.Contains(got[0].ToSender, id) || !strings.Contains(got[0].ToSender, "not submitted") {
+			t.Fatalf("missing not-submitted outcome for %q: %+v", id, got[0])
+		}
 	})
 }
 

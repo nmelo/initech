@@ -822,10 +822,7 @@ func (t *TUI) renderNotifications() {
 	if t.identityLineVisible() {
 		baseY-- // Keep viewer toasts above the identity line while it is shown (ini-1klk, ini-evdn).
 	}
-	maxW := 50
-	if maxW > sw-2 {
-		maxW = sw - 2
-	}
+	maxW := min(50, sw-2)
 
 	for i := len(t.notifications) - 1; i >= 0; i-- {
 		n := t.notifications[i]
@@ -843,16 +840,8 @@ func (t *TUI) renderNotifications() {
 			text = fmt.Sprintf("[%s] %s", n.event.Pane, n.event.Detail)
 		}
 		runes := []rune(text)
-		noticeW := maxW
-		if strings.HasPrefix(n.event.Detail, notSubmittedPrefix) ||
-			strings.HasPrefix(n.event.Detail, undeliveredSubmitPrefix) ||
-			strings.HasPrefix(n.event.Detail, unconfirmedSubmitPrefix) {
-			// The usual 50-column cap hides the running/measured version pair
-			// that makes this failure diagnosable (ini-oikz).
-			noticeW = min(100, sw-2)
-		}
-		if len(runes) > noticeW-2 {
-			runes = append(runes[:noticeW-3], '\u2026')
+		if len(runes) > maxW-2 {
+			runes = append(runes[:maxW-3], '\u2026')
 		}
 		toastW := len(runes) + 2 // 1 char padding on each side.
 		x := sw - toastW - 1

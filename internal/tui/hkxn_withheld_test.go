@@ -191,19 +191,16 @@ func TestWithheld326_ANoticeNeverGoesIntoThePaneThatFailed(t *testing.T) {
 	}
 }
 
-// qa2's probe (F): the operator's message to super that ends not delivered
-// tells the operator, as a notice in window 1; the guard holds back only a
-// notice that would land in the pane that failed, and the operator's notice
-// lands in no pane.
-func TestWithheld326_AnOperatorsNoticeAboutSuperStillReachesTheOperator(t *testing.T) {
-	tui := newTestTUI(testPane("eng2"), testPane("super"))
+// A sender without a pane used to get two rows, the general delivery
+// report and a separate copy addressed to the sender.
+func TestWithheld326_OperatorAndOutsideSenderGetOneLogEntryWithoutToasts(t *testing.T) {
 	line := withheldNotDeliveredLine("super", time.Second, "the composer no longer holds our text", "start")
-	tui.handleAgentEvent(AgentEvent{Type: EventAgentStalled, Pane: "super", Detail: undeliveredSubmitPrefix + "x) after 1s",
-		From: operatorSender, ToSender: line})
-	for _, n := range tui.notifications {
-		if n.event.Detail == line {
-			return
+	for _, from := range []string{operatorSender, outsideSender} {
+		tui := newTestTUI(testPane("eng2"), testPane("super"))
+		tui.handleAgentEvent(AgentEvent{Type: EventAgentStalled, Pane: "super", Detail: undeliveredSubmitPrefix + "x) after 1s",
+			From: from, ToSender: line})
+		if len(tui.notifications) != 0 || len(tui.eventLog) != 1 || tui.eventLog[0].ToSender != line {
+			t.Errorf("%s: notifications %+v, log %+v", from, tui.notifications, tui.eventLog)
 		}
 	}
-	t.Fatalf("no operator notice %q among %d notifications", line, len(tui.notifications))
 }

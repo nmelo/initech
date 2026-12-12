@@ -4,8 +4,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/gdamore/tcell/v2"
 )
 
 // ini-k3g2: "delivered" is a transition. The send path confirms a submit only
@@ -133,27 +131,11 @@ func TestK3g2_AMismatchedPlaceholderIsNamedInTheReport(t *testing.T) {
 	}
 }
 
-// The could-not-confirm toast gets the same width as NOT delivered: the
-// usual 50-column cap would clip the running/measured version pair, which is
-// what tells the operator whether a Claude upgrade changed the box.
-func TestK3g2_TheCouldNotConfirmToastShowsTheVersionPair(t *testing.T) {
-	s := tcell.NewSimulationScreen("")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	defer s.Fini()
-	s.SetSize(80, 24)
-	u := newTestTUI()
-	u.screen = s
-	u.notifications = []notification{{event: AgentEvent{
+func TestK3g2_TheCouldNotConfirmReportKeepsTheVersionPairInTheLog(t *testing.T) {
+	checkVersionsInEventLog(t, AgentEvent{
 		Type: EventAgentStalled, Pane: "eng2",
 		Detail: unconfirmedSubmitPrefix + "running 2.1.233, measured 2.1.240) after 1s (our text was never seen in the box), re-send it if the agent did not get it: hello",
-	}}}
-	u.renderNotifications()
-	visible := readScreenRect(s, 0, 22, 80, 1)
-	if !strings.Contains(visible, "2.1.240") {
-		t.Fatalf("toast clipped the version pair: %s", visible)
-	}
+	}, "2.1.240", "2.1.233")
 }
 
 // Seen, then the composer vanished (a redraw, a dialog, a crash screen): our

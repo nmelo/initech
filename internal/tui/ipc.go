@@ -1316,7 +1316,7 @@ const submitRetryDialogReason = "dialog open at the retry"
 // surfaced as "could not confirm" (ini-k3g2): never counted as taken.
 //
 // It returns what it surfaced, for a sender waiting on the reply (ini-69fy):
-// the same outcome and reason as the toast, decided at the same moment.
+// the same outcome and reason as the report, decided at the same moment.
 func confirmAndRetrySubmit(pane *Pane, ps *pendingSubmit) SendVerdict {
 	switch outcome, why := watchSubmit(pane, ps, time.Now()); outcome {
 	case submitTaken:
@@ -2915,8 +2915,7 @@ func withheldUnknownLine(pane string, sentAt time.Time) string {
 }
 
 // deliverWithheldSubmit sends a withheld submit whose body is provably in the
-// composer, and records it as DELIVERED -- the one fate line, in the one
-// event format the toast and event log read. Caller holds sendMu.
+// composer, and records it as DELIVERED in the event log. Caller holds sendMu.
 // Claimed first: if another resolver already reported it, sending now would
 // make that report a lie.
 func (p *Pane) deliverWithheldSubmit(ps *pendingSubmit, how string) bool {

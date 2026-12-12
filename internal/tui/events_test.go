@@ -80,6 +80,27 @@ func TestHandleAgentEventAppendsNotification(t *testing.T) {
 	}
 }
 
+func TestDeliveryReportsKeepTheDoNotDisturbWarningInPlace(t *testing.T) {
+	p := testPane("eng1")
+	events := make(chan AgentEvent, 1)
+	p.eventCh = events
+	p.startDND()
+	p.dndOrigin(sendOrigin{From: outsideSender, Urgent: true}, new(bool))
+	u := newTestTUI(p)
+	select {
+	case ev := <-events:
+		u.handleAgentEvent(ev)
+	default:
+		t.Fatal("no warning for an urgent override of do-not-disturb")
+	}
+	for _, detail := range []string{"deferred (modal open): hello", "held mail released: pane returned to prompt", deliveredLateSubmitPrefix + "1s held): hello"} {
+		u.handleAgentEvent(AgentEvent{Type: EventMessageSent, Pane: "eng1", Detail: detail})
+	}
+	if len(u.eventLog) != 4 || len(u.notifications) != 1 || u.notifications[0].event != u.eventLog[0] {
+		t.Errorf("got %d log entries and %d notifications, want all four entries and only the do-not-disturb warning", len(u.eventLog), len(u.notifications))
+	}
+}
+
 func TestHandleAgentEventCapsAt5(t *testing.T) {
 	tui := &TUI{}
 	for i := 0; i < 8; i++ {

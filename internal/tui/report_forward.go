@@ -7,7 +7,7 @@ package tui
 // daemon's own log. Now each report also goes to the pane's report sink; a
 // serve daemon's sink queues it, and one goroutine writes it to every
 // connected initech as an agent_event, which the client feeds into its own
-// event path: the same toast and event-log line as a local agent's.
+// event path for the same event-log entry as a local agent's.
 //
 // Only reports go: the hold, the release and the NOT DELIVERED forms. The
 // daemon's panes keep a nil event channel, so bead detection and the stall
@@ -188,8 +188,8 @@ func verdictSend(p *Pane, text string, enter bool, o sendOrigin) ControlResp {
 
 // onRemoteAgentEvent is the connected initech's side: a report from a serve
 // daemon becomes the same AgentEvent a local agent's would be, named
-// host:agent, and goes through the same event path (toast and event log). A report for an agent this window does not know, or of a type
-// it does not know, is logged and dropped.
+// host:agent, and goes through the same event path. A report for an unknown
+// agent or of an unknown type is logged and dropped.
 func (t *TUI) onRemoteAgentEvent(peer string, ev ControlResp) {
 	typ, ok := agentEventTypeFromWire(ev.EventType)
 	if !ok || ev.Name == "" || ev.Text == "" {

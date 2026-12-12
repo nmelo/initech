@@ -1,7 +1,7 @@
 // events.go defines the typed event system for agent activity detection.
 // Detection modules (JSONL watchers, stall timers) emit AgentEvents through
-// a buffered channel. The main TUI loop consumes them and appends to the
-// notification queue for rendering.
+// a buffered channel. The main TUI loop records them in the event log and
+// queues the ones that should appear as notifications.
 
 package tui
 
@@ -146,8 +146,21 @@ const maxEventLog = 100
 // eventLogRetention is how long events are kept in the history log.
 const eventLogRetention = 60 * time.Minute
 
-// handleAgentEvent processes a single agent event. Appends it to the
-// notification queue (for toasts) and the event log (for history).
+// Delivery reports share their event types with genuine stalls and urgent
+// overrides of do-not-disturb. Remote reports carry the same type and detail.
+func (ev AgentEvent) isDeliveryReport() bool {
+	switch ev.Type {
+	case EventMessageSent:
+		return !strings.HasPrefix(ev.Detail, "urgent from ")
+	case EventAgentStalled:
+		return strings.HasPrefix(ev.Detail, notSubmittedPrefix) ||
+			strings.HasPrefix(ev.Detail, undeliveredSubmitPrefix) ||
+			strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix)
+	}
+	return false
+}
+
+// handleAgentEvent records activity and queues visible notifications.
 func (t *TUI) handleAgentEvent(ev AgentEvent) {
 	if ev.Receipt != nil {
 		if onReceipt != nil {
@@ -158,16 +171,16 @@ func (t *TUI) handleAgentEvent(ev AgentEvent) {
 	if ev.Time.IsZero() {
 		ev.Time = time.Now()
 	}
-	// Never a silent drop (ini-hkxn): the sender of a withheld message that
-	// ended not delivered is told, once, here on the main goroutine. Never
+	// Tell the sending agent the outcome once on the main goroutine. Never
 	// into the pane that failed: initech's own line to a stuck super tells
 	// "initech", which tellSender routes to super, into the same stuck box,
 	// and that line fails in turn (north, 10:27: three in five seconds).
 	if ev.From != "" && ev.ToSender != "" {
-		if t.tellSenderPane(ev.From) == ev.Pane {
-			t.tellSender(operatorSender, ev.ToSender)
+		// The operator reads the report in the log, including when the
+		// recipient of this follow-up would be the failed pane itself.
+		if to := t.tellSenderPane(ev.From); to == ev.Pane {
 			LogInfo("inject", "not-delivered notice not sent: it would go to the pane that failed", "pane", ev.Pane, "from", ev.From)
-		} else {
+		} else if to != "" {
 			t.tellSender(ev.From, ev.ToSender)
 		}
 	}
@@ -183,10 +196,9 @@ func (t *TUI) handleAgentEvent(ev AgentEvent) {
 		}
 	}
 
-	// LiveSwap events are too frequent for toasts; log-only + fan-out.
-	if ev.Type == EventLiveSwap {
-		t.eventLog = append(t.eventLog, ev)
-		t.pruneEventLog()
+	// Log-only events must never displace a visible notification.
+	t.logEvent(ev)
+	if ev.Type == EventLiveSwap || ev.isDeliveryReport() {
 		return
 	}
 
@@ -203,10 +215,6 @@ func (t *TUI) handleAgentEvent(ev AgentEvent) {
 	if len(t.notifications) > maxNotifications {
 		t.notifications = t.notifications[len(t.notifications)-maxNotifications:]
 	}
-
-	// Also append to the persistent event log.
-	t.eventLog = append(t.eventLog, ev)
-	t.pruneEventLog()
 }
 
 // pruneEventLog removes events that are older than eventLogRetention or

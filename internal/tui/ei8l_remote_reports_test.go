@@ -269,8 +269,7 @@ func TestServeReports_ReconnectMidHoldDeliversOnce(t *testing.T) {
 	})
 }
 
-// Criterion 2, the client: the report becomes the toast and the event-log
-// line for host:agent, through the same handler as a local event.
+// The client logs the report for host:agent through the local event handler.
 func TestRemoteAgentEvent_ShowsAsTheLocalEventWould(t *testing.T) {
 	r := newCrossRig(t)
 	tui := r.tui
@@ -288,10 +287,10 @@ func TestRemoteAgentEvent_ShowsAsTheLocalEventWould(t *testing.T) {
 		t.Fatalf("event %+v, want workbench:eng1, stalled, the detail and the daemon's time", ev)
 	}
 	tui.handleAgentEvent(ev)
-	if len(tui.notifications) != 1 || tui.notifications[0].event.Pane != "workbench:eng1" {
-		t.Errorf("notifications %+v, want one toast for workbench:eng1", tui.notifications)
+	if len(tui.notifications) != 0 {
+		t.Errorf("remote delivery report queued a toast: %+v", tui.notifications)
 	}
-	if len(tui.eventLog) != 1 || tui.eventLog[0].Detail != detail {
+	if len(tui.eventLog) != 1 || tui.eventLog[0] != ev {
 		t.Errorf("event log %+v, want the one NOT DELIVERED line", tui.eventLog)
 	}
 }

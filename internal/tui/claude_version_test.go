@@ -53,28 +53,37 @@ func TestClaudeVersion_OffsetMismatchSurfacesBothVersions(t *testing.T) {
 	if len(runner.Calls) != 1 || runner.Calls[0] != "|claude --version" {
 		t.Fatal(runner.Calls)
 	}
-	s := tcell.NewSimulationScreen("")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	defer s.Fini()
-	s.SetSize(80, 24)
-	u := newTestTUI()
-	u.screen = s
-	u.notifications = []notification{{event: ev}}
-	u.renderNotifications()
-	visible := readScreenRect(s, 0, 22, 80, 1)
-	for _, version := range []string{collapsedPasteMeasuredVersion, "2.1.240"} {
-		if !strings.Contains(visible, version) {
-			t.Fatalf("toast clipped %s: %s", version, visible)
-		}
-	}
+	checkVersionsInEventLog(t, ev, collapsedPasteMeasuredVersion, "2.1.240")
 	// The resolver's compare-and-clear prevents duplicate reporting or lookup.
 	p.maybeRetryWithheldSubmit()
 	select {
 	case ev := <-events:
 		t.Fatalf("duplicate report: %+v", ev)
 	default:
+	}
+}
+
+// The version pair is still readable when the operator opens the event log.
+func checkVersionsInEventLog(t *testing.T, ev AgentEvent, measured, running string) {
+	t.Helper()
+	s := tcell.NewSimulationScreen("")
+	if err := s.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Fini()
+	s.SetSize(180, 24)
+	u := newTestTUI()
+	u.screen = s
+	u.handleAgentEvent(ev)
+	if len(u.notifications) != 0 {
+		t.Errorf("delivery diagnostics queued a toast: %+v", u.notifications)
+	}
+	u.renderEventLog()
+	visible := readScreenRect(s, 0, 0, 180, 24)
+	for _, version := range []string{measured, running} {
+		if !strings.Contains(visible, version) {
+			t.Errorf("event log missing %s: %s", version, visible)
+		}
 	}
 }
 

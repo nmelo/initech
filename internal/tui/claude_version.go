@@ -12,11 +12,12 @@ import (
 
 const claudeVersionTimeout = 500 * time.Millisecond
 
-// Shared with the toast renderer, which reserves space for this diagnostic.
+// Delivery failures share the stalled event type. The window uses these
+// prefixes to keep the reports in the log without hiding actual stalls.
 const undeliveredSubmitPrefix = "NOT delivered ("
 
 // unconfirmedSubmitPrefix opens the report for a submit whose fate the send
-// path could not see (ini-k3g2). Shared with the toast renderer.
+// path could not see (ini-k3g2).
 const unconfirmedSubmitPrefix = "could not confirm delivery ("
 
 // deliveredLateSubmitPrefix opens the belt's report that a withheld submit

@@ -6,8 +6,8 @@ import (
 )
 
 // SendVerdict is what a send learned about its own delivery (ini-69fy): the
-// outcome the sender is told, and the reason in the words the toast already
-// uses. The send path decides it as it delivers, so a sender waiting on the
+// outcome the sender is told and its reason.
+// The send path decides it as it delivers, so a sender waiting on the
 // reply hears the verdict instead of "handed to the pane".
 type SendVerdict struct {
 	Outcome string

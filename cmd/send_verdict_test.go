@@ -16,6 +16,7 @@ import (
 func v69RunSend(t *testing.T, resp tui.IPCResponse, target string) (stderr string, err error) {
 	t.Helper()
 	skipWindows(t)
+	t.Setenv("INITECH_AGENT", "")
 	t.Setenv("INITECH_SOCKET", startFakeIPC(t, resp))
 	var out, errOut bytes.Buffer
 	rootCmd.SetOut(&out)
