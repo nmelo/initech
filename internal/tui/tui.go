@@ -237,10 +237,9 @@ type TUI struct {
 	// watches is window 1's watch store (watch_store.go); nil in a second
 	// window and until it is loaded at start. Main goroutine only.
 	watches *watch.Store
-	// The idle-owner reading (ini-9dv): each local idle pane's idle time at
-	// the last refresh, the idle-owner beads by owner for the pane row, and
-	// the idle spell each owner|bead line was sent for.
-	paceIdleFor  map[string]time.Duration
+	// Work waiting on local panes: bottom bar lines, in-progress pane
+	// marks and the last spell reported for each role and bead.
+	paceAlerts   []string
 	paceIdle     map[string][]paceIdleMark
 	paceIdleSent map[string]time.Time
 	paceAnswers  map[string]paceAnswer

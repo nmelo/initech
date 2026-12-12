@@ -49,7 +49,7 @@ type Bead struct {
 	// read from bd's list JSON.
 	WaitComments []Comment `json:"-"`
 
-	// OwnerIdle is how long the owner's pane has been idle, as the caller
+	// OwnerIdle is how long IdleAgent's pane has been quiet, as the caller
 	// knows it from the pane (idle.go); zero when it is not idle or not
 	// known. Never read from bd's JSON.
 	OwnerIdle time.Duration `json:"-"`
@@ -561,7 +561,7 @@ func Build(in Input) Report {
 	}
 	for _, b := range beads {
 		if idle[b.ID] {
-			r.IdleOwner = append(r.IdleOwner, IdleRow{ID: b.ID, Owner: b.Assignee, IdleMin: int(b.OwnerIdle / time.Minute)})
+			r.IdleOwner = append(r.IdleOwner, IdleRow{ID: b.ID, Owner: b.IdleAgent(), IdleMin: int(b.OwnerIdle / time.Minute)})
 		}
 	}
 	r.WritingOnly = r.Closed - r.ByEngineers
@@ -856,7 +856,7 @@ func PaceOver(beads []Bead, label string, panes map[string]string, rule Rule, no
 			}
 		}
 		// Its own count, outside the switch: a stuck bead can read it too.
-		if IdleOwner(b, panes[b.Assignee], rule) {
+		if IdleOwner(b, panes[b.IdleAgent()], rule) {
 			p.Idle++
 			p.IdleIDs = append(p.IdleIDs, b.ID)
 		}

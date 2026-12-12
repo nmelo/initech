@@ -180,7 +180,7 @@ func progressReport(r iexec.Runner, p *config.Project, prefix string, hours int,
 	var idle map[string]time.Duration
 	in.Panes, idle, in.PanesKnown = progressPanes(p)
 	for i, b := range in.Beads {
-		in.Beads[i].OwnerIdle = idle[b.Assignee]
+		in.Beads[i].OwnerIdle = idle[b.IdleAgent()]
 	}
 	if !in.PanesKnown {
 		in.Notes = append(in.Notes, "owner panes not read (no initech answering): no quiet bead reads working")

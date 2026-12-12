@@ -4,10 +4,16 @@ package cmd
 // purpose and waking one on purpose, both preserving queued messages.
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/nmelo/initech/internal/progress"
 	"github.com/nmelo/initech/internal/tui"
 	"github.com/spf13/cobra"
 )
@@ -55,6 +61,9 @@ var suspendCmd = &cobra.Command{
 	Short: "Park an idle agent, freeing its memory until it is woken",
 	Long: `Suspends an idle agent: its process is closed and its memory freed,
 while messages sent to it are queued rather than lost.
+
+Before parking, prints the agent's waiting watch count, its in-progress
+beads and any beads waiting on it. This does not require confirmation.
 
 This is the same state auto-suspend produces under memory pressure, and it is
 woken the same three ways: a message, a keystroke in its pane, or
@@ -106,7 +115,14 @@ func runResume(cmd *cobra.Command, args []string) error {
 func runSuspend(cmd *cobra.Command, args []string) error {
 	host, agent := splitHostAgent(args[0])
 
-	resp, err := ipcCall(tui.IPCRequest{Action: "suspend", Target: agent, Host: host})
+	sock, project, err := resolveSocket()
+	if err != nil {
+		return err
+	}
+	if host == "" || project != nil && host == project.PeerName {
+		printSuspendWork(cmd.ErrOrStderr(), sock, agent)
+	}
+	resp, err := ipcCallSocket(sock, tui.IPCRequest{Action: "suspend", Target: agent, Host: host})
 	if err != nil {
 		return err
 	}
@@ -118,4 +134,93 @@ func runSuspend(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Fprintln(cmd.ErrOrStderr(), resp.Data)
 	return nil
+}
+
+// Read from the socket's project, which may differ from the caller's.
+// The suspend request still decides eligibility and the exit code.
+func printSuspendWork(out io.Writer, sock, agent string) {
+	list, err := ipcCallSocket(sock, tui.IPCRequest{Action: "list"})
+	var panes []paneInfo
+	if err != nil || !list.OK || json.Unmarshal([]byte(list.Data), &panes) != nil {
+		fmt.Fprintln(out, "before suspend: could not check the agent's work")
+		return
+	}
+	for _, p := range panes {
+		if p.Host != "" || p.Name != agent || !p.Alive || p.Activity != "idle" {
+			continue
+		}
+		var work []string
+		count, err := ipcCallSocket(sock, tui.IPCRequest{Action: "watch_count", Target: agent})
+		n := -1
+		if err == nil && count.OK {
+			if v, err := strconv.Atoi(strings.TrimSpace(count.Data)); err == nil {
+				n = v
+			}
+		}
+		switch {
+		case n < 0:
+			work = append(work, "watch count unavailable")
+		case n == 1:
+			work = append(work, "1 watch")
+		case n > 1:
+			work = append(work, fmt.Sprintf("%d watches", n))
+		}
+		if list.Project == nil || list.Project.BeadsEnabled {
+			work = append(work, suspendBeads(list.Project, agent)...)
+		}
+		if len(work) > 0 {
+			fmt.Fprintf(out, "before suspend: %s — %s\n", agent, strings.Join(work, ", "))
+		}
+		return
+	}
+}
+
+// One bound covers the list and all WAIT comments. A missing read must
+// not erase known work or hold up the park indefinitely.
+func suspendBeads(project *tui.IPCProject, agent string) []string {
+	dir, note := socketBeadRoot(project)
+	if note != "" {
+		return []string{note}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	run := statusRigRun(dir)
+	data, err := run(ctx, "bd", "list", "--all", "--limit", "0", "--json")
+	var beads []progress.Bead
+	if err != nil || json.Unmarshal(data, &beads) != nil {
+		return []string{"bd unavailable"}
+	}
+	var work []string
+	incomplete := false
+	for i := range beads {
+		b := &beads[i]
+		if b.Status != "waiting" {
+			continue
+		}
+		if !tui.IsBeadID(b.ID) || ctx.Err() != nil {
+			incomplete = true
+			continue
+		}
+		raw, err := run(ctx, "bd", "comments", b.ID, "--json")
+		if err != nil || json.Unmarshal(raw, &b.WaitComments) != nil {
+			incomplete = true
+			b.WaitComments = nil
+		}
+	}
+	for _, b := range progress.JudgeAll(beads, time.Now(), nil) {
+		switch {
+		case b.Status == "in_progress" && b.Assignee == agent:
+			work = append(work, "▶ "+progress.Clean(b.ID))
+		case b.Wait.Agent == agent:
+			icon := "☾"
+			if b.Status == "in_progress" {
+				icon = "▶"
+			}
+			work = append(work, icon+" "+progress.Clean(b.ID)+" waits on "+agent)
+		}
+	}
+	if incomplete {
+		work = append(work, "bd could not read all waits")
+	}
+	return work
 }

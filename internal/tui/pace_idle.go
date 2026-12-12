@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/nmelo/initech/internal/progress"
@@ -30,40 +31,54 @@ func (t *TUI) paneIdleSpells() map[string]time.Time {
 	return spells
 }
 
-// notePaceIdle records the idle-owner beads for the pane rows and alerts the
-// owner's lead or super once per bead per idle spell. The key is the owner
-// and the bead. The spell starts when the owner's pane goes idle and changes
-// only after it was active and went idle again. Main loop only.
+// notePaceIdle shares the progress reading for in-progress beads. A named
+// wait also gets a bar entry and a line, without becoming an idle owner.
+// Main loop only.
 func (t *TUI) notePaceIdle(beads []progress.Bead, panes map[string]string, rule progress.Rule, spells map[string]time.Time) {
+	t.paceAlerts = nil
 	t.paceIdle = map[string][]paceIdleMark{}
 	if t.paceIdleSent == nil {
 		t.paceIdleSent = map[string]time.Time{}
 	}
 	held := map[string]bool{}
 	for _, b := range beads {
-		if b.Assignee == "" {
+		agent := b.IdleAgent()
+		if agent == "" {
 			continue
 		}
-		key := b.Assignee + "|" + b.ID
+		key := agent + "|" + b.ID
+		held[key] = true
+		if !b.IdleWork(panes[agent], rule) {
+			continue
+		}
 		if b.Status == "in_progress" {
-			held[key] = true
+			t.paceIdle[agent] = append(t.paceIdle[agent], paceIdleMark{id: b.ID, idle: b.OwnerIdle})
 		}
-		if !progress.IdleOwner(b, panes[b.Assignee], rule) {
-			continue
+		state := "idle"
+		if panes[agent] == "suspended" {
+			state = "suspended"
 		}
-		t.paceIdle[b.Assignee] = append(t.paceIdle[b.Assignee], paceIdleMark{id: b.ID, idle: b.OwnerIdle})
-		spell := spells[b.Assignee]
+		icon, _ := beadStateIcon(b.Status)
+		bead := string(icon) + " " + progress.Clean(b.ID)
+		who := progress.Clean(agent) + " " + state + " " + progress.Minutes(b.OwnerIdle)
+		t.paceAlerts = append(t.paceAlerts, bead+" "+who)
+		spell := spells[agent]
 		if sent, ok := t.paceIdleSent[key]; ok && sent.Equal(spell) {
 			continue
 		}
-		t.paceIdleSent[key] = spell
 		var lead string
 		if t.project != nil {
-			lead = t.project.Leads[b.Assignee]
+			lead = t.project.Leads[agent]
 		}
-		t.sendInitechLineToLead(lead, fmt.Sprintf("%s idle %s on ▶ %s; check on it",
-			progress.Clean(b.Assignee), progress.Minutes(b.OwnerIdle), progress.Clean(b.ID)))
+		// A send would wake a suspended super. Leave this spell unsent
+		// until the next refresh with an awake recipient.
+		if p, _ := t.leadOrSuper(lead); p != nil && p.IsSuspended() {
+			continue
+		}
+		t.paceIdleSent[key] = spell
+		t.sendInitechLineToLead(lead, fmt.Sprintf("%s on %s; check on it", who, bead))
 	}
+	sort.Strings(t.paceAlerts)
 	// A bead its owner no longer holds in progress forgets its spell, so the
 	// map does not grow; one still held keeps it while its pane is busy, so a
 	// pane that flickers through background does not send twice.

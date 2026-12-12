@@ -64,7 +64,7 @@ type paneInfo struct {
 	// unstarted (ini-49q), or "".
 	Ceiling string `json:"ceiling,omitempty"`
 
-	// IdleSec is how long the pane has been idle (ini-9dv); nil when the TUI
+	// IdleSec is the age of the idle or suspended spell, in seconds. Nil when the TUI
 	// did not say (busy, another machine, or an older TUI), never zero.
 	IdleSec *int `json:"idle_sec,omitempty"`
 

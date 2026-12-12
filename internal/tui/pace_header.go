@@ -100,14 +100,18 @@ func (t *TUI) refreshPaceLines(now time.Time) {
 	}
 	t.paceAt = now
 	spells := t.paneIdleSpells()
-	t.paceIdleFor = make(map[string]time.Duration, len(spells))
-	for name, at := range spells {
-		t.paceIdleFor[name] = now.Sub(at)
-	}
 	beads := make([]progress.Bead, len(t.paceBeads))
 	family := t.paceFamily(now)
 	for i, b := range t.paceBeads {
 		beads[i] = t.paceBead(b, now)
+		// The poll judges waiting beads off-main. A handoff on an active
+		// bead needs only its current metadata, never a comment or I/O.
+		if b.Status == "in_progress" {
+			beads[i].Wait = progress.Judge(beads[i], nil, now, nil)
+		}
+		if at, ok := spells[beads[i].IdleAgent()]; ok {
+			beads[i].OwnerIdle = now.Sub(at)
+		}
 		beads[i].Moved = family[b.ID] // a parent whose children move is moving
 	}
 	panes := t.panePaceStates()
@@ -216,7 +220,7 @@ func paceEffortRows(beads []progress.Bead, panes map[string]string, rule progres
 				line += " · idle"
 			}
 			b := byID[id]
-			line += " " + b.Assignee + " " + progress.Minutes(b.OwnerIdle)
+			line += " " + b.IdleAgent() + " " + progress.Minutes(b.OwnerIdle)
 		}
 		if stale {
 			line += paceStaleMark

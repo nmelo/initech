@@ -56,6 +56,9 @@ type WaitState struct {
 	Target WaitTarget
 	Over   bool
 	Event  string
+	// Agent is a possible local role, independent of what ends the wait.
+	// Only an exact match against a local pane can raise an alert.
+	Agent string
 }
 
 // Dependency is one of a bead's dependencies as bd list --json gives it. A
@@ -124,6 +127,17 @@ var (
 // that comment's time; ok false when there is none. A stated wait with no
 // typed token has a zero target: a wait initech cannot judge.
 func StatedWait(id string, comments []Comment) (WaitTarget, time.Time, bool) {
+	newest := newestWait(comments)
+	if newest == nil {
+		return WaitTarget{}, time.Time{}, false
+	}
+	// An explicit role can itself look like a bead ID. Only a separate
+	// target can end this wait.
+	text := explicitAgent.ReplaceAllString(newest.Text, " ")
+	return firstToken(id, text), newest.CreatedAt, true
+}
+
+func newestWait(comments []Comment) *Comment {
 	var newest *Comment
 	for i := range comments {
 		c := &comments[i]
@@ -134,10 +148,40 @@ func StatedWait(id string, comments []Comment) (WaitTarget, time.Time, bool) {
 			newest = c
 		}
 	}
-	if newest == nil {
-		return WaitTarget{}, time.Time{}, false
+	return newest
+}
+
+// A role can contain a dash or underscore. A period ends it only at
+// the end of a sentence, never in a dotted child ID.
+const roleToken = `([A-Za-z0-9_-]+)(?:$|[[:space:]),;!?\]]|[.:](?:$|[[:space:]]))`
+
+var (
+	explicitAgent = regexp.MustCompile(`(?:^|[[:space:](,;:\[])agent:` + roleToken)
+	firstRole     = regexp.MustCompile(`^` + roleToken)
+	agentMetadata = regexp.MustCompile(`^agent:([A-Za-z0-9_-]+)$`)
+)
+
+// An explicit token wins anywhere in the newest WAIT comment. A bare
+// role must come first after its colon, never later in the prose.
+func (b Bead) waitAgent() string {
+	if b.Status == "waiting" {
+		if c := newestWait(b.WaitComments); c != nil {
+			if m := explicitAgent.FindStringSubmatch(c.Text); m != nil {
+				return m[1]
+			}
+			body := statedPrefix.ReplaceAllString(strings.TrimSpace(c.Text), "")
+			if m := firstRole.FindStringSubmatch(strings.TrimSpace(body)); m != nil {
+				return m[1]
+			}
+			return ""
+		}
 	}
-	return firstToken(id, newest.Text), newest.CreatedAt, true
+	if b.Status == "waiting" || b.Status == "in_progress" {
+		if m := agentMetadata.FindStringSubmatch(strings.TrimSpace(b.metaString("wait_on"))); m != nil {
+			return m[1]
+		}
+	}
+	return ""
 }
 
 // firstToken is the first typed token in text, left to right, skipping the
@@ -210,7 +254,7 @@ type External interface {
 
 // Judge is b's wait as of now: its target, and whether it is over. status maps
 // every bead id the caller listed to its status. ext may be nil, and then a
-// tag or a run wait stays open. A bead not in waiting has no wait.
+// tag or a run wait stays open. For an in-progress handoff only Agent is set.
 func Judge(b Bead, status map[string]string, now time.Time, ext External) WaitState {
 	return JudgeIndexed(b, Index{Status: status}, now, ext)
 }
@@ -225,7 +269,11 @@ type Index struct {
 // JudgeIndexed is Judge with closing times, so a wait with several targets
 // names the one that ended last.
 func JudgeIndexed(b Bead, idx Index, now time.Time, ext External) WaitState {
-	return judge(b, idx, now, ext).cleaned()
+	w := judge(b, idx, now, ext).cleaned()
+	if !w.Over {
+		w.Agent = b.waitAgent()
+	}
+	return w
 }
 
 // Clean removes control characters from text that came from bd, git or gh,

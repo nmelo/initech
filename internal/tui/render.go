@@ -627,6 +627,12 @@ func (t *TUI) modeLabel() (label string, live bool) {
 func (t *TUI) renderHints() {
 	_, sh := t.screen.Size()
 	b := newStatusBarBuilder()
+	now := statusClock()
+	// The first right item remains visible when a narrow bar clips.
+	if n := len(t.paceAlerts); n > 0 {
+		i := (now.Unix() / 10) % int64(n)
+		b.addRight(t.paceAlerts[i], b.barStyle.Foreground(tcell.ColorYellow))
+	}
 
 	// Left: the rig panel's rig line while the panel is shown and this
 	// window has the numbers (window 1); a cycling tip otherwise.
@@ -685,7 +691,7 @@ func (t *TUI) renderHints() {
 	}
 
 	// Clock (rightmost).
-	b.addRight(statusClock().Format("15:04"), b.barStyle)
+	b.addRight(now.Format("15:04"), b.barStyle)
 
 	b.render(t.screen, sh-1)
 }

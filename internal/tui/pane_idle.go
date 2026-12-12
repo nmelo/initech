@@ -5,14 +5,15 @@ import "time"
 // paneClock is the clock an activity change is stamped with; a test swaps it.
 var paneClock = time.Now
 
-// IdleSpell is when the pane's current idle spell began, and true, while its
-// activity is idle (pending input and background work are idle underneath).
+// IdleSpell returns the start of the current idle or suspended period.
+// Pending input and background work are idle underneath. The caller checks
+// the visible state to exclude background work.
 // Zero and false while it is anything else or before its first change: an
 // unknown start is never read as idle since the epoch.
 func (p *Pane) IdleSpell() (time.Time, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.activity != StateIdle || p.activitySince.IsZero() {
+	if (p.activity != StateIdle && p.activity != StateSuspended) || p.activitySince.IsZero() {
 		return time.Time{}, false
 	}
 	return p.activitySince, true
@@ -28,7 +29,7 @@ func (p *Pane) ActivitySince() time.Time {
 }
 
 // idleSecOf is the list answer's idle_sec for p: the seconds since its idle
-// spell began, for a pane this process runs while it is idle; nil otherwise,
+// or suspended spell began, for a pane this process runs. Nil otherwise,
 // so a reader never takes an unknown for zero.
 func idleSecOf(p PaneView, now time.Time) *int {
 	lp, ok := p.(*Pane)

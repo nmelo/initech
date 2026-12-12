@@ -139,6 +139,9 @@ func parkPaneSuspended(pane *Pane) {
 	pane.closeOffMain()
 	pane.mu.Lock()
 	pane.suspended = true
+	if pane.activity != StateSuspended {
+		pane.activitySince = paneClock()
+	}
 	pane.activity = StateSuspended
 	pane.mu.Unlock()
 }
@@ -964,6 +967,7 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 		np.messageQueue = append(np.messageQueue, msgs...)
 		np.suspended = true
 		np.activity = StateSuspended
+		np.activitySince = paneClock()
 		np.mu.Unlock()
 		LogError("resource", "resume produced a dead process; messages re-queued",
 			"agent", agentName, "queued", len(msgs))

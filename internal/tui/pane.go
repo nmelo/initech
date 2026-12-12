@@ -690,6 +690,7 @@ func NewParkedPane(cfg PaneConfig, rows, cols int) *Pane {
 		visible:          true,
 		suspended:        true,
 		activity:         StateSuspended,
+		activitySince:    paneClock(),
 		dedupEvents:      newDedup(),
 		agentType:        agentType,
 		noBracketedPaste: cfg.NoBracketedPaste,
