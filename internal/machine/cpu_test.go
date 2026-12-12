@@ -100,7 +100,7 @@ func TestCPUWindow_Spike(t *testing.T) {
 		{" 61 39  0\n 56 41  3\n", 98.5},
 		{"  0  0 100\n  0  0 100\n", 0},
 	} {
-		got, err := parseCPUWindow(cpuHeader + tc.rows)
+		got, err := parseCPUWindow(cpuHeader+tc.rows, 2)
 		if err != nil || got != tc.want {
 			t.Errorf("intervals %q: got %g, %v, want %g", tc.rows, got, err, tc.want)
 		}
@@ -120,7 +120,7 @@ func TestCPUWindow_Invalid(t *testing.T) {
 		"negative":       cpuHeader + "10 9 -1\n10 9 81",
 		"above 100":      cpuHeader + "10 9 81\n10 9 101",
 	} {
-		if got, err := parseCPUWindow(raw); err == nil {
+		if got, err := parseCPUWindow(raw, 2); err == nil {
 			t.Errorf("%s: accepted %g%%", name, got)
 		}
 	}
@@ -142,5 +142,36 @@ func TestCPURead_CommandFailure(t *testing.T) {
 	}
 	if busy, err := CPU(); err == nil {
 		t.Fatalf("failed command reported %g%% CPU", busy)
+	}
+}
+
+func TestCPUWindow_FullMinute(t *testing.T) {
+	// iostat repeats the header after 20 rows, counting the uptime row.
+	var out strings.Builder
+	out.WriteString(cpuHeader)
+	for second := 1; second <= 60; second++ {
+		if second%20 == 0 {
+			out.WriteString("      cpu\n us sy id\n")
+		}
+		if second == 1 || second == 60 {
+			out.WriteString("50 50 0\n")
+		} else {
+			out.WriteString("30 30 40\n")
+		}
+	}
+	got, err := parseCPUWindow(out.String(), 60)
+	if err != nil || got != 3680.0/60 {
+		t.Fatalf("mean with both endpoint seconds: %g, %v", got, err)
+	}
+	for _, s := range []string{
+		"", cpuHeader + "10 9 81\n10 9 81",
+		strings.TrimSuffix(out.String(), "50 50 0\n"),
+		out.String() + "30 30 40\n",
+		strings.Replace(out.String(), "40\n      cpu\n us sy id", "40\n      cpu\n us id sy", 1),
+		out.String() + "cpu\nus sy id\n",
+	} {
+		if busy, err := parseCPUWindow(s, 60); err == nil {
+			t.Errorf("invalid minute accepted as %g%%", busy)
+		}
 	}
 }

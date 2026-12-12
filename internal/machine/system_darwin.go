@@ -14,13 +14,22 @@ import (
 // CPU averages the busy percentage of all CPUs over two one-second intervals.
 // Bound the read even at boot, before the first agent starts.
 func CPU() (float64, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	return cpuOver(context.Background(), cpuWindowSeconds)
+}
+
+// MinuteCPU averages 60 consecutive whole-machine intervals between refreshes.
+func MinuteCPU(ctx context.Context) (float64, error) {
+	return cpuOver(ctx, cpuMinuteSeconds)
+}
+
+func cpuOver(parent context.Context, seconds int) (float64, error) {
+	ctx, cancel := context.WithTimeout(parent, time.Duration(seconds+3)*time.Second)
 	defer cancel()
-	out, err := (&iexec.DefaultRunner{}).RunContext(ctx, "iostat", "-d", "-C", "-n", "0", "-w", "1", "-c", strconv.Itoa(1+cpuWindowSeconds))
+	out, err := (&iexec.DefaultRunner{}).RunContext(ctx, "iostat", "-d", "-C", "-n", "0", "-w", "1", "-c", strconv.Itoa(1+seconds))
 	if err != nil {
 		return 0, err
 	}
-	return parseCPUWindow(out)
+	return parseCPUWindow(out, seconds)
 }
 
 // Load5 is the machine's 5-minute load average.

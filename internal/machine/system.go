@@ -132,33 +132,45 @@ func parseSwapUsage(s string) (int64, error) {
 	return int64(v), nil
 }
 
-// iostat prints a since-boot row, then one row per second. Only a complete
-// two-second window can replace load in the wake decision.
-const cpuWindowSeconds = 2
+// iostat starts with a since-boot row, then reports once per second.
+// The short window is only for launch and status without a cached reading.
+const (
+	cpuWindowSeconds = 2
+	cpuMinuteSeconds = 60
+)
 
-func parseCPUWindow(out string) (float64, error) {
+func parseCPUWindow(out string, seconds int) (float64, error) {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 3+cpuWindowSeconds || strings.TrimSpace(lines[0]) != "cpu" ||
-		strings.Join(strings.Fields(lines[1]), " ") != "us sy id" {
-		return 0, fmt.Errorf("iostat: expected CPU header, uptime and %d intervals", cpuWindowSeconds)
-	}
-	busy := 0
-	for i, line := range lines[2:] {
-		fields := strings.Fields(line)
+	rows, busy := 0, 0
+	for len(lines) > 0 {
+		// iostat repeats both header lines during a longer read.
+		if rows == 0 || strings.TrimSpace(lines[0]) == "cpu" {
+			if len(lines) < 3 || strings.TrimSpace(lines[0]) != "cpu" ||
+				strings.Join(strings.Fields(lines[1]), " ") != "us sy id" {
+				return 0, fmt.Errorf("iostat: expected CPU header and data")
+			}
+			lines = lines[2:]
+		}
+		fields := strings.Fields(lines[0])
+		lines = lines[1:]
 		if len(fields) != 3 {
-			return 0, fmt.Errorf("iostat: incomplete CPU row %d", i+1)
+			return 0, fmt.Errorf("iostat: incomplete CPU row %d", rows+1)
 		}
 		var percent [3]int
 		for j, field := range fields {
 			n, err := strconv.Atoi(field)
 			if err != nil || n < 0 || n > 100 {
-				return 0, fmt.Errorf("iostat: invalid percentage in CPU row %d", i+1)
+				return 0, fmt.Errorf("iostat: invalid percentage in CPU row %d", rows+1)
 			}
 			percent[j] = n
 		}
-		if i > 0 {
+		if rows > 0 {
 			busy += 100 - percent[2] // id is the idle percentage
 		}
+		rows++
 	}
-	return float64(busy) / cpuWindowSeconds, nil
+	if rows != 1+seconds {
+		return 0, fmt.Errorf("iostat: expected uptime and %d intervals, got %d rows", seconds, rows)
+	}
+	return float64(busy) / float64(seconds), nil
 }

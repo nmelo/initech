@@ -19,17 +19,18 @@ const ClearAfter = time.Minute
 // the system can hand out now, not the bare free pages. SwapGB, swap in use,
 // is information for the fleet line and never engages the ceiling.
 type Reading struct {
-	Awake   int
-	AwakeOK bool
-	FreeGB  float64
-	FreeOK  bool
-	CPU     float64 // whole-machine busy percentage over two seconds
-	CPUOK   bool
-	Load    float64
-	LoadOK  bool
-	SwapGB  float64
-	SwapOK  bool
-	At      time.Time
+	Awake     int
+	AwakeOK   bool
+	FreeGB    float64
+	FreeOK    bool
+	CPU       float64 // whole-machine busy percentage
+	CPUOK     bool
+	CPUMinute bool // full minute since the previous reading
+	Load      float64
+	LoadOK    bool
+	SwapGB    float64
+	SwapOK    bool
+	At        time.Time
 }
 
 // On macOS the fixed CPU limit takes precedence over the configured load limit.
@@ -222,7 +223,7 @@ func overShort(r Reading, c Ceiling) string {
 	}
 	if r.cpuOrLoadOver(c) {
 		if r.CPUOK {
-			over = append(over, "CPU "+num(r.CPU)+"%/"+num(cpuLimit)+"%")
+			over = append(over, "CPU "+cpuPercent(r)+"%/"+num(cpuLimit)+"%")
 		} else {
 			over = append(over, "load "+loadText(r)+"/"+num(c.Load))
 		}
@@ -272,8 +273,18 @@ func StatusLine(r Reading, c Ceiling) string {
 		awakeText(r), freeText(r), swap, load, c.Sessions, free, activeLimit(r, c))
 }
 
+// Hundredths distinguish the nearest readings either side of 90%
+// (one percentage point in one of sixty intervals).
+func cpuPercent(r Reading) string {
+	return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(r.CPU, 'f', 2, 64), "0"), ".")
+}
+
 func cpuText(r Reading) string {
-	return fmt.Sprintf("CPU %s%% over %d s", num(r.CPU), cpuWindowSeconds)
+	seconds := cpuWindowSeconds
+	if r.CPUMinute {
+		seconds = cpuMinuteSeconds
+	}
+	return fmt.Sprintf("CPU %s%% over %d s", cpuPercent(r), seconds)
 }
 
 func activeLimit(r Reading, c Ceiling) string {

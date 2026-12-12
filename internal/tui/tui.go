@@ -1295,6 +1295,7 @@ func Run(cfg Config) error {
 	// The machine ceiling reads the Mac once before the first agent starts
 	// (ini-49q): the window opens either way, and an agent the gate refuses
 	// boots parked with the words, to wake later through any wake.
+	defer t.requestQuit() // cancel the CPU sample even if startup exits early
 	t.stepCeiling(time.Now())
 	t.startPanelQuota(time.Now())
 	t.ceiling.last = time.Now()

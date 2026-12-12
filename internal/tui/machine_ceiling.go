@@ -14,6 +14,7 @@ package tui
 // drains each queue once.
 
 import (
+	"context"
 	"errors"
 	"os"
 	"sync"
@@ -38,7 +39,8 @@ type ceilingReads struct {
 	totalKB   func() (int64, error)                               // total memory in KB
 	swapKB    func() (int64, error)                               // swap in use in KB
 	load5     func() (float64, error)                             // the 5-minute load
-	cpu       func() (float64, error)                             // mean CPU use on macOS
+	cpu       func() (float64, error)                             // launch or uncached status
+	minuteCPU func(context.Context) (float64, error)              // background sample
 	alive     func(pid int) bool                                  // whether another rig's window 1 runs
 }
 
@@ -56,6 +58,7 @@ func defaultCeilingReads() ceilingReads {
 		swapKB:    machine.SwapUsedKB,
 		load5:     machine.Load5,
 		cpu:       machine.CPU,
+		minuteCPU: machine.MinuteCPU,
 		alive:     machine.PIDAlive,
 	}
 }
@@ -63,6 +66,8 @@ func defaultCeilingReads() ceilingReads {
 // ceilingState is the TUI's machine ceiling.
 type ceilingState struct {
 	gate machine.Gate
+	// Only stepCeiling uses nextCPU, first at boot, then one worker at a time.
+	nextCPU <-chan cpuSample
 	// quota is the fleet quota poller, read on this tick (ini-kb4c); nil
 	// until startPanelQuota.
 	quota *fleetquota.Poller
@@ -196,8 +201,53 @@ func (reads ceilingReads) readCPU(r *machine.Reading) error {
 	return err
 }
 
-// stepCeiling reads the machine and steps the gate once. It waits for the
-// CPU window off the main loop except at boot, before the first agent starts.
+type cpuSample struct {
+	busy float64
+	err  error
+}
+
+// readWindowCPU takes the short reading only at launch. Start each minute
+// immediately after the preceding sample, so the next tick reads the minute
+// just elapsed. Only the background worker can wait for its last interval.
+func (t *TUI) readWindowCPU(reads ceilingReads, r *machine.Reading) error {
+	var err error
+	if next := t.ceiling.nextCPU; next != nil {
+		sample := <-next
+		t.ceiling.nextCPU = nil
+		err = sample.err
+		if err == nil {
+			r.CPU, r.CPUOK, r.CPUMinute = sample.busy, true, true
+		}
+	} else {
+		err = reads.readCPU(r)
+	}
+	if reads.minuteCPU != nil && !errors.Is(err, errors.ErrUnsupported) {
+		t.ceiling.nextCPU = t.sampleMinute(reads.minuteCPU)
+	}
+	return err
+}
+
+// A window can quit between ticks. Cancel its command and never leave the
+// reader waiting for a receiver at shutdown.
+func (t *TUI) sampleMinute(read func(context.Context) (float64, error)) <-chan cpuSample {
+	result := make(chan cpuSample, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.safeGo(func() {
+		select {
+		case <-t.quitCh:
+			cancel()
+		case <-ctx.Done():
+		}
+	})
+	t.safeGo(func() {
+		defer cancel()
+		busy, err := read(ctx)
+		result <- cpuSample{busy, err}
+	})
+	return result
+}
+
+// stepCeiling runs at boot before the first agent starts, then off main.
 func (t *TUI) stepCeiling(now time.Time) (engaged, cleared bool) {
 	c := &t.ceiling
 	c.mu.Lock()
@@ -205,7 +255,7 @@ func (t *TUI) stepCeiling(now time.Time) (engaged, cleared bool) {
 	c.mu.Unlock()
 
 	r := machine.Reading{At: now}
-	if err := reads.readCPU(&r); !errors.Is(err, errors.ErrUnsupported) {
+	if err := t.readWindowCPU(reads, &r); !errors.Is(err, errors.ErrUnsupported) {
 		c.noteUnreadable("CPU", err)
 	}
 	dir, dirErr := reads.dir()
