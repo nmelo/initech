@@ -292,6 +292,7 @@ type Pane struct {
 	attn                  *attentionSignal  // Mailbox the OSC 777 handler writes into. Leaf-locked; see attention_detect.go.
 	stashModeLogged       atomic.Bool       // The pane logged once that its terminal mode could not be read (stash_mode.go).
 	input                 paneInput         // Every write to the child goes through this queue (pane_input.go).
+	opHold                operatorHold      // Operator input held while a send types (operator_hold.go).
 	closingOnce           sync.Once         // Makes closingCh.
 	closedOnce            sync.Once         // Closes closingCh once.
 	closingCh             chan struct{}     // Closed when the pane starts closing; use closingC.
@@ -485,7 +486,7 @@ type Pane struct {
 
 	// Typing hold (typing_hold.go): when the operator last typed here, the
 	// FIFO of messages waiting for a quiet gap, how many wait, and the clock.
-	operatorKeys    atomic.Uint64 // Distinguish even two keystrokes in the same clock tick.
+	operatorKeys    atomic.Uint64 // Edits forwarded to the pane, excluding keys still on hold.
 	lastOperatorKey atomic.Int64
 	hold            holdLine
 	heldCount       atomic.Int32
@@ -824,14 +825,6 @@ func (p *Pane) SendKey(ev *tcell.EventKey) {
 		return
 	}
 
-	// The operator is acting on this pane, which is the only way an open dialog
-	// gets answered -- so retire the dialog latch (ini-zjhg). This is the
-	// operator input path; injected message bytes go straight to the PTY and do
-	// NOT come through here, which is what keeps a drain from clearing the latch
-	// that is gating it.
-	p.noteOperatorInput()
-	p.noteOperatorKey()
-
 	// Shift+Enter: write CSI-u encoded ESC[13;2u directly to the PTY in a
 	// single atomic Write call. Claude Code's ink parser (parse-keypress.ts)
 	// has a CSI_U_RE regex that decodes this as Shift+Enter, which inserts a
@@ -845,10 +838,10 @@ func (p *Pane) SendKey(ev *tcell.EventKey) {
 	// bytes must arrive in a single read() on stdin. A single ptmx.Write()
 	// guarantees this for small writes on a PTY.
 	if ev.Key() == tcell.KeyEnter && ev.Modifiers()&tcell.ModShift != 0 {
-		p.writeInput([]byte("\x1b[13;2u"))
+		p.operatorInput(operatorItem{typing: true, answersDialog: true, raw: []byte("\x1b[13;2u")})
 		return
 	}
-	p.emu.SendKey(kpe)
+	p.operatorInput(operatorItem{typing: true, answersDialog: true, key: kpe})
 }
 
 // SendPaste writes a bracketed paste marker to the PTY.
@@ -860,11 +853,10 @@ func (p *Pane) SendPaste(start bool) {
 	if !p.hasPTY() {
 		return
 	}
-	p.noteOperatorKey()
 	if start {
-		p.writeInput([]byte("\x1b[200~"))
+		p.operatorInput(operatorItem{typing: true, raw: []byte("\x1b[200~")})
 	} else {
-		p.writeInput([]byte("\x1b[201~"))
+		p.operatorInput(operatorItem{typing: true, raw: []byte("\x1b[201~")})
 	}
 }
 
@@ -874,22 +866,14 @@ func (p *Pane) FlushPaste(content []byte) {
 	if len(content) == 0 || !p.hasPTY() {
 		return
 	}
-	// A copy: the goroutine below outlives this call and the caller reuses its
-	// paste buffer.
-	item := append([]byte(nil), content...)
+	item := content
 	if !p.noBracketedPaste {
 		item = bracketedBody(string(content))
 	}
-	// One item, so nothing lands inside the paste, and off the main goroutine,
-	// which never takes sendMu: a send holds it across its body and its Enter,
-	// and the paste must not land between them.
-	p.input.pending.Add(1)
-	go func() {
-		defer p.input.pending.Add(-1)
-		p.sendMu.Lock()
-		defer p.sendMu.Unlock()
-		p.writeInput(item)
-	}()
+	// One write, so nothing lands inside the paste. A send typing into this
+	// pane holds it with the operator's keys, in arrival order, until its
+	// Enter, so it never lands between a body and its Enter.
+	p.operatorInput(operatorItem{typing: true, raw: item})
 }
 
 // resizeSettleCount is the number of render frames to skip after a resize.
@@ -1131,12 +1115,7 @@ func effectiveEmuRows(visibleRows int) int {
 // coordinates translated to emulator coordinates. The emulator silently
 // drops the event if the child process hasn't enabled mouse reporting.
 func (p *Pane) ForwardMouse(ev uv.MouseEvent) {
-	// Operator input, same as SendKey: it retires the dialog latch (ini-zjhg).
-	// A click is a live candidate for answering a dialog outright -- ini-zjhg AC
-	// item 4 measures whether it selects an option row directly -- so it must
-	// not be treated as more innocent than a keystroke.
-	p.noteOperatorInput()
-	p.emu.SendMouse(ev)
+	p.operatorInput(operatorItem{answersDialog: true, mouse: ev})
 }
 
 // ForwardWheel translates pane-local content coordinates to emulator
@@ -1302,10 +1281,9 @@ func (p *Pane) SendTextVerdictFrom(text string, enter bool, o sendOrigin) SendVe
 }
 
 // SendOperatorText delivers text the operator produced (a paste from another
-// window): it counts as typing and never waits in the typing hold, so the
-// operator's own input is not held behind their own keystrokes.
+// window). It counts as typing and skips the quiet gap, but waits behind
+// a message already being typed.
 func (p *Pane) SendOperatorText(text string, enter bool) {
-	p.noteOperatorKey()
 	p.sendText(text, enter, false, sendOrigin{From: operatorSender})
 }
 
@@ -1383,9 +1361,23 @@ func (p *Pane) deliverClean(text string, enter, hold bool, o sendOrigin) SendVer
 		if v, held := p.dndGate(text, enter, o, &broke); held {
 			return v
 		}
+	} else {
+		if v, held := p.heldOperatorCall(func() SendVerdict {
+			return p.deliverCleanLocked(text, enter, false, o)
+		}); held {
+			return v
+		}
 	}
 	p.sendMu.Lock()
 	defer p.sendMu.Unlock()
+	return p.deliverCleanLocked(text, enter, hold, o)
+}
+
+// deliverCleanLocked runs under sendMu, including for a held viewer paste.
+func (p *Pane) deliverCleanLocked(text string, enter, hold bool, o sendOrigin) SendVerdict {
+	if !hold {
+		p.operatorKeys.Add(1) // A viewer paste can now change the composer.
+	}
 	p.sendAfter = o.After
 	defer func() { p.sendAfter = false }()
 	p.setSendFrom(o.From) // a hold inside the send keeps its sender (ini-8rkg)

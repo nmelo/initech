@@ -3,7 +3,6 @@ package tui
 import (
 	"errors"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/x/xpty"
@@ -68,14 +67,29 @@ type inputItem struct {
 // exists only while there is something to write, so a pane has no goroutine to
 // start or stop for it.
 type paneInput struct {
-	mu       sync.Mutex
-	q        []*inputItem
-	current  *inputItem // The write in progress.
-	draining bool
-	closed   bool
-	wedged   bool         // Set by a full queue or a send's bound; cleared when the stuck write returns.
-	dropped  int          // Items dropped this wedge. Keys and emulator replies share the pipe, so one count.
-	pending  atomic.Int32 // Writes on their way here: a paste waits its turn for sendMu off main.
+	mu         sync.Mutex
+	q          []*inputItem
+	current    *inputItem // The write in progress.
+	draining   bool
+	closed     bool
+	wedged     bool       // Set by a full queue or a send's bound; cleared when the stuck write returns.
+	dropped    int        // Items dropped this wedge. Keys and emulator replies share the pipe, so one count.
+	replayTail *inputItem // Last queued item in the current replay, nil outside replay.
+}
+
+// A hold releases a burst of already accepted input. Let adjacent bytes
+// share a queued write, just like a paste, without raising the queue cap.
+// Never append to a write already in progress or one awaiting a verdict.
+func (in *paneInput) beginReplay() {
+	in.mu.Lock()
+	in.replayTail = &inputItem{} // distinct from any earlier queued write
+	in.mu.Unlock()
+}
+
+func (in *paneInput) endReplay() {
+	in.mu.Lock()
+	in.replayTail = nil
+	in.mu.Unlock()
 }
 
 // writeInput queues data for the child and returns at once. It never blocks, so
@@ -154,6 +168,14 @@ func (p *Pane) pushInput(it *inputItem) bool {
 	if in.closed {
 		in.mu.Unlock()
 		return false
+	}
+	if in.replayTail != nil && it.done == nil {
+		if n := len(in.q); n > 0 && in.q[n-1] == in.replayTail {
+			in.replayTail.data = append(in.replayTail.data, it.data...)
+			in.mu.Unlock()
+			return true
+		}
+		in.replayTail = it
 	}
 	if len(in.q) >= inputQueueCap {
 		begin := in.markWedgedLocked()
@@ -283,7 +305,7 @@ func (p *Pane) awaitInputDrained(d time.Duration) bool {
 	deadline := time.Now().Add(d)
 	for {
 		p.input.mu.Lock()
-		idle := len(p.input.q) == 0 && p.input.current == nil && p.input.pending.Load() == 0
+		idle := len(p.input.q) == 0 && p.input.current == nil
 		p.input.mu.Unlock()
 		if idle {
 			return true

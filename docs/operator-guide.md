@@ -495,7 +495,7 @@ The sender's `initech send` returns once the message is actually delivered.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `typing_hold_quiet_s` | `4` | Seconds without a keystroke in that pane before a waiting message goes. `0` turns the hold off: messages go at once. |
+| `typing_hold_quiet_s` | `4` | Seconds without typing in that pane before a waiting message goes. `0` skips this pause. |
 | `typing_hold_max_s` | `30` | The longest a message waits; then it goes even if you are still typing. Must be at least `typing_hold_quiet_s`. |
 
 ```yaml
@@ -505,8 +505,23 @@ typing_hold_max_s: 20
 
 A value that is negative, not a whole number, or a max below the quiet time is ignored: that
 key uses its default (a max below the quiet time becomes the quiet time if the default is still
-shorter) and the log names the key and the value. Typing in any window counts,
-mouse input does not. Your own pastes, from any window, are never held.
+shorter) and the log names the key and the value. Your own pastes never wait for a typing pause.
+
+While Initech types a message into a pane, your keys and pastes from any window or the app
+wait for that message. Once Initech confirms Enter or the send ends for any other reason,
+including failure, your input follows in the order it arrived. This includes Esc, Ctrl+C,
+Enter, Shift+Enter, clicks, wheel events and focus reports. Other panes stay responsive.
+Keys and pastes count as typing as soon as they arrive, so the next message waits for your
+next pause. Mouse and focus events do not count as typing. Even with `typing_hold_quiet_s`
+set to zero, your input waits during the send itself.
+
+In Claude Code, if the message never appears in the box, Initech withholds Enter and releases
+your input after waiting 1.5 seconds for the text, up to 4.5 seconds under load. Once your
+keys reach the pane, a later redraw of that message cannot trigger the withheld Enter.
+If the text appears in time, Initech allows 0.5 seconds for the paste to finish, then up to
+1 second to confirm each Enter (at most two attempts). The first 0.2 seconds after Enter
+allow a stashed draft to return before your keys follow it. A stalled write has its own
+2-second limit.
 
 For a send to an agent on another machine, the sending machine sizes its wait from its own
 `typing_hold_max_s`, so give both machines the same value.
@@ -679,6 +694,9 @@ evidence is a missed keepalive.
 
 ### Answering a Stuck Dialog with One Key
 
+If Initech is typing a message into the pane, your key waits its turn with your other
+[input](#typing-hold). The folder trust check applies when the key is about to go in.
+
 `initech keystroke eng1 y` presses one key in eng1's pane: `enter`, `esc`, `ctrl-c`, `y` or `n`, and nothing else is typed. It is how you free a pane stuck at a permission prompt or a yes/no question without opening it. On Claude's numbered permission prompt, `enter` says Yes (the highlighted option) and `esc` says No; `y` and `n` do nothing there, as when typed, and are for Codex approvals and plain y/n questions. `ctrl-c` stops a running command; at a permission prompt it is delivered and leaves the prompt up, since only `enter` and `esc` act there. An open dialog does not hold your key the way it holds a message; the key goes into whatever is on screen, so peek first. The exception is Claude's folder trust prompt (`Quick safety check: Is this a project you created or one you trust?`), which Claude shows first in a folder it does not know. Its highlighted row is `No, exit`, so `enter` would end the agent; `esc` ends it whichever row is highlighted; and a second `ctrl-c` ends it (the first only changes the footer to `Press Ctrl-C again to exit`). All three are refused there, nothing typed: `the folder trust prompt is up and Enter would choose No, exit; open the pane to answer it` (with the cursor moved to the other row, `Enter would choose Yes, I trust this folder`, since trusting a folder is decided in the pane, where its path is readable), `the folder trust prompt is up and Esc would exit Claude; open the pane to answer it`, and `the folder trust prompt is up and Ctrl-C twice would exit Claude; open the pane to answer it`. `y` and `n` are delivered and do nothing there. A key sent at the instant the pane's screen cannot be read is not checked for the prompt and goes in. Only your keys answer a dialog: an agent's key to a pane with a dialog open, super's included, is refused with `a dialog is open; only the operator may answer it`. The folder trust prompts of Grok Build (`Do you trust the contents of this directory?`), Antigravity (`Do you trust the contents of this project?`) and Codex (`Trust this folder?`), which a seat shows when it starts in a folder it does not know, are yours alone the same way, as Claude's is: an agent's key there, any key and super's included, is refused with `a folder trust prompt is up; only the operator may answer it`, the prompt stays up and waits for you, and an agent's key to a Grok Build, Antigravity or Codex seat whose screen cannot be read at that instant is refused with `<agent>'s screen could not be read, and it may be a folder trust prompt; only the operator may send a key unread`. Your own key there goes in as typed. `key y delivered to eng1` means the key reached the pane. `not delivered to eng1: ...` (exit 1) means nothing was typed: an unknown key name, an agent that is not running, a suspended agent (a key never wakes one; it stays parked), a folder trust prompt, or another agent's key to an agent in do-not-disturb (a key is never queued for later). Your own keys go through do-not-disturb, and so do super's with `--urgent`.
 
 ### Agent Lost Context (Post-Compaction)
@@ -736,7 +754,7 @@ Recovery: `initech send <agent> "You were working on <bead-id>. Run bd show <bea
 - Claude Code, Codex, and generic panes launched with the `agy` executable have delivery checks. When a role omits `agent_type`, the `codex` and `agy` executables select their own readers. Initech checks for the pasted text in the composer before pressing Enter. A new user message above the emptied composer confirms delivery. On Codex and agy, Initech compares the visible text with the sent message after rendering Markdown and collapsing whitespace. A complete short message can match exactly. A partial preview must match from the start for at least 16 Unicode characters after normalization. The display’s trailing ellipsis and keyboard hint do not count toward that minimum. A message taller than agy's input box scrolls it, and agy shows `> ↑ N more lines` on the prompt row: Initech reads the rows under that marker as the end of the sent text, including a long word (such as a path) that agy split across rows or whose start is hidden above them. If the text is still in the box after Enter, the send answers `not delivered to <agent>: Enter not taken; the text is still in the composer` and exits 1. If the proof is incomplete, the send exits 2 and saves the screen beside the log.
 - For Grok Build, Initech holds sends with or without `--after` until the seat is idle with an empty input box. At the folder trust prompt, status shows `waiting` and `trust_prompt`. Only the operator can answer it. An agent’s key is also refused while the screen is blank or the input box is incomplete. Initech waits for the exact draft to appear, presses Enter once, then checks that the box is empty. An empty box confirms delivery (exit 0). The same draft left in the box means the send failed (exit 1). Missing proof leaves the result unconfirmed (exit 2). Initech never reports steering or native queue placement for Grok.
 - Initech finds the Codex input box by its `›` prompt and the blank rows or horizontal lines around it. A custom status line, a wrapped or clipped footer and the `tab to queue message` hint all leave the same box. If your draft is already there, Initech leaves it alone. An idle pane holds the send with a receipt and reports `waiting for an empty input box`. A working pane refuses the send and suggests `--after`.
-- When a long paste scrolls the Codex box, `↑` at the right edge of the prompt row marks the hidden start. Initech presses Enter only if the entire visible text matches the end of its paste, at least 12 characters are visible, the box started empty, no operator key arrived during the paste and the pane stayed idle or stayed busy. Without that evidence Initech withholds Enter.
+- When a long paste scrolls the Codex box, `↑` at the right edge of the prompt row marks the hidden start. Initech presses Enter only if the entire visible text matches the end of its paste, at least 12 characters are visible, the box started empty, no operator key reached the box during the paste and the pane stayed idle or stayed busy. Without that evidence Initech withholds Enter.
 - Once a Codex pane has shown its box, a send waits up to two seconds for an unreadable box to reappear. If it stays unreadable, the command prints `not delivered to <agent>: Codex composer unreadable for 2s` on stderr and exits 1. Nothing is typed or queued. An `--urgent` send makes its own check without waiting behind that send.
 - A starting or resuming Codex pane can take a minute to show its first box. During that minute a send is held with a receipt. If the box never appears, Initech removes the message and tells the sender `[from initech] the message to <agent> held since <time> was not delivered: Codex showed no composer during its first minute; send it again`. A new send while the box is still missing exits 1 with the same reason. Dialogs, do-not-disturb and `--after` keep their own holds.
 - A send to a working Codex pane steers by default, including when a weekly-limit notice appears above the composer. `steered into <agent>'s running task` means the text appeared in the running turn. Codex displays inline code without its surrounding backticks. Initech checks that rendered text in the user turn and checks the literal text in the input box. Under “Messages to be submitted after next tool call”, two consecutive readings of one new matching item above an empty composer confirm `queued by <agent>: runs at the next step of its running task, N ahead`. The count includes earlier items on that shelf and earlier Initech holds. Under “Queued follow-up inputs”, the receipt is `queued by <agent> behind its running task, N ahead`. Each confirmed outcome exits 0. Codex receives Enter for submission and for a retry while the draft remains visible.

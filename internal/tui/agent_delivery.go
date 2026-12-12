@@ -190,6 +190,7 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	}
 	r := p.agentReader()
 	start := time.Now()
+	defer p.holdOperatorInput()()
 	keys := p.operatorKeys.Load()
 	var body []byte
 	idleAgy := r == agyReader && !before.busy
@@ -377,16 +378,21 @@ func (f agentFrame) matchesDraft(text string) bool {
 // sender from overtaking the head or modifying its composer during proof.
 func (p *Pane) drainAgentQueue() {
 	for {
+		release := p.waitTypingHold()
 		p.sendMu.Lock()
+		endTurn := func() {
+			p.sendMu.Unlock()
+			release()
+		}
 		f := p.readAgentFrame()
 		if !f.free() || p.dialogLatched() || p.inputWedged() {
-			p.sendMu.Unlock()
+			endTurn()
 			return
 		}
 		p.mu.Lock()
 		if !p.alive || p.suspended || p.dnd || len(p.messageQueue) == 0 || p.messageQueue[0].watchPending {
 			p.mu.Unlock()
-			p.sendMu.Unlock()
+			endTurn()
 			return
 		}
 		m := p.messageQueue[0]
@@ -416,12 +422,12 @@ func (p *Pane) drainAgentQueue() {
 			p.messageQueue = append([]QueuedMessage{m}, p.messageQueue...)
 			p.mu.Unlock()
 			p.heldChanged()
-			p.sendMu.Unlock()
+			endTurn()
 			return
 		}
 		p.mu.Unlock()
 		p.heldChanged()
-		p.sendMu.Unlock()
+		endTurn()
 		line := "delivered to " + p.name
 		if v.Outcome != DeliveryDelivered {
 			line = v.Reason

@@ -176,10 +176,20 @@ func keystrokePane(p *Pane, key string, o sendOrigin) SendVerdict {
 		LogInfo("keystroke", "KEY NOT DELIVERED: do-not-disturb", "pane", p.name, "key", key, "from", o.From)
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: keystrokeDNDReason(p.name, age)}
 	}
-	// sendMu: a key never lands inside a send's paste or between its body
-	// and its Enter.
+	if o.From == operatorSender {
+		if v, held := p.heldOperatorCall(func() SendVerdict {
+			return keystrokeLocked(p, key, b, o)
+		}); held {
+			return v
+		}
+	}
 	p.sendMu.Lock()
 	defer p.sendMu.Unlock()
+	return keystrokeLocked(p, key, b, o)
+}
+
+// Check the screen when the key will actually be written, under sendMu.
+func keystrokeLocked(p *Pane, key, b string, o sendOrigin) SendVerdict {
 	if p.ptmx == nil {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: p.name + " is not running"}
 	}
@@ -201,6 +211,9 @@ func keystrokePane(p *Pane, key string, o sendOrigin) SendVerdict {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("%s: %v", p.name, err)}
 	} else if wrote != childWritten {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: p.name + " is not reading its input"}
+	}
+	if o.From == operatorSender {
+		p.operatorKeys.Add(1)
 	}
 	LogInfo("keystroke", "key delivered", "pane", p.name, "key", key, "from", o.From)
 	return SendVerdict{Outcome: DeliveryDelivered}

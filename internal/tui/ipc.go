@@ -699,12 +699,20 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 		mode = "raw"
 	}
 	LogDebug("inject", "send start", "pane", pane.Name(), "agent_type", pane.AgentType(), "mode", mode, "bytes", len(text), "enter", enter)
+	// Hold before the edit snapshot. A key queued during this paste
+	// invalidates a later repaint only once the key reaches the pane.
+	defer pane.holdOperatorInput()()
 	var paste *pendingSubmit
+	var draft string
 	if !pane.noBracketedPaste && enter {
 		paste = newPendingSubmit(text, mode, "")
 		paste.keysBeforePaste.Store(pane.operatorKeys.Load())
-		before, _ := submitBox(emuRowsBlocking(pane.emu))
+		rows := emuRowsBlocking(pane.emu)
+		before, _ := submitBox(rows)
 		paste.hadDraft = submitHasDraft(before)
+		if paste.hadDraft {
+			draft, _, _ = composerTailFromRows(rows)
+		}
 	}
 	// Stash any partially typed input before injecting so that the incoming
 	// message doesn't corrupt text the user was composing (ini-gd0). Codex/raw
@@ -722,7 +730,8 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	//
 	// ONLY INTO A TERMINAL IN RAW MODE (ini-933): read at this moment, see
 	// stash_mode.go. In cooked mode the byte is XOFF and freezes the pane.
-	if !pane.noBracketedPaste && enter && pane.stashKeyAllowed() {
+	if paste != nil && pane.stashKeyAllowed() {
+		paste.stashedDraft = draft
 		pane.emu.SendKey(uv.KeyPressEvent(uv.Key{Code: 's', Mod: uv.ModCtrl}))
 		time.Sleep(75 * time.Millisecond)
 	}
@@ -809,6 +818,7 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 			return rawSubmitVerdict(pane)
 		}
 		sendSubmitKey(pane.emu, pane.submitKey)
+		pane.awaitEncodedInput() // No confirmation wait to put Enter ahead of released bytes.
 		return rawSubmitVerdict(pane)
 	}
 
@@ -941,6 +951,11 @@ func watchSubmit(pane *Pane, ps *pendingSubmit, sentAt time.Time) (submitOutcome
 			if held {
 				seen = true
 			} else if seen && found {
+				// The body has gone, but a clear frame can precede
+				// restoration. Keep held keys behind the draft even then.
+				if ps.stashedDraft != "" && tail != ps.stashedDraft {
+					pane.awaitDraftRestore(ps.stashedDraft, sentAt)
+				}
 				cols, rows := pane.emuSize()
 				LogInfo("inject", "submitted: composer cleared", "pane", pane.Name(), "mode", ps.mode,
 					"ms", time.Since(sentAt).Milliseconds(), "text", ps.preview,
@@ -978,6 +993,27 @@ func watchSubmit(pane *Pane, ps *pendingSubmit, sentAt time.Time) (submitOutcome
 // Claude to restore a stashed draft into the box, so an empty composer read
 // before the restore is not taken as the box having cleared.
 var submitRestoreWindow = 200 * time.Millisecond
+
+// awaitDraftRestore uses only the time left in the existing restore window
+// after this Enter. A missing restore cannot cause a retry or pin the keys.
+func (p *Pane) awaitDraftRestore(draft string, sentAt time.Time) {
+	for {
+		left := time.Until(sentAt.Add(submitRestoreWindow))
+		if left <= 0 {
+			return
+		}
+		select {
+		case <-p.closingC():
+			return
+		case <-time.After(min(left, composerEchoPoll)):
+		}
+		if rows, ok := tryScreenRows(p); ok {
+			if tail, _, found := composerTailFromRows(rows); found && tail == draft {
+				return
+			}
+		}
+	}
+}
 
 // bodyShownAbove reports whether the first and last lines of our body show
 // above the box's prompt row (the transcript, or the queued line, which Claude
@@ -1533,6 +1569,7 @@ func (t *TUI) injectText(pane *Pane, m QueuedMessage) SendVerdict {
 	pane.lastMessageReceived = time.Now()
 	pane.mu.Unlock()
 	waitForCodexReadyIfNeeded(pane)
+	defer pane.waitTypingHold()()
 	pane.sendMu.Lock()
 	defer pane.sendMu.Unlock()
 	pane.setSendFrom(m.From) // a re-hold keeps the sender (ini-8rkg)
@@ -2373,6 +2410,7 @@ type pendingSubmit struct {
 	emptySample      []string
 	mode             string       // Injection mode, for the log.
 	tailAtWithhold   string       // The composer tail when we withheld: "nothing has changed yet".
+	stashedDraft     string       // Before Ctrl+S. Only used during the bounded restore window.
 	seenInBox        bool         // Our body was already seen in the box before the watch began (ini-pkin).
 	census           submitCensus // What this send's samples saw, before the Enter and after, for the UNKNOWN line (ini-s1kd).
 	lastRows         []string     // The screen the last sample read, for the UNKNOWN capture (ini-xl9); written only by the goroutine sampling this pendingSubmit.

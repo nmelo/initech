@@ -203,7 +203,7 @@ func TestCodexStartupHold(t *testing.T) {
 // marker. Only the words have been replaced. Build the known paste from
 // those fixture words, independently of the reader.
 func TestCodexScrolledDraft(t *testing.T) {
-	for _, scenario := range []string{"scroll-1", "scroll-2", "scroll-3", "scroll-4", "scroll-5", "scroll-6", "scroll-7", "clipped", "hint-only", "no marker", "not at edge", "foreign rune", "wrong suffix", "short", "twelve", "key", "key after Enter", "busy changed", "occupied"} {
+	for _, scenario := range []string{"scroll-1", "scroll-2", "scroll-3", "scroll-4", "scroll-5", "scroll-6", "scroll-7", "clipped", "hint-only", "no marker", "not at edge", "foreign rune", "wrong suffix", "short", "twelve", "held key", "key", "key after Enter", "busy changed", "occupied"} {
 		t.Run(scenario, func(t *testing.T) {
 			sendBubble(t, func(t *testing.T) {
 				file := "scroll-2"
@@ -280,6 +280,9 @@ func TestCodexScrolledDraft(t *testing.T) {
 				if scenario == "occupied" {
 					verdict = DeliveryNotDelivered
 				}
+				if scenario == "held key" {
+					child.pasted = func() { p.SendKey(holdKey('y')) }
+				}
 				if scenario == "key" {
 					paint := child.screen
 					child.screen = func(s string) string { p.noteOperatorKey(); return paint(s) }
@@ -291,6 +294,12 @@ func TestCodexScrolledDraft(t *testing.T) {
 				v := narrowSend(t, app, p, "send", msg)
 				if got := child.enters.Load(); got != want || v.Delivery != verdict || v.OK != (verdict != DeliveryNotDelivered) {
 					t.Fatalf("submits %d want %d, verdict %+v want %s", got, want, v, verdict)
+				}
+				if scenario == "held key" {
+					synctest.Wait()
+					if got := holdOutside(child); got != "\ry" {
+						t.Fatalf("outside paste = %q, want Enter then y", got)
+					}
 				}
 				if w, _, _ := child.stream(); scenario == "occupied" && w != "" {
 					t.Fatalf("overwrote draft %q", w)

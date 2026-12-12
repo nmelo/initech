@@ -1,7 +1,7 @@
 package tui
 
 import (
-	"bytes"
+	"regexp"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -85,6 +85,12 @@ type holdLine struct {
 // from this window or any other. Mouse input is not typing and never calls it.
 func (p *Pane) noteOperatorKey() {
 	p.operatorKeys.Add(1)
+	p.noteTyping()
+}
+
+// A queued key starts the quiet interval now. It changes the composer's
+// edit counter only at replay, when it can first affect a submit.
+func (p *Pane) noteTyping() {
 	p.lastOperatorKey.Store(p.holdClockOrReal().Now().UnixNano())
 }
 
@@ -122,18 +128,32 @@ func (p *Pane) waitTypingHold() (release func()) {
 		l.cond = sync.NewCond(&l.mu)
 	}
 	since, typed := p.sinceOperatorKey(arrival)
-	if l.next == l.serving && (!typed || since >= s.quiet) {
-		l.mu.Unlock()
-		return func() {}
-	}
+	// Even an idle pane reserves its turn through delivery. Otherwise a
+	// second send can pass the quiet check before the first held key arrives
+	// and wait only on sendMu, never seeing that keystroke.
+	waiting := l.next != l.serving || (typed && since < s.quiet)
 	ticket := l.next
 	l.next++
-	p.heldCount.Add(1)
+	if waiting {
+		p.heldCount.Add(1)
+	}
 	for l.serving != ticket {
 		l.cond.Wait()
 	}
 	l.mu.Unlock()
 
+	release = func() {
+		if waiting {
+			p.heldCount.Add(-1)
+		}
+		l.mu.Lock()
+		l.serving++
+		l.cond.Broadcast()
+		l.mu.Unlock()
+	}
+	if !waiting {
+		return release
+	}
 	capReached := false
 	for p.alivePane() {
 		now := clk.Now()
@@ -151,20 +171,15 @@ func (p *Pane) waitTypingHold() (release func()) {
 	LogInfo("send", "message held", "pane", p.name, "reason", "operator typing",
 		"held_s", clk.Now().Sub(arrival).Round(100*time.Millisecond).Seconds(), "cap_reached", capReached)
 
-	return func() {
-		p.heldCount.Add(-1)
-		l.mu.Lock()
-		l.serving++
-		l.cond.Broadcast()
-		l.mu.Unlock()
-	}
+	return release
 }
 
-// isMouseOrFocusReport reports whether raw input from another window's stream
-// is a mouse or focus report rather than a key: those are not typing.
+// A stream read may contain several reports followed by a key. Exempt
+// only complete runs of focus, X10 mouse or SGR mouse reports.
+var streamReports = regexp.MustCompile(`^(?:\x1b\[(?:[IO]|M...|<[0-9]+;[0-9]+;[0-9]+[Mm]))+$`)
+
 func isMouseOrFocusReport(b []byte) bool {
-	return bytes.HasPrefix(b, []byte("\x1b[<")) || bytes.HasPrefix(b, []byte("\x1b[M")) ||
-		bytes.Equal(b, []byte("\x1b[I")) || bytes.Equal(b, []byte("\x1b[O"))
+	return streamReports.Match(b)
 }
 
 // deliverOffReader delivers a control-stream send on its own goroutine, so a

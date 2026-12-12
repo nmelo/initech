@@ -23,7 +23,6 @@ import (
 var sendMuTakers = map[string]string{
 	"Pane.drainAgentQueue":          "off-main held-mail drain goroutine",
 	"Pane.deliverClean":             "the send path: IPC, forward and drain goroutines",
-	"Pane.FlushPaste":               "inside its own goroutine, never on the caller's",
 	"Pane.closeOffMain":             "inside the teardown goroutine",
 	"TUI.restartOffMain":            "the restart goroutine",
 	"TUI.handleIPCStop":             "an IPC connection goroutine",
@@ -39,7 +38,7 @@ var sendMuTakers = map[string]string{
 
 // goroutineOnlySendMuTakers must take the lock only inside a func literal: their
 // own body runs on the main goroutine.
-var goroutineOnlySendMuTakers = map[string]bool{"Pane.FlushPaste": true, "Pane.closeOffMain": true}
+var goroutineOnlySendMuTakers = map[string]bool{"Pane.closeOffMain": true}
 
 // mainPathFuncs run on the main goroutine, or are called straight from it. None
 // may take sendMu, write to a child or close a pane in its own body.
@@ -47,7 +46,7 @@ var mainPathFuncs = []string{
 	"parkPaneSuspended", "TUI.parkPaneRecorded", "TUI.suspendAgent", "TUI.restartPane",
 	"TUI.handleTopKey", "Pane.FlushPaste", "Pane.SendKey", "Pane.SendPaste", "Pane.ForwardMouse",
 	"Pane.ForwardWheel", "Pane.closeOffMain", "Pane.beginClose", "Pane.markClosing",
-	"Pane.responseLoop", "Pane.writeInput",
+	"Pane.responseLoop", "Pane.writeInput", "Pane.operatorInput", "Pane.writeOperatorItem",
 }
 
 // funcKey names a function declaration: Recv.Name, or Name.
@@ -302,12 +301,12 @@ func TestCensus_EveryMessageIsCleanedBeforeItIsTyped(t *testing.T) {
 		}
 	})
 	want := map[string]string{
-		"sendPaneTextLocked": "Pane.deliverClean TUI.injectText",
+		"sendPaneTextLocked": "Pane.deliverCleanLocked TUI.injectText",
 		// FlushPaste is the operator's own paste into the focused pane: their
 		// typing at the keyboard, not a message, and not cleaned.
-		"bracketedBody":  "Pane.FlushPaste Pane.deliverClean Pane.typeAgentMessage agyPasteBody sendPaneTextLocked",
+		"bracketedBody":  "Pane.FlushPaste Pane.deliverCleanLocked Pane.typeAgentMessage agyPasteBody sendPaneTextLocked",
 		"agyPasteBody":   "Pane.typeAgentMessage",
-		"Pane.writeBody": "Pane.deliverClean Pane.typeAgentMessage sendPaneTextLocked",
+		"Pane.writeBody": "Pane.deliverCleanLocked Pane.typeAgentMessage sendPaneTextLocked",
 	}
 	for callee, w := range want {
 		var got []string
