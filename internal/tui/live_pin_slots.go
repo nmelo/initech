@@ -8,13 +8,13 @@ import (
 )
 
 // pastGridNoticeFor is how long the bar shows the line naming pins that have
-// no free live slot on entry to Live.
+// no free live slot on entry to a fixed Live grid.
 const pastGridNoticeFor = 5 * time.Second
 
 // placePastGridPins runs once on entry to Live. A pin made in a live split
 // may carry a slot number past the current grid (agentsToggleLivePin).
 // In slot order, move those pins to the lowest free slots. The rest keep
-// their numbers until a later entry has room. The bar names them once.
+// their numbers until a later entry has room. A fixed grid names them once.
 func (t *TUI) placePastGridPins() {
 	numSlots := t.layoutState.GridCols * t.layoutState.GridRows
 	type pin struct {
@@ -48,7 +48,8 @@ func (t *TUI) placePastGridPins() {
 		}
 		occupied[free] = true
 	}
-	if len(waiting) == 0 {
+	// TickAuto shows every pin, even beyond the last fixed grid.
+	if len(waiting) == 0 || t.layoutState.LiveAuto {
 		return
 	}
 	t.cmd.notice = pastGridNotice(waiting)

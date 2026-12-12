@@ -261,7 +261,9 @@ Option+Shift+F holds the focused agent on the left and shows the working or wait
 
 In the Agents panel, pressing `p` on an unpinned agent always pins it in this split. If every slot in the grid you came from is pinned, the new pin gets the next unused number beyond that grid. This works even if you entered the split from a static layout.
 
-Each time you enter Live, pins beyond the grid move into free slots, lowest pin number first. This happens when you leave a split for Live, choose a Live preset, press Shift+Option+1–7, set a grid with Option+L, run `live`, or restart into Live. Pins that still have no slot keep their numbers and never displace another pin. The bar names them once per entry, for example `<agent> is pinned with no free live slot; it shows when one is free`. In Live itself, a pin with no free slot is still refused with `all live slots are pinned`.
+Each time you enter Live, pins beyond the grid move into free slots, lowest pin number first. This happens when you leave a split for Live, choose a Live preset, press Shift+Option+1–7, set a grid with Option+L, run `live`, or restart into Live. Pins that still have no slot keep their numbers and never displace another pin.
+
+On a fixed Live grid, the bar names waiting pins once per entry, for example `<agent> is pinned with no free live slot; it shows when one is free`. Automatic Live expands to show every pin and issues no such warning. In Live itself, a new pin with no free slot is still refused with `all live slots are pinned`.
 
 When exactly one agent shows on the right, the two panes share the width equally; with two or more on the right, the left agent keeps its 40% column and the others share the rest, as in the Focus split. The widths follow the count as agents start and stop, with no key.
 

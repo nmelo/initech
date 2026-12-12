@@ -102,6 +102,22 @@ func TestLivePinEntrySplitReturn(t *testing.T) {
 	}
 }
 
+func restartLiveGrid(t *testing.T, root, split string) *TUI {
+	t.Helper()
+	tui := liveFocusTUI(t)
+	tui.projectRoot = root
+	ls, ok := LoadLayout(root, []string{"a", "b", "c", "d"})
+	if !ok || ls.Mode != LayoutLive || ls.Split != split {
+		t.Fatal("saved Live layout did not load")
+	}
+	tui.layoutState = ls
+	tui.fleetState()
+	tui.initLiveEngine(0)
+	tui.adoptLoadedSplit(false)
+	tui.applyLayout()
+	return tui
+}
+
 func TestLivePinEntryRestart(t *testing.T) {
 	for name, split := range map[string]string{"Live": "", "UnderFocusLive": splitLive} {
 		t.Run(name, func(t *testing.T) {
@@ -115,17 +131,7 @@ func TestLivePinEntryRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			tui := liveFocusTUI(t)
-			tui.projectRoot = root
-			ls, ok := LoadLayout(root, []string{"a", "b", "c", "d"})
-			if !ok || ls.Mode != LayoutLive || ls.Split != split {
-				t.Fatal("saved Live layout did not load")
-			}
-			tui.layoutState = ls
-			tui.fleetState()
-			tui.initLiveEngine(0)
-			tui.adoptLoadedSplit(false)
-			tui.applyLayout()
+			tui := restartLiveGrid(t, root, split)
 			if split != "" {
 				if tui.liveFocus == nil || tui.layoutState.LivePinned["d"] != 2 || tui.cmd.notice != "" {
 					t.Fatalf("placement under saved split: pins %v, notice %q", tui.layoutState.LivePinned, tui.cmd.notice)
@@ -136,6 +142,48 @@ func TestLivePinEntryRestart(t *testing.T) {
 			fs, err := LoadFleetState(root)
 			if err != nil || fs.LivePinnedMap()["d"] != 1 {
 				t.Fatalf("placement did not survive reload: %v", err)
+			}
+		})
+	}
+}
+
+// Automatic Live draws every pin even when the previous grid was full.
+func TestLivePinEntryAutoShowsAllPins(t *testing.T) {
+	for _, path := range []string{"Preset", "Command", "Restart", "SplitReturn"} {
+		t.Run(path, func(t *testing.T) {
+			tui := liveFocusTUI(t)
+			tui.layoutPresets = defaultLayoutPresets()
+			if path == "Restart" {
+				tui.projectRoot = t.TempDir()
+			}
+			tui.execCmd("grid 2x1")
+			if path == "SplitReturn" {
+				tui.execCmd("live auto")
+			}
+			altShiftF(tui)
+			togglePanelPins(t, tui, "a", "b", "d")
+			altShiftF(tui)
+			switch path {
+			case "Preset":
+				tui.handleKey(altKey('7'))
+			case "Command", "Restart":
+				tui.execCmd("live auto")
+				if path == "Restart" {
+					tui = restartLiveGrid(t, tui.projectRoot, "")
+				}
+			}
+			want := map[string]int{"a": 0, "b": 1, "d": 2}
+			if tui.layoutState.Mode != LayoutLive || !tui.layoutState.LiveAuto || !maps.Equal(tui.fleetState().LivePinnedMap(), want) {
+				t.Fatalf("expected automatic Live with pins %v, got mode %v auto %v pins %v", want, tui.layoutState.Mode, tui.layoutState.LiveAuto, tui.layoutState.LivePinned)
+			}
+			drawn := liveFocusPlan(tui)
+			for name := range want {
+				if !slices.Contains(drawn, name) {
+					t.Fatalf("pinned %s missing from %v", name, drawn)
+				}
+			}
+			if tui.cmd.notice != "" || !tui.cmd.noticeUntil.IsZero() {
+				t.Fatalf("automatic Live drew %v but the bar says %q until %v", drawn, tui.cmd.notice, tui.cmd.noticeUntil)
 			}
 		})
 	}

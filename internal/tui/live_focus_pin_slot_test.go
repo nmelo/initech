@@ -66,6 +66,7 @@ func TestLiveFocusPinSlot_PlainLiveKeepsItsLimit(t *testing.T) {
 // the bar names the one left, once.
 func TestLiveFocusPinSlot_OnExitExtrasFillFreeSlotsLowestFirst(t *testing.T) {
 	tui := fullLiveTUI(t)
+	tui.execCmd("live 2x1")
 	altShiftF(tui)
 	for _, name := range []string{"d", "c"} {
 		selectAgent(t, tui, name)
@@ -107,6 +108,7 @@ func TestLiveFocusPinSlot_OnExitExtrasFillFreeSlotsLowestFirst(t *testing.T) {
 // one line names them all.
 func TestLiveFocusPinSlot_OneLineNamesEveryPinLeftWaiting(t *testing.T) {
 	tui := fullLiveTUI(t)
+	tui.execCmd("live 2x1")
 	altShiftF(tui)
 	for _, name := range []string{"c", "d"} {
 		selectAgent(t, tui, name)
