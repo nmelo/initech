@@ -10,7 +10,7 @@ package tui
 // aqy rig -- the real binary on a real PTY, sh children whose screen is static
 // by construction -- with six panes and no viewer.
 //
-// Four numbers over a five-second window after boot has settled: sentinel-row
+// Four numbers over at least five seconds after boot has settled: sentinel-row
 // emissions (the bead's own metric, per pane per second), bytes per second,
 // frames per second from the app log's periodic frame stamps, and the TUI
 // process's CPU%. The assertion is the acceptance criterion: static content
@@ -18,14 +18,13 @@ package tui
 // fleet); no environment gate, so CI's full-suite leg runs it as is.
 
 import (
-	"bytes"
+	"bufio"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -40,6 +39,7 @@ const (
 
 // p39Measurement is one window's worth of numbers.
 type p39Measurement struct {
+	window                time.Duration
 	sentinelPerPanePerSec float64
 	bytesPerSec           float64
 	framesPerSec          float64
@@ -51,6 +51,7 @@ func TestP39_StaticFleetRepaintsNothing(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the binary and boots a six-pane fleet; run without -short")
 	}
+	t.Parallel()
 	root, err := os.MkdirTemp("", "p39")
 	if err != nil {
 		t.Fatalf("temp: %v", err)
@@ -66,7 +67,7 @@ func TestP39_StaticFleetRepaintsNothing(t *testing.T) {
 		cfg += "    - " + role + "\n"
 	}
 	cfg += "claude_command:\n    - sh\nclaude_args:\n    - \"-c\"\n" +
-		"    - \"for i in 1 2 3 4 5 6; do echo LINE-$i-P39-STATIC; done; sleep 300\"\n"
+		"    - \"for i in 1 2 3 4 5 6; do echo LINE-$i-P39-STATIC; done; while read -r line; do :; done\"\n"
 	os.WriteFile(filepath.Join(root, "initech.yaml"), []byte(cfg), 0o644)
 
 	bin := filepath.Join(t.TempDir(), "initech-p39")
@@ -76,92 +77,133 @@ func TestP39_StaticFleetRepaintsNothing(t *testing.T) {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 
+	// Stream the real render and activity log on the child's fd 3. A
+	// static screen may emit no PTY bytes for the whole measurement.
+	logR, logW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logR.Close()
+	defer logW.Close()
+	dir := filepath.Join(root, ".initech")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/fd/3", filepath.Join(dir, logFileName)); err != nil {
+		t.Fatal(err)
+	}
 	w1 := newCmd(bin, root)
+	w1.ExtraFiles = []*os.File{logW}
+	w1.Env = append(w1.Env, "INITECH_SOCKET="+filepath.Join(dir, "unused.sock"), "INITECH_AGENT=", "DO_NOT_TRACK=1")
 	ptmx, err := pty.StartWithSize(w1, &pty.Winsize{Rows: 40, Cols: 120})
+	logW.Close() // The scanner sees EOF if window 1 exits.
 	if err != nil {
 		t.Fatalf("start window 1: %v", err)
 	}
-	defer func() { ptmx.Close(); w1.Process.Kill(); w1.Process.Wait() }()
-
-	var rawOut bytes.Buffer
-	var rawMu sync.Mutex
-	snapshot := func() []byte { rawMu.Lock(); defer rawMu.Unlock(); return append([]byte(nil), rawOut.Bytes()...) }
-	stop := make(chan struct{})
-	go func() {
-		buf := make([]byte, 32*1024)
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			n, err := ptmx.Read(buf)
-			if n > 0 {
-				rawMu.Lock()
-				rawOut.Write(buf[:n])
-				rawMu.Unlock()
-			}
-			if err != nil {
-				return
-			}
-		}
+	out := recordPipe(t, ptmx)
+	defer func() {
+		w1.Process.Kill()
+		w1.Wait()
+		ptmx.Close()
+		<-out.done
 	}()
-	defer close(stop)
 
-	// Boot: every pane has painted its block at least once.
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		if bytes.Count(snapshot(), []byte("LINE-6-P39-STATIC")) >= p39Panes {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("fleet did not boot: %d of %d panes painted", bytes.Count(snapshot(), []byte("LINE-6-P39-STATIC")), p39Panes)
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	// Settle: past the activity window, so no pane is "running" any more and
-	// its KITT bar is not animating. The screen is now static by construction.
-	time.Sleep(6 * time.Second)
-
-	m := p39Measure(t, w1.Process.Pid, filepath.Join(root, ".initech", "initech.log"), snapshot, p39Window)
+	log := bufio.NewScanner(logR)
+	p39AwaitStatic(t, log, out)
+	m := p39Measure(t, w1.Process.Pid, log, out)
 	t.Logf("ini-p39 static fleet (%d panes, %s window): sentinel row emitted %d times = %.1f per pane per second; "+
 		"%.0f bytes/s; %.1f frames/s; TUI CPU %.1f%%",
-		p39Panes, p39Window, m.sentinelCount, m.sentinelPerPanePerSec, m.bytesPerSec, m.framesPerSec, m.cpuPercent)
+		p39Panes, m.window, m.sentinelCount, m.sentinelPerPanePerSec, m.bytesPerSec, m.framesPerSec, m.cpuPercent)
 
 	// The acceptance criterion: static content emits ~nothing. One straggler
 	// frame per pane at the window's edge is tolerated; sixty a second is not.
 	if m.sentinelCount > p39Panes {
 		t.Errorf("window 1 re-emitted static content %d times in %s (%.1f per pane per second); "+
-			"tcell's differential update is being defeated every frame", m.sentinelCount, p39Window, m.sentinelPerPanePerSec)
+			"tcell's differential update is being defeated every frame", m.sentinelCount, m.window, m.sentinelPerPanePerSec)
 	}
 }
 
-// p39Measure takes the four numbers across one window.
-func p39Measure(t *testing.T, pid int, logPath string, snapshot func() []byte, window time.Duration) p39Measurement {
+var (
+	p39ActivityLine = regexp.MustCompile(`msg="\[activity\] state changed" pane=(\S+) from=\S+ to=(\S+)`)
+	p39FrameLine    = regexp.MustCompile(`time=(\S+) level=INFO msg="\[render\] screen.Show done" frame=(\d+)`)
+)
+
+// p39AwaitStatic waits for each pane to go idle and the PTY to show all
+// six blocks. The original boot bound is checked on log events.
+func p39AwaitStatic(t *testing.T, log *bufio.Scanner, out *pipeRecord) {
 	t.Helper()
-	startBytes := len(snapshot())
+	boot := time.Now()
+	idle := make(map[string]bool)
+	var painted strings.Builder
+	for log.Scan() {
+		if a := p39ActivityLine.FindStringSubmatch(log.Text()); a != nil {
+			if a[2] == "idle" {
+				idle[a[1]] = true
+			} else {
+				delete(idle, a[1])
+			}
+		}
+		if time.Since(boot) > 30*time.Second {
+			t.Fatalf("fleet did not settle: %d of %d panes idle", len(idle), p39Panes)
+		}
+		if len(idle) == p39Panes {
+			painted.WriteString(out.take())
+			if strings.Count(painted.String(), "LINE-6-P39-STATIC") >= p39Panes {
+				return
+			}
+		}
+	}
+	t.Fatalf("render log ended before the fleet settled: %v", log.Err())
+}
+
+// End on a completed frame spanning at least the original five seconds.
+// A stopped renderer cannot pass just by producing no bytes.
+func p39Measure(t *testing.T, pid int, log *bufio.Scanner, out *pipeRecord) p39Measurement {
+	t.Helper()
 	startCPU := p39CPUSeconds(t, pid)
-	startFrame, startAt := p39LastFrameStamp(t, logPath)
-	time.Sleep(window)
+	start := time.Now()
+	var m p39Measurement
+	var prevAt time.Time
+	var prevFrame int
+	for log.Scan() {
+		f := p39FrameLine.FindStringSubmatch(log.Text())
+		if f == nil {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, f[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame, err := strconv.Atoi(f[2])
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.window = at.Sub(start)
+		if m.window >= p39Window {
+			if prevFrame != 0 && at.After(prevAt) {
+				m.framesPerSec = float64(frame-prevFrame) / at.Sub(prevAt).Seconds()
+			}
+			break
+		}
+		prevFrame, prevAt = frame, at
+	}
+	if m.window < p39Window {
+		t.Fatalf("render log ended before a full static window: %v", log.Err())
+	}
 	endCPU := p39CPUSeconds(t, pid)
-	all := snapshot()
-	endFrame, endAt := p39LastFrameStamp(t, logPath)
-	tail := all[startBytes:]
+	tail := out.take()
 	if path := os.Getenv("P39_DUMP"); path != "" {
 		// The window's raw bytes, for reading which cells were re-emitted.
-		if err := os.WriteFile(path, tail, 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(tail), 0o644); err != nil {
 			t.Logf("dump: %v", err)
 		}
 	}
 
-	m := p39Measurement{sentinelCount: bytes.Count(tail, []byte(p39Sentinel))}
-	secs := window.Seconds()
+	m.sentinelCount = strings.Count(tail, p39Sentinel)
+	secs := m.window.Seconds()
 	m.sentinelPerPanePerSec = float64(m.sentinelCount) / p39Panes / secs
 	m.bytesPerSec = float64(len(tail)) / secs
 	m.cpuPercent = (endCPU - startCPU) / secs * 100
-	if endFrame > startFrame && endAt.After(startAt) {
-		m.framesPerSec = float64(endFrame-startFrame) / endAt.Sub(startAt).Seconds()
-	}
 	return m
 }
 
@@ -184,27 +226,4 @@ func p39CPUSeconds(t *testing.T, pid int) float64 {
 		secs = secs*60 + v
 	}
 	return secs
-}
-
-var p39FrameLine = regexp.MustCompile(`time=(\S+) level=INFO msg="\[render\] enter" frame=(\d+)`)
-
-// p39LastFrameStamp returns the newest "render enter" frame number and its
-// timestamp from the app log. render logs one every 150 frames.
-func p39LastFrameStamp(t *testing.T, logPath string) (int, time.Time) {
-	t.Helper()
-	data, err := os.ReadFile(logPath)
-	if err != nil {
-		return 0, time.Time{}
-	}
-	ms := p39FrameLine.FindAllSubmatch(data, -1)
-	if len(ms) == 0 {
-		return 0, time.Time{}
-	}
-	last := ms[len(ms)-1]
-	n, _ := strconv.Atoi(string(last[2]))
-	ts, err := time.Parse(time.RFC3339Nano, string(last[1]))
-	if err != nil {
-		t.Logf("frame stamp %q: %v", last[1], err)
-	}
-	return n, ts
 }

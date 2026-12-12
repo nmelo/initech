@@ -56,8 +56,7 @@ func r0q14Paint(t *testing.T, p *Pane, rows []string) {
 // r0q14At is a live pane showing the capture, and what reaches its PTY.
 func r0q14At(t *testing.T, file string) (*Pane, func() string) {
 	t.Helper()
-	shortSubmitDelays(t)
-	p, _, typed := dndPane(t, "a")
+	p, _, typed := r0q9Pane(t, "a")
 	r0q14Paint(t, p, lvxwFixture(t, file))
 	return p, typed
 }
@@ -70,7 +69,7 @@ func r0q14Refused(t *testing.T, p *Pane, typed func() string, key string, o send
 	if v.Outcome != DeliveryNotDelivered || v.Reason != words {
 		t.Errorf("%s from %q: %q (%s), want not delivered: %s", key, o.From, v.Outcome, v.Reason, words)
 	}
-	if got := r0q9Typed(typed, ""); got != "" {
+	if got := typed(); got != "" {
 		t.Errorf("%s from %q: the PTY got %q, want nothing", key, o.From, got)
 	}
 }
@@ -82,7 +81,7 @@ func r0q14Delivered(t *testing.T, p *Pane, typed func() string, key string, o se
 	if v.Outcome != DeliveryDelivered {
 		t.Errorf("%s from %q: %q (%s), want delivered", key, o.From, v.Outcome, v.Reason)
 	}
-	if got := r0q9Typed(typed, r0q9Bytes[key]); got != r0q9Bytes[key] {
+	if got := typed(); got != r0q9Bytes[key] {
 		t.Errorf("%s from %q: the PTY got %q, want %q", key, o.From, got, r0q9Bytes[key])
 	}
 }
@@ -145,25 +144,27 @@ func TestTrustKey_YAndNAreDeliveredOnEveryShape(t *testing.T) {
 func TestTrustKey_TheRepliesCarryTheWords(t *testing.T) {
 	for _, s := range r0q14Shapes {
 		t.Run(s.file, func(t *testing.T) {
-			p, typed := r0q14At(t, s.file)
-			want := r0q14EnterOnNo
-			if s.onYes {
-				want = r0q14EnterOnYes
-			}
-			r := dndCall(t, func(c net.Conn) {
-				dispatchIPC(newTestTUI(p), c, IPCRequest{Action: "keystroke", Target: "a", Text: "enter", From: operatorSender}, nil)
+			sendBubble(t, func(t *testing.T) {
+				p, typed := r0q14At(t, s.file)
+				want := r0q14EnterOnNo
+				if s.onYes {
+					want = r0q14EnterOnYes
+				}
+				r := dndCall(t, func(c net.Conn) {
+					dispatchIPC(newTestTUI(p), c, IPCRequest{Action: "keystroke", Target: "a", Text: "enter", From: operatorSender}, nil)
+				})
+				if r.OK || r.Delivery != DeliveryNotDelivered || r.Error != want {
+					t.Errorf("IPC reply %+v, want not delivered: %s", r, want)
+				}
+				d := &Daemon{panes: []*Pane{p}}
+				cr := d.keystrokeControl(ControlCmd{Action: "keystroke", Target: "a", Text: "enter", From: operatorSender})
+				if cr.OK || cr.Delivery != DeliveryNotDelivered || cr.Error != want {
+					t.Errorf("control reply %+v, want not delivered: %s", cr, want)
+				}
+				if got := typed(); got != "" {
+					t.Errorf("the PTY got %q", got)
+				}
 			})
-			if r.OK || r.Delivery != DeliveryNotDelivered || r.Error != want {
-				t.Errorf("IPC reply %+v, want not delivered: %s", r, want)
-			}
-			d := &Daemon{panes: []*Pane{p}}
-			cr := d.keystrokeControl(ControlCmd{Action: "keystroke", Target: "a", Text: "enter", From: operatorSender})
-			if cr.OK || cr.Delivery != DeliveryNotDelivered || cr.Error != want {
-				t.Errorf("control reply %+v, want not delivered: %s", cr, want)
-			}
-			if got := r0q9Typed(typed, ""); got != "" {
-				t.Errorf("the PTY got %q", got)
-			}
 		})
 	}
 }
@@ -228,7 +229,7 @@ func TestTrustKey_AnyOtherScreenTakesEveryKey(t *testing.T) {
 func TestTrustKey_APromptQuotedAboveARestingBoxIsNotThePrompt(t *testing.T) {
 	rule := strings.Repeat("─", 80)
 	rows := append(lvxwFixture(t, "haiku312_trust_w80.txt"), "", "✻ Worked for 3s", "", rule, "❯ ", rule, "  ⏵⏵ bypass permissions on")
-	p, _, typed := dndPane(t, "a")
+	p, _, typed := r0q9Pane(t, "a")
 	r0q14Paint(t, p, rows)
 	r0q14Delivered(t, p, typed, "enter", r0q14Operator)
 }
@@ -237,7 +238,7 @@ func TestTrustKey_APromptQuotedAboveARestingBoxIsNotThePrompt(t *testing.T) {
 // option rows, one directly under the other: the phrases apart in a paragraph
 // are not the prompt.
 func TestTrustKey_ThePhrasesApartAreNotThePrompt(t *testing.T) {
-	p, _, typed := dndPane(t, "a")
+	p, _, typed := r0q9Pane(t, "a")
 	r0q14Paint(t, p, []string{
 		"The prompt highlights No, exit by default, so Enter ends the agent.",
 		"The other option reads Yes, I trust this folder and takes a Down first.",
@@ -302,7 +303,7 @@ func TestTrustKey_DoNotDisturbKeepsItsVerdict(t *testing.T) {
 	if v.Outcome != DeliveryNotDelivered || !strings.HasSuffix(v.Reason, "; a key is never queued") {
 		t.Errorf("%q (%s), want do-not-disturb's refusal", v.Outcome, v.Reason)
 	}
-	if got := r0q9Typed(typed, ""); got != "" {
+	if got := typed(); got != "" {
 		t.Errorf("the PTY got %q", got)
 	}
 }
@@ -323,7 +324,10 @@ func TestTrustKey_ADeadPaneKeepsItsVerdict(t *testing.T) {
 	p.mu.Lock()
 	p.alive = false
 	p.mu.Unlock()
-	p.ptmx.Close()
+	// capturePty records unconditionally. Use a real closed pipe here.
+	_, w := memPipe(t)
+	p.ptmx = w
+	w.Close()
 	v := keystrokePane(p, "enter", r0q14Operator)
 	if v.Outcome != DeliveryNotDelivered || !strings.HasPrefix(v.Reason, "a: ") {
 		t.Errorf("%q (%s), want not delivered with the write's error", v.Outcome, v.Reason)
@@ -334,54 +338,53 @@ func TestTrustKey_ADeadPaneKeepsItsVerdict(t *testing.T) {
 // bound: the key never waits on a wedged emulator, and this is the stated
 // residue (delivered, the prompt unseen).
 func TestTrustKey_AHeldScreenTakesTheExistingPath(t *testing.T) {
-	p, typed := r0q14At(t, "haiku312_trust_w80.txt")
-	p.renderMu.Lock()
-	done := make(chan SendVerdict, 1)
-	go func() { done <- keystrokePane(p, "enter", r0q14Operator) }()
-	select {
-	case v := <-done:
-		p.renderMu.Unlock()
-		if v.Outcome != DeliveryDelivered {
-			t.Errorf("%q (%s), want the existing verdict: delivered", v.Outcome, v.Reason)
+	sendBubble(t, func(t *testing.T) {
+		p, typed := r0q14At(t, "haiku312_trust_w80.txt")
+		p.renderMu.Lock()
+		done := make(chan SendVerdict, 1)
+		go func() { done <- keystrokePane(p, "enter", r0q14Operator) }()
+		select {
+		case v := <-done:
+			p.renderMu.Unlock()
+			if v.Outcome != DeliveryDelivered {
+				t.Errorf("%q (%s), want the existing verdict: delivered", v.Outcome, v.Reason)
+			}
+			if got := typed(); got != "\r" {
+				t.Errorf("the PTY got %q", got)
+			}
+		case <-time.After(5 * time.Second):
+			p.renderMu.Unlock()
+			t.Fatal("the key waited on a held screen")
 		}
-		if got := r0q9Typed(typed, "\r"); got != "\r" {
-			t.Errorf("the PTY got %q", got)
+		p.mu.Lock()
+		skipped := !p.screenSkipSince.IsZero()
+		p.mu.Unlock()
+		if !skipped {
+			t.Error("the skip was not recorded: a wedged pane reads as unmaintained silently")
 		}
-	case <-time.After(5 * time.Second):
-		p.renderMu.Unlock()
-		t.Fatal("the key waited on a held screen")
-	}
-	p.mu.Lock()
-	skipped := !p.screenSkipSince.IsZero()
-	p.mu.Unlock()
-	if !skipped {
-		t.Error("the skip was not recorded: a wedged pane reads as unmaintained silently")
-	}
+	})
 }
 
 // A lock held only for a moment (a render) does not cost the guard its read:
 // the budget outlasts it, and the key is refused.
 func TestTrustKey_AMomentaryHoldStillReadsThePrompt(t *testing.T) {
-	old := keystrokeScreenBudget
-	keystrokeScreenBudget = 10 * time.Second
-	t.Cleanup(func() { keystrokeScreenBudget = old })
-	p, typed := r0q14At(t, "haiku312_trust_w80.txt")
-	p.renderMu.Lock()
-	done := make(chan SendVerdict, 1)
-	go func() { done <- keystrokePane(p, "enter", r0q14Operator) }()
-	time.Sleep(20 * time.Millisecond) // past one 2 ms try
-	p.renderMu.Unlock()
-	if v := <-done; v.Outcome != DeliveryNotDelivered || v.Reason != r0q14EnterOnNo {
-		t.Errorf("%q (%s), want the refusal", v.Outcome, v.Reason)
-	}
-	if got := r0q9Typed(typed, ""); got != "" {
-		t.Errorf("the PTY got %q", got)
-	}
+	sendBubble(t, func(t *testing.T) {
+		p, typed := r0q14At(t, "haiku312_trust_w80.txt")
+		p.renderMu.Lock()
+		// Release after one failed screen read on the bubble clock.
+		time.AfterFunc(2*screenTryBudget, p.renderMu.Unlock)
+		if v := keystrokePane(p, "enter", r0q14Operator); v.Outcome != DeliveryNotDelivered || v.Reason != r0q14EnterOnNo {
+			t.Errorf("%q (%s), want the refusal", v.Outcome, v.Reason)
+		}
+		if got := typed(); got != "" {
+			t.Errorf("the PTY got %q", got)
+		}
+	})
 }
 
 // A blank screen (a pane just started, or feeding the guard nothing) takes
 // every key.
 func TestTrustKey_ABlankScreenTakesTheKey(t *testing.T) {
-	p, _, typed := dndPane(t, "a")
+	p, _, typed := r0q9Pane(t, "a")
 	r0q14Delivered(t, p, typed, "enter", r0q14Operator)
 }

@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nmelo/initech/internal/config"
 )
@@ -101,7 +100,7 @@ func l67zCodexShapes(t *testing.T) []l67zShape {
 // PTY.
 func l67zAt(t *testing.T, seat string, rows []string) (*Pane, func() string) {
 	t.Helper()
-	p, _, typed := dndPane(t, "a")
+	p, _, typed := r0q9Pane(t, "a")
 	switch seat {
 	case "agy":
 		p.agentType = config.AgentTypeGeneric
@@ -155,6 +154,7 @@ func TestTrustKeyAgy_DownAndDigitsAreUnknownKeys(t *testing.T) {
 
 // AC3: the operator's key on the same prompts goes in, as before.
 func TestTrustKeyAgyCodex_TheOperatorsKeyGoesIn(t *testing.T) {
+	t.Parallel()
 	for _, s := range l67zAgyShapes(t) {
 		t.Run("agy/"+s.name, func(t *testing.T) {
 			p, typed := l67zAt(t, "agy", s.rows)
@@ -215,27 +215,26 @@ func TestTrustKeyAgyCodex_AnAgentsKeyGoesInOutsideThePrompt(t *testing.T) {
 // for an agent, never read as "no dialog"; the operator's key keeps the
 // existing path.
 func TestTrustKeyAgyCodex_AnUnreadableScreenIsRefusedForAnAgent(t *testing.T) {
-	old := keystrokeScreenBudget
-	keystrokeScreenBudget = time.Millisecond
-	t.Cleanup(func() { keystrokeScreenBudget = old })
 	for _, seat := range []string{"agy", "codex"} {
 		t.Run(seat, func(t *testing.T) {
-			p, typed := l67zAt(t, seat, l67zFixture(t, "local-agy-1512-w40-idle"))
-			p.renderMu.Lock()
-			v := keystrokePane(p, "enter", sendOrigin{From: "super"})
-			p.renderMu.Unlock()
-			if want := keystrokeUnreadReason("a"); v.Outcome != DeliveryNotDelivered || v.Reason != want {
-				t.Errorf("%q (%s), want not delivered: %s", v.Outcome, v.Reason, want)
-			}
-			if got := r0q9Typed(typed, ""); got != "" {
-				t.Errorf("the PTY got %q, want nothing", got)
-			}
-			p.renderMu.Lock()
-			v = keystrokePane(p, "enter", r0q14Operator)
-			p.renderMu.Unlock()
-			if v.Outcome != DeliveryDelivered {
-				t.Errorf("operator: %q (%s), want delivered as before", v.Outcome, v.Reason)
-			}
+			sendBubble(t, func(t *testing.T) {
+				p, typed := l67zAt(t, seat, l67zFixture(t, "local-agy-1512-w40-idle"))
+				p.renderMu.Lock()
+				v := keystrokePane(p, "enter", sendOrigin{From: "super"})
+				p.renderMu.Unlock()
+				if want := keystrokeUnreadReason("a"); v.Outcome != DeliveryNotDelivered || v.Reason != want {
+					t.Errorf("%q (%s), want not delivered: %s", v.Outcome, v.Reason, want)
+				}
+				if got := typed(); got != "" {
+					t.Errorf("the PTY got %q, want nothing", got)
+				}
+				p.renderMu.Lock()
+				v = keystrokePane(p, "enter", r0q14Operator)
+				p.renderMu.Unlock()
+				if v.Outcome != DeliveryDelivered {
+					t.Errorf("operator: %q (%s), want delivered as before", v.Outcome, v.Reason)
+				}
+			})
 		})
 	}
 }

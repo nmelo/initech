@@ -2,11 +2,12 @@ package tui
 
 import (
 	"bufio"
+	"encoding/json"
+	"io"
 	"net"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 // ini-r0q.9: initech keystroke writes exactly one key into a pane: enter,
@@ -14,15 +15,29 @@ import (
 
 var r0q9Bytes = map[string]string{"enter": "\r", "esc": "\x1b", "ctrl-c": "\x03", "y": "y", "n": "n"}
 
-// r0q9Typed waits briefly for the reader to catch up and returns what the
-// pane's PTY received.
-func r0q9Typed(typed func() string, want string) string {
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && len(typed()) < len(want) {
-		time.Sleep(5 * time.Millisecond)
+// r0q9Pane records bytes inside the PTY's Write, before writeInputWait
+// reports delivery. A zero-byte item behind the key also waits for any
+// extra queued writes, even after a refusal. It writes no bytes itself.
+func r0q9Pane(t *testing.T, name string) (*Pane, chan AgentEvent, func() string) {
+	t.Helper()
+	p := testPane(name)
+	rec := &capturePty{spawnPty: newSpawnPty(t)}
+	p.ptmx = rec
+	events := make(chan AgentEvent, 256)
+	p.eventCh = events
+	p.startupSettled = true
+	emu := p.emu
+	go io.Copy(io.Discard, emu)
+	t.Cleanup(func() { emu.Close() })
+	return p, events, func() string {
+		t.Helper()
+		if p.ptmx != nil {
+			if wrote, err := p.writeInputWait(nil); err != nil || wrote != childWritten {
+				t.Fatalf("waiting for queued writes: outcome %v, error %v", wrote, err)
+			}
+		}
+		return rec.written()
 	}
-	time.Sleep(30 * time.Millisecond) // anything after the key would land now
-	return typed()
 }
 
 // AC1: each key writes its own bytes and nothing else: no paste brackets, no
@@ -30,15 +45,28 @@ func r0q9Typed(typed func() string, want string) string {
 func TestKeystroke_EachKeyWritesItsBytesAndNothingElse(t *testing.T) {
 	for key, want := range r0q9Bytes {
 		t.Run(key, func(t *testing.T) {
-			p, _, typed := dndPane(t, "a")
+			p, _, typed := r0q9Pane(t, "a")
 			v := keystrokePane(p, key, sendOrigin{From: operatorSender})
 			if v.Outcome != DeliveryDelivered {
 				t.Fatalf("verdict %q (%s), want delivered", v.Outcome, v.Reason)
 			}
-			if got := r0q9Typed(typed, want); got != want {
+			if got := typed(); got != want {
 				t.Errorf("the PTY got %q, want exactly %q", got, want)
 			}
 		})
+	}
+}
+
+func TestKeystroke_RecordsASecondWriteAfterTheKey(t *testing.T) {
+	p, _, typed := r0q9Pane(t, "a")
+	if v := keystrokePane(p, "y", sendOrigin{From: operatorSender}); v.Outcome != DeliveryDelivered {
+		t.Fatalf("key: %+v", v)
+	}
+	if !p.writeInput([]byte("!")) {
+		t.Fatal("could not queue the extra byte")
+	}
+	if got := typed(); got != "y!" {
+		t.Errorf("the PTY got %q, want the key and the extra byte", got)
 	}
 }
 
@@ -58,12 +86,12 @@ func TestKeystroke_TheKeysAreExactlyTheFive(t *testing.T) {
 // typed.
 func TestKeystroke_AnyOtherKeyIsRefused(t *testing.T) {
 	for _, key := range []string{"", "Enter", "ENTER", "space", "ctrl-d", "yes", "y\r", "\r", "escape", "ctrl+c"} {
-		p, _, typed := dndPane(t, "a")
+		p, _, typed := r0q9Pane(t, "a")
 		v := keystrokePane(p, key, sendOrigin{From: operatorSender})
 		if v.Outcome != DeliveryNotDelivered || v.Reason != KeystrokeUnknownReason(key) {
 			t.Errorf("key %q: %q (%s), want not delivered with the unknown-key line", key, v.Outcome, v.Reason)
 		}
-		if got := r0q9Typed(typed, ""); got != "" {
+		if got := typed(); got != "" {
 			t.Errorf("key %q typed %q", key, got)
 		}
 	}
@@ -72,13 +100,13 @@ func TestKeystroke_AnyOtherKeyIsRefused(t *testing.T) {
 // AC5: a suspended pane is not woken by a key: not delivered, nothing typed,
 // nothing queued, and it stays parked.
 func TestKeystroke_ASuspendedPaneStaysParked(t *testing.T) {
-	p, _, typed := dndPane(t, "a")
+	p, _, typed := r0q9Pane(t, "a")
 	p.SetSuspended(true)
 	v := keystrokePane(p, "enter", sendOrigin{From: operatorSender})
 	if v.Outcome != DeliveryNotDelivered || !strings.Contains(v.Reason, "suspended") {
 		t.Errorf("verdict %q (%s), want not delivered: suspended", v.Outcome, v.Reason)
 	}
-	if got := r0q9Typed(typed, ""); got != "" {
+	if got := typed(); got != "" {
 		t.Errorf("typed %q into a suspended pane", got)
 	}
 	if !p.IsSuspended() || len(dndQueue(p)) != 0 {
@@ -98,13 +126,13 @@ func TestKeystroke_APaneNotRunningIsNotDelivered(t *testing.T) {
 // AC3 (the safe side): an agent's key to a pane in do-not-disturb is not
 // delivered, nothing typed and nothing queued.
 func TestKeystroke_DoNotDisturbNeverQueuesAKey(t *testing.T) {
-	p, _, typed := dndPane(t, "a")
+	p, _, typed := r0q9Pane(t, "a")
 	p.startDND()
 	v := keystrokePane(p, "y", sendOrigin{From: "eng1"})
 	if v.Outcome != DeliveryNotDelivered || !strings.HasPrefix(v.Reason, "a is in do-not-disturb (") || !strings.HasSuffix(v.Reason, "); a key is never queued") {
 		t.Errorf("verdict %q (%s)", v.Outcome, v.Reason)
 	}
-	if got := r0q9Typed(typed, ""); got != "" {
+	if got := typed(); got != "" {
 		t.Errorf("typed %q into a do-not-disturb pane", got)
 	}
 	if q := dndQueue(p); len(q) != 0 {
@@ -115,43 +143,45 @@ func TestKeystroke_DoNotDisturbNeverQueuesAKey(t *testing.T) {
 // The IPC action, from the CLI through the shared dispatch: the TUI's pane
 // takes the key; an unknown agent and an unknown key are not delivered.
 func TestKeystroke_TheIPCAction(t *testing.T) {
-	p, _, typed := dndPane(t, "a")
-	tu := newTestTUI(p)
-	call := func(req IPCRequest) IPCResponse {
-		return dndCall(t, func(c net.Conn) { dispatchIPC(tu, c, req, nil) })
-	}
-	if r := call(IPCRequest{Action: "keystroke", Target: "a", Text: "ctrl-c", From: operatorSender}); !r.OK || r.Delivery != DeliveryDelivered {
-		t.Fatalf("reply %+v, want delivered", r)
-	}
-	if got := r0q9Typed(typed, "\x03"); got != "\x03" {
-		t.Errorf("the PTY got %q, want ctrl-c alone", got)
-	}
-	for _, c := range []struct {
-		req  IPCRequest
-		want string
-	}{
-		{IPCRequest{Action: "keystroke", Target: "zz", Text: "y"}, `pane "zz" not found`},
-		{IPCRequest{Action: "keystroke", Target: "a", Text: "tab"}, KeystrokeUnknownReason("tab")},
-		{IPCRequest{Action: "keystroke", Text: "y"}, "target is required"},
-	} {
-		if r := call(c.req); r.OK || r.Error != c.want || r.Delivery != DeliveryNotDelivered {
-			t.Errorf("%+v: reply %+v, want not delivered %q", c.req, r, c.want)
+	sendBubble(t, func(t *testing.T) {
+		p, _, typed := r0q9Pane(t, "a")
+		tu := newTestTUI(p)
+		call := func(req IPCRequest) IPCResponse {
+			return dndCall(t, func(c net.Conn) { dispatchIPC(tu, c, req, nil) })
 		}
-	}
-	if got := typed(); got != "\x03" {
-		t.Errorf("the refusals typed something: the PTY has %q", got)
-	}
+		if r := call(IPCRequest{Action: "keystroke", Target: "a", Text: "ctrl-c", From: operatorSender}); !r.OK || r.Delivery != DeliveryDelivered {
+			t.Fatalf("reply %+v, want delivered", r)
+		}
+		if got := typed(); got != "\x03" {
+			t.Errorf("the PTY got %q, want ctrl-c alone", got)
+		}
+		for _, c := range []struct {
+			req  IPCRequest
+			want string
+		}{
+			{IPCRequest{Action: "keystroke", Target: "zz", Text: "y"}, `pane "zz" not found`},
+			{IPCRequest{Action: "keystroke", Target: "a", Text: "tab"}, KeystrokeUnknownReason("tab")},
+			{IPCRequest{Action: "keystroke", Text: "y"}, "target is required"},
+		} {
+			if r := call(c.req); r.OK || r.Error != c.want || r.Delivery != DeliveryNotDelivered {
+				t.Errorf("%+v: reply %+v, want not delivered %q", c.req, r, c.want)
+			}
+		}
+		if got := typed(); got != "\x03" {
+			t.Errorf("the refusals typed something: the PTY has %q", got)
+		}
+	})
 }
 
 // The daemon takes a key from another machine with the same verdicts.
 func TestKeystroke_TheDaemonTakesAKeyFromAPeer(t *testing.T) {
-	p, _, typed := dndPane(t, "a")
+	p, _, typed := r0q9Pane(t, "a")
 	d := newTestDaemon(t)
 	d.panes = []*Pane{p}
 	if r := d.keystrokeControl(ControlCmd{Action: "keystroke", Target: "a", Text: "n", From: operatorSender}); !r.OK || r.Delivery != DeliveryDelivered {
 		t.Fatalf("reply %+v", r)
 	}
-	if got := r0q9Typed(typed, "n"); got != "n" {
+	if got := typed(); got != "n" {
 		t.Errorf("the PTY got %q, want n", got)
 	}
 	if r := d.keystrokeControl(ControlCmd{Action: "keystroke", Target: "zz", Text: "n"}); r.OK || r.Error != `pane "zz" not found` {
@@ -166,7 +196,7 @@ func TestKeystroke_TheDaemonTakesAKeyFromAPeer(t *testing.T) {
 // A key from another machine arrives on the daemon's control stream as the
 // keystroke action and is answered with its verdict.
 func TestKeystroke_TheDaemonControlStreamTakesTheAction(t *testing.T) {
-	p, _, typed := dndPane(t, "eng1")
+	p, _, typed := r0q9Pane(t, "eng1")
 	d := &Daemon{
 		serve:        true,
 		reportQ:      make(chan AgentEvent, reportQueueDepth),
@@ -176,27 +206,27 @@ func TestKeystroke_TheDaemonControlStreamTakesTheAction(t *testing.T) {
 	}
 	client, server := ei8lConnect(t, d, "hub")
 	go d.handleControlStream(server, bufio.NewScanner(server), "hub")
-	lines := ei8lRead(client)
+	lines := NewIPCScanner(client)
 	ask := func(id, key string) ControlResp {
 		if err := writeJSON(client, ControlCmd{ID: id, Action: "keystroke", Target: "eng1", Text: key, From: operatorSender}); err != nil {
 			t.Fatal(err)
 		}
-		deadline := time.After(5 * time.Second)
-		for {
-			select {
-			case r := <-lines:
-				if r.ID == id {
-					return r
-				}
-			case <-deadline:
-				t.Fatalf("no answer to %s", id)
+		for lines.Scan() {
+			var r ControlResp
+			if err := json.Unmarshal(lines.Bytes(), &r); err != nil {
+				t.Fatal(err)
+			}
+			if r.ID == id {
+				return r
 			}
 		}
+		t.Fatalf("stream ended before answer to %s: %v", id, lines.Err())
+		return ControlResp{}
 	}
 	if r := ask("k1", "esc"); !r.OK || r.Delivery != DeliveryDelivered {
 		t.Fatalf("answer %+v", r)
 	}
-	if got := r0q9Typed(typed, "\x1b"); got != "\x1b" {
+	if got := typed(); got != "\x1b" {
 		t.Errorf("the PTY got %q, want esc alone", got)
 	}
 	if r := ask("k2", "f1"); r.OK || r.Error != KeystrokeUnknownReason("f1") {
@@ -267,29 +297,29 @@ func TestKeystroke_ADialogTakesOnlyTheOperatorsKey(t *testing.T) {
 	for how, openIt := range open {
 		t.Run(how, func(t *testing.T) {
 			for _, o := range []sendOrigin{{From: "eng1"}, {From: "super", Urgent: true}, {From: ""}} {
-				p, _, typed := dndPane(t, "a")
+				p, _, typed := r0q9Pane(t, "a")
 				openIt(p)
 				v := keystrokePane(p, "y", o)
 				if v.Outcome != DeliveryNotDelivered || v.Reason != keystrokeDialogReason {
 					t.Errorf("%+v: %q (%s), want not delivered: %s", o, v.Outcome, v.Reason, keystrokeDialogReason)
 				}
-				if got := r0q9Typed(typed, ""); got != "" || len(dndQueue(p)) != 0 {
+				if got := typed(); got != "" || len(dndQueue(p)) != 0 {
 					t.Errorf("%+v: typed %q, queued %v", o, got, dndQueue(p))
 				}
 			}
-			p, _, typed := dndPane(t, "a")
+			p, _, typed := r0q9Pane(t, "a")
 			openIt(p)
 			if v := keystrokePane(p, "y", sendOrigin{From: operatorSender}); v.Outcome != DeliveryDelivered {
 				t.Fatalf("the operator's key: %q (%s), want delivered into the dialog", v.Outcome, v.Reason)
 			}
-			if got := r0q9Typed(typed, "y"); got != "y" {
+			if got := typed(); got != "y" {
 				t.Errorf("the operator's key: the PTY got %q, want y", got)
 			}
 		})
 	}
 	// The twin: no dialog, an agent's key goes in.
-	p, _, typed := dndPane(t, "a")
-	if v := keystrokePane(p, "esc", sendOrigin{From: "eng1"}); v.Outcome != DeliveryDelivered || r0q9Typed(typed, "\x1b") != "\x1b" {
+	p, _, typed := r0q9Pane(t, "a")
+	if v := keystrokePane(p, "esc", sendOrigin{From: "eng1"}); v.Outcome != DeliveryDelivered || typed() != "\x1b" {
 		t.Errorf("an agent's key with no dialog: %q (%s), typed %q", v.Outcome, v.Reason, typed())
 	}
 }
@@ -311,16 +341,16 @@ func TestKeystroke_DoNotDisturbLetsTheOperatorAndSuperUrgentThrough(t *testing.T
 		{sendOrigin{From: "eng1"}, "a is in do-not-disturb (", false},
 		{sendOrigin{From: ""}, "a is in do-not-disturb (", false},
 	} {
-		p, events, typed := dndPane(t, "a")
+		p, events, typed := r0q9Pane(t, "a")
 		p.startDND()
 		v := keystrokePane(p, "ctrl-c", c.o)
 		switch {
 		case c.want == "":
-			if v.Outcome != DeliveryDelivered || r0q9Typed(typed, "\x03") != "\x03" {
+			if v.Outcome != DeliveryDelivered || typed() != "\x03" {
 				t.Errorf("%+v: %q (%s), typed %q; want delivered", c.o, v.Outcome, v.Reason, typed())
 			}
 		default:
-			if v.Outcome != DeliveryNotDelivered || !strings.HasPrefix(v.Reason, c.want) || r0q9Typed(typed, "") != "" {
+			if v.Outcome != DeliveryNotDelivered || !strings.HasPrefix(v.Reason, c.want) || typed() != "" {
 				t.Errorf("%+v: %q (%s), typed %q; want not delivered: %s", c.o, v.Outcome, v.Reason, typed(), c.want)
 			}
 		}
