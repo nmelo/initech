@@ -1,19 +1,5 @@
-// conn_identity.go attributes a command (cron, watch, strip, a serve send) to
-// the agent whose pane it runs in.
-//
-// What it protects: an agent, or a script it runs, acting for another pane by
-// mistake (a copied command, a stale environment, a shell snapshot carrying
-// another rig's INITECH_AGENT and INITECH_SOCKET). It is not a wall against
-// same-UID processes, which can write the rig's files and talk to its socket
-// anyway.
-//
-// The proof is the caller's process tree: a walk up from the calling process
-// to one of this window's panes. Only where that walk ends at PID 1 without
-// passing any initech process (a session moved under Claude Code's background
-// host, a double-forked child) does a pane key from the request count
-// (pane_key.go). A walk that passes another initech process is refused, key or
-// no key: that is a pane of another rig or window. INITECH_AGENT and the
-// request's names are never evidence.
+// The process walk identifies a local pane when possible. Commands that
+// can name an owner use commandCaller. Keystrokes have their own policy.
 package tui
 
 import (
@@ -21,12 +7,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"time"
 )
 
-// connIdentityRule and the platform refusals name no command: the check is
-// shared, and each command answers in these words or its own.
+// These diagnostics belong to the strict process check. Commands with an
+// explicit owner resolve the caller without returning them.
 const connIdentityRule = "this command acts for the agent whose pane runs it; run it from inside that agent's pane"
 const connWindowsRefusal = "this command is not available on Windows in this release: initech cannot tell which agent's pane a call comes from over this transport"
 
@@ -50,37 +35,115 @@ func connPlatformError(platform string) error {
 	}
 }
 
-// identifyConnection is the agent whose pane conn's caller runs in: by the
-// process walk, or, for a chain that ends at PID 1 with no initech process
-// in it, by the pane key the request carries (key; "" when none was sent).
-func (t *TUI) identifyConnection(conn net.Conn, key string) (connIdentity, error) {
-	if err := connPlatformError(runtime.GOOS); err != nil {
-		return connIdentity{}, err
+// NeedAgent is the single missing-owner diagnostic for the CLI and IPC.
+const NeedAgent = "say which agent this is for: --for <agent>"
+
+const (
+	fromTerminal = "terminal"
+	fromOtherRig = "another rig"
+)
+
+// commandCaller keeps the local agent separate from a name supplied by an
+// outside caller. Only the latter needs to choose an owner.
+type commandCaller struct {
+	agent   string
+	source  string
+	stamped bool
+}
+
+// commandProbe stands in for reading the caller's process tree in tests.
+type commandProbe func(net.Conn) (connIdentity, walkEnd)
+
+func (t *TUI) identifyConnection(conn net.Conn, req IPCRequest) (commandCaller, error) {
+	var panes []*Pane
+	if !t.runOnMain(func() { panes = localPanes(t.panes) }) {
+		return commandCaller{}, fmt.Errorf("initech is shutting down, nothing was changed")
 	}
-	pid, err := connPeerPID(conn)
-	if err != nil {
-		return connIdentity{}, fmt.Errorf("%s; could not identify your pane: %w", connIdentityRule, err)
-	}
+	return identifyCommand(conn, req, panes, t.probeCommand), nil
+}
+
+func identifyCommand(conn net.Conn, req IPCRequest, panes []*Pane, probe commandProbe) commandCaller {
 	var processes []connPaneProcess
 	var names []string
-	if !t.runOnMain(func() {
-		for _, pv := range t.panes {
-			if p, ok := pv.(*Pane); ok {
-				p.mu.Lock()
-				names = append(names, p.name)
-				if p.alive && !p.suspended && p.pid > 0 {
-					processes = append(processes, connPaneProcess{pid: p.pid, identity: connIdentity{
-						agent: p.name,
-					}})
-				}
-				p.mu.Unlock()
+	for _, p := range panes {
+		p.mu.Lock()
+		names = append(names, p.name)
+		if p.alive && !p.suspended && p.pid > 0 {
+			processes = append(processes, connPaneProcess{pid: p.pid, identity: connIdentity{agent: p.name}})
+		}
+		p.mu.Unlock()
+	}
+	var id connIdentity
+	end := walkLost
+	if probe != nil {
+		id, end = probe(conn)
+	} else if pid, err := connPeerPID(conn); err == nil {
+		id, end = walkAncestry(pid, processes, connParentPID, procIsInitech)
+	}
+	switch end {
+	case walkPane:
+		return commandCaller{agent: id.agent}
+	case walkOtherInitech:
+		// Even a matching name or a copied key cannot make this a local pane.
+		return commandCaller{source: fromOtherRig}
+	}
+	// A detached child and an unreadable process (including Windows TCP)
+	// can both carry a valid key. Check it before the caller's own stamp.
+	if agent := paneKeyAgent(req.PaneKey, names, currentPaneKey()); agent != "" {
+		return commandCaller{agent: agent}
+	}
+	if validCommandName(req.From) {
+		return commandCaller{agent: req.From, stamped: true}
+	}
+	return commandCaller{source: fromTerminal}
+}
+
+func paneKeyAgent(key string, names []string, rig *rigPaneKey) string {
+	if key != "" && rig != nil {
+		for _, n := range names {
+			if rig.matches(key, n) {
+				return n
 			}
 		}
-	}) {
-		return connIdentity{}, fmt.Errorf("could not identify your pane: TUI shutting down")
 	}
-	id, end := walkAncestry(pid, processes, connParentPID, procIsInitech)
-	return identityFrom(id, end, key, names, currentPaneKey())
+	return ""
+}
+
+func validCommandName(name string) bool {
+	return len(name) <= maxAgentNameLen && agentNameRe.MatchString(name)
+}
+
+func (c commandCaller) owner(name string) (string, error) {
+	if name != "" && !validCommandName(name) {
+		return "", fmt.Errorf("--for needs a local agent name")
+	}
+	if c.agent != "" {
+		if name != "" && name != c.agent {
+			return "", fmt.Errorf("in %s's pane --for can name only %s", c.agent, c.agent)
+		}
+		return c.agent, nil
+	}
+	if name == "" {
+		return "", fmt.Errorf("%s", NeedAgent)
+	}
+	return name, nil
+}
+
+// SetFromNote describes the source of a watch or job in a list or log.
+func SetFromNote(source string) string {
+	switch source {
+	case fromTerminal:
+		return "set from a terminal"
+	case fromOtherRig:
+		return "set from another rig"
+	}
+	return ""
+}
+
+func (c commandCaller) logSet(kind, id, owner string) {
+	if c.source != "" {
+		LogInfo("ipc", kind+" "+SetFromNote(c.source), "id", id, "owner", owner)
+	}
 }
 
 // identityFrom turns a walk's end into an identity or one refusal line. The
@@ -96,12 +159,8 @@ func identityFrom(id connIdentity, end walkEnd, key string, names []string, rig 
 		if key == "" {
 			return connIdentity{}, fmt.Errorf("%s; could not identify your pane: it runs outside the pane's processes and sent no pane key", connIdentityRule)
 		}
-		if rig != nil {
-			for _, n := range names {
-				if rig.matches(key, n) {
-					return connIdentity{agent: n}, nil
-				}
-			}
+		if n := paneKeyAgent(key, names, rig); n != "" {
+			return connIdentity{agent: n}, nil
 		}
 		return connIdentity{}, fmt.Errorf("%s; could not identify your pane: its pane key is not one of this rig's agents'", connIdentityRule)
 	}

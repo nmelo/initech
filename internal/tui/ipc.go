@@ -64,7 +64,8 @@ type IPCRequest struct {
 	Lines  int    `json:"lines"`           // Number of lines to return (for peek, 0 = all).
 	Enter  bool   `json:"enter"`           // Append Enter after text (for send).
 	Prune  bool   `json:"prune,omitempty"` // reload: also remove deconfigured self-started agents.
-	// PaneKey is the caller's INITECH_PANE_KEY, sent by strip, cron and watch
+	For    string `json:"for,omitempty"`   // Explicit owner, independent of the caller.
+	// PaneKey is the caller's INITECH_PANE_KEY, sent by strip, cron, watch and sends
 	// (ini-x8qm): a secret, never logged or echoed. Optional; an older window
 	// ignores it.
 	PaneKey  string   `json:"pane_key,omitempty"`
@@ -107,9 +108,10 @@ func (req IPCRequest) origin() sendOrigin {
 type IPCResponse struct {
 	Notices    []string            `json:"notices,omitempty"` // Teaching lines, printed after the normal result; never overwrite another detector.
 	WindowPort *WindowPortStatus   `json:"window_port,omitempty"`
-	Project    *IPCProject         `json:"project,omitempty"` // The serving process's project, on list (ini-l8s5).
-	Rig        *rignumbers.Numbers `json:"rig,omitempty"`     // Window 1's cached rig numbers, on list (ini-3sl); absent before the first gather.
-	Fleet      *rignumbers.Fleet   `json:"fleet,omitempty"`   // The machine ceiling's last reading, on list (ini-49q); absent before the first.
+	Project    *IPCProject         `json:"project,omitempty"`   // The serving process's project, on list (ini-l8s5).
+	Rig        *rignumbers.Numbers `json:"rig,omitempty"`       // Window 1's cached rig numbers, on list (ini-3sl); absent before the first gather.
+	Fleet      *rignumbers.Fleet   `json:"fleet,omitempty"`     // The machine ceiling's last reading, on list (ini-49q); absent before the first.
+	WatchAll   bool                `json:"watch_all,omitempty"` // A plain list from outside shows every owner.
 	OK         bool                `json:"ok"`
 	Error      string              `json:"error,omitempty"`
 	Data       string              `json:"data,omitempty"`     // Pane content for peek, pane list for list.

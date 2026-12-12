@@ -6,6 +6,7 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"strconv"
 	"time"
@@ -17,6 +18,7 @@ import (
 // condition of a fixed kind with its params, the reason line, the deadline as
 // an absolute time, and whether a fired line waits for a sleeping owner.
 type WatchSetRequest struct {
+	setFrom      string            // Resolved by this window, never taken from the wire.
 	Kind         watch.Kind        `json:"kind"`
 	Params       map[string]string `json:"params,omitempty"`
 	Why          string            `json:"why"`
@@ -40,17 +42,6 @@ type WatchListing struct {
 	Wakes   bool     `json:"wakes,omitempty"`
 }
 
-// watchIdentify is the agent behind conn, worked out from the connection as
-// initech cron is (key: the request's pane key), never from what the request
-// says. An error means no pane proved the caller. Tests stand in for it.
-var watchIdentify = func(t *TUI, conn net.Conn, key string) (string, error) {
-	id, err := t.identifyConnection(conn, key)
-	if err != nil {
-		return "", err
-	}
-	return id.agent, nil
-}
-
 // watchValidatorFor is the condition check the handler runs at set time:
 // 2B's watchValidate on the window's bead poll. Tests stand in for it.
 var watchValidatorFor = func(t *TUI) watchValidator { return t.watchValidate }
@@ -62,16 +53,18 @@ var watchHandlerNow = time.Now
 // lives in window 1 and is only touched on the main goroutine; a second
 // window and the serve daemon keep none, and say so.
 func (t *TUI) handleIPCWatch(conn net.Conn, req IPCRequest) {
-	owner, err := watchIdentify(t, conn, req.PaneKey)
+	caller, err := t.identifyConnection(conn, req)
 	if err != nil {
-		// A caller that says it is an agent (its name or a pane key) and is not
-		// proved is refused with why (ini-x8qm), never taken for someone
-		// outside any pane. With neither, it is outside any pane: owner "".
-		if req.PaneKey != "" || req.From != "" {
+		writeIPCResponse(conn, IPCResponse{Error: err.Error()})
+		return
+	}
+	owner := caller.agent
+	if req.Action == "watch_set" || req.Action == "watch_cancel" {
+		owner, err = caller.owner(req.For)
+		if err != nil {
 			writeIPCResponse(conn, IPCResponse{Error: err.Error()})
 			return
 		}
-		owner = ""
 	}
 	now := watchHandlerNow()
 	var set WatchSetRequest
@@ -82,6 +75,7 @@ func (t *TUI) handleIPCWatch(conn net.Conn, req IPCRequest) {
 			writeIPCResponse(conn, IPCResponse{Error: "unreadable watch: " + err.Error()})
 			return
 		}
+		set.setFrom = caller.source
 		if err := watchCheck(watchValidatorFor(t), owner, set); err != nil {
 			writeIPCResponse(conn, IPCResponse{Error: err.Error()})
 			return
@@ -93,11 +87,18 @@ func (t *TUI) handleIPCWatch(conn net.Conn, req IPCRequest) {
 			resp = IPCResponse{Error: watchNoStoreLine}
 			return
 		}
+		if (req.For != "" || caller.stamped) && (req.Action == "watch_set" || req.Action == "watch_cancel") {
+			if _, ok := t.findPaneByName(owner).(*Pane); !ok {
+				resp = IPCResponse{Error: fmt.Sprintf("%q is not an agent of this rig", owner)}
+				return
+			}
+		}
 		switch req.Action {
 		case "watch_set":
 			t.watches.WaitingLimit = t.ceiling.watchLimit()
 			id, err := watchAdd(t.watches, owner, set, now)
 			if err == nil {
+				caller.logSet("watch", id, owner)
 				t.armWatchTimer(now) // 2B: a deadline nearer than the pass's next one
 				t.publishWatchedReceipts(now)
 				if set.Kind == watch.KindBeadStale && set.Params["mine"] == "true" {
@@ -132,7 +133,7 @@ func (t *TUI) handleIPCWatch(conn net.Conn, req IPCRequest) {
 				return
 			}
 			data, _ := json.Marshal(rows)
-			resp = IPCResponse{OK: true, Data: string(data)}
+			resp = IPCResponse{OK: true, Data: string(data), WatchAll: list.All || listOwner == ""}
 		case "watch_cancel":
 			out, err := watchCancel(t.watches, owner, req.Target, now)
 			resp = watchReply(out, err)

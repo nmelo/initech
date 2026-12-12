@@ -330,6 +330,9 @@ func deliverRequestVia(w io.Writer, call ipcCaller, req tui.IPCRequest) (string,
 	// A message the send path cleaned says so on every line (ini-47vy).
 	removed := tui.ControlsRemovedNote(resp.Removed)
 	if !resp.OK {
+		if strings.Contains(resp.Error, "only an agent this serve started can send to another machine through it") {
+			return resp.Delivery, errors.New("older initech running, restart initech serve on the sending machine")
+		}
 		if strings.Contains(resp.Error, "only control characters") {
 			removed = "" // the refusal names the count itself
 		}
@@ -589,6 +592,9 @@ func sendFrom() string {
 func stampSender(req tui.IPCRequest) tui.IPCRequest {
 	if (req.Action == "send" || req.Action == "send_after" || req.Action == "withdraw" || req.Action == "keystroke") && req.From == "" {
 		req.From = sendFrom()
+		if req.Action != "keystroke" && req.Host == "" {
+			req = withPaneKey(req) // A serve may have to identify its pane for forwarding.
+		}
 		if req.Action == "keystroke" && req.From == tui.OperatorSender {
 			req.From = tui.OutsideSender // An environment variable cannot make this the app.
 		}

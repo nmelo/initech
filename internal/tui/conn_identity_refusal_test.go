@@ -3,27 +3,19 @@ package tui
 import (
 	"bufio"
 	"encoding/json"
-	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
 
-// ini-jxjl.1: the identity check that cron, watch and strip share answers in
-// words that name no command, never initech post, which is going away. Each
-// command here goes over a real socket to the real handler and the real
-// identity check, from this test process, which runs in no agent's pane.
+// Command errors over the real socket have one line and name no obsolete command.
 
-// refusalOverSocket sends req to tu over a real unix socket and returns the
+// refusalOverSocket sends req to tu over a real socket and returns the
 // reply.
 func refusalOverSocket(t *testing.T, tu *TUI, req IPCRequest) IPCResponse {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("identity over a unix socket: Windows refuses before reading the peer")
-	}
 	dir, err := os.MkdirTemp("", "cid") // short: a socket path has a length limit
 	if err != nil {
 		t.Fatal(err)
@@ -34,13 +26,11 @@ func refusalOverSocket(t *testing.T, tu *TUI, req IPCRequest) IPCResponse {
 		t.Fatal(err)
 	}
 	t.Cleanup(cleanup)
-	conn, err := net.Dial("unix", filepath.Join(dir, "s"))
+	conn, err := DialIPC(filepath.Join(dir, "s"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	// A hang guard, not a timing: the reply comes as soon as the handler answers.
-	conn.SetDeadline(time.Now().Add(30 * time.Second))
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
 		t.Fatal(err)
 	}
@@ -74,29 +64,34 @@ func refusedWithout(t *testing.T, what string, resp IPCResponse, want string) {
 func TestConnIdentity_CronAddOutsideAPaneNamesNoPost(t *testing.T) {
 	tu, _ := cronTUI(t) // the schedule's identity is the real check
 	resp := refusalOverSocket(t, tu, cronAddReq("", CronAddRequest{To: "qa1", At: "09:30 weekdays", Message: "standup"}))
-	refusedWithout(t, "cron add", resp, "run it from inside that agent's pane; could not identify your pane")
+	refusedWithout(t, "cron add", resp, NeedAgent)
 }
 
-// AC1, red first: cron remove passes them through too.
-func TestConnIdentity_CronRemoveOutsideAPaneNamesNoPost(t *testing.T) {
-	tu, _ := cronTUI(t)
-	resp := refusalOverSocket(t, tu, IPCRequest{Action: "cron_remove", Target: "s1"})
-	refusedWithout(t, "cron remove", resp, "removing a job needs to know which agent asks: this command acts for the agent whose pane runs it")
+func TestConnIdentity_OperatorRemovesJobOverSocket(t *testing.T) {
+	tu, _ := cronTUI(t, newEmuPane("eng1", 80, 24))
+	// A test runner can itself have an initech ancestor.
+	tu.probeCommand = callerIs("")
+	add := cronAddReq("", CronAddRequest{To: "qa1", At: "09:30", Message: "review"})
+	add.Action, add.For = "cron_add_for", "eng1"
+	if r := refusalOverSocket(t, tu, add); !r.OK {
+		t.Fatal(r.Error)
+	}
+	if r := refusalOverSocket(t, tu, IPCRequest{Action: "cron_remove", Target: "s1"}); !r.OK || len(tu.sched.snapshot()) != 0 {
+		t.Fatalf("remove %+v", r)
+	}
 }
 
-// AC1, a guard: watch refuses in its own words.
 func TestConnIdentity_WatchSetOutsideAPaneNamesNoPost(t *testing.T) {
-	tu := watchTUI(t) // watchIdentify stays the real check
+	tu := watchTUI(t)
 	resp := refusalOverSocket(t, tu, setIPC("", beadReq("ini-a", "read it")))
-	refusedWithout(t, "watch set", resp, "run initech watch from inside your agent's pane")
+	refusedWithout(t, "watch set", resp, NeedAgent)
 }
 
-// AC1, a guard: strip refuses in its own words.
 func TestConnIdentity_StripOutsideAPaneNamesNoPost(t *testing.T) {
 	tu := newTestTUI(newEmuPane("eng1", 80, 24))
 	tu.strips = loadStripBook(filepath.Join(t.TempDir(), "strip.yaml"), time.Now())
 	resp := refusalOverSocket(t, tu, IPCRequest{Action: "strip", Target: "eng1", Items: []string{"a"}})
-	refusedWithout(t, "strip", resp, "initech strip sets only the strip of the pane it runs in")
+	refusedWithout(t, "strip", resp, NeedAgent)
 }
 
 // The platform refusals name no command either.

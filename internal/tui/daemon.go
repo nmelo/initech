@@ -91,7 +91,8 @@ type Daemon struct {
 	serve   bool
 	reportQ chan AgentEvent
 
-	// identifySender names the pane a send's connection comes from; nil
+	probeCommand commandProbe // nil reads the caller from the socket.
+	// identifySender names the pane for keystroke tests; nil
 	// reads the connection's process tree (ini-18pz). Tests set it.
 	identifySender func(net.Conn) (string, error)
 
@@ -821,8 +822,7 @@ func (d *Daemon) HandleSend(conn net.Conn, req IPCRequest) {
 	}
 	p := d.findPane(req.Target)
 	if p == nil && req.Host == "" && d.serve {
-		// A name this serve does not host, from one of its own agents: it
-		// goes to the machine that runs that agent (ini-18pz).
+		// Route a bare name to the sender's machine or the only client.
 		d.sendToConnectedMachine(conn, req)
 		return
 	}

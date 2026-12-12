@@ -3,7 +3,6 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,16 +22,16 @@ func watchTUI(t *testing.T, panes ...*Pane) *TUI {
 	tui := newTestTUI(panes...)
 	s, _ := watch.Open(filepath.Join(t.TempDir(), "watches.yaml"), opsT0)
 	tui.watches = s
-	origID, origNow, origVal := watchIdentify, watchHandlerNow, watchValidatorFor
+	origNow, origVal := watchHandlerNow, watchValidatorFor
 	watchHandlerNow = func() time.Time { return opsT0 }
 	watchValidatorFor = func(*TUI) watchValidator { return (&validateLog{}).ok }
-	t.Cleanup(func() { watchIdentify, watchHandlerNow, watchValidatorFor = origID, origNow, origVal })
+	t.Cleanup(func() { watchHandlerNow, watchValidatorFor = origNow, origVal })
 	return tui
 }
 
 func watchIPC(t *testing.T, tui *TUI, req IPCRequest) IPCResponse {
 	t.Helper()
-	watchIdentify = func(*TUI, net.Conn, string) (string, error) { return req.From, nil }
+	tui.probeCommand = callerIs(req.From)
 	conn := &fakeConn{}
 	tui.handleIPCWatch(conn, req)
 	var resp IPCResponse
@@ -208,7 +207,7 @@ func TestWatchIPC_DirectLeadListsOneAgentReadOnly(t *testing.T) {
 func TestWatchIPC_LeadComesFromTheConnection(t *testing.T) {
 	ui := watchTUI(t)
 	ui.project = &config.Project{Leads: map[string]string{"eng1": "coach"}}
-	watchIdentify = func(*TUI, net.Conn, string) (string, error) { return "eng2", nil }
+	ui.probeCommand = callerIs("eng2")
 	conn := &fakeConn{}
 	ui.HandleExtended(conn, IPCRequest{Action: "watch_list", From: "coach", Target: "eng1", Text: `{"all":true}`}, nil)
 	var r IPCResponse
@@ -217,11 +216,11 @@ func TestWatchIPC_LeadComesFromTheConnection(t *testing.T) {
 	}
 }
 
-// Outside any pane: set and cancel are refused, list --all is answered.
+// Outside, set and cancel need an owner. Listing does not.
 func TestWatchIPC_OutsideAPane(t *testing.T) {
 	tui := watchTUI(t)
 	watchIPC(t, tui, setIPC("eng6", beadReq("ini-a", "w")))
-	if resp := watchIPC(t, tui, setIPC("", beadReq("ini-b", "w"))); resp.OK || !strings.Contains(resp.Error, "inside your agent's pane") {
+	if resp := watchIPC(t, tui, setIPC("", beadReq("ini-b", "w"))); resp.OK || resp.Error != NeedAgent {
 		t.Errorf("set outside = %+v", resp)
 	}
 	if resp := watchIPC(t, tui, IPCRequest{Action: "watch_cancel", Target: "w1"}); resp.OK {
@@ -303,7 +302,7 @@ func TestWatchIPC_Count_IsTheAgentsWaitingWatches(t *testing.T) {
 // a request claiming eng4 from eng6's pane sets eng6's watch.
 func TestWatchIPC_TheOwnerIsTheConnections_NotTheRequests(t *testing.T) {
 	tui := watchTUI(t)
-	watchIdentify = func(*TUI, net.Conn, string) (string, error) { return "eng6", nil }
+	tui.probeCommand = callerIs("eng6")
 	body, _ := json.Marshal(beadReq("ini-a", "w"))
 	conn := &fakeConn{}
 	tui.handleIPCWatch(conn, IPCRequest{Action: "watch_set", From: "eng4", Text: string(body)})

@@ -55,19 +55,21 @@ var (
 
 var cronAddCmd = &cobra.Command{
 	Use:   "add --to <pane> (--at <time> | --every <interval>) (--message <text> | --command <line> [--quiet]) [--run-late]",
-	Short: "Add a job, owned by the agent whose pane runs this",
+	Short: "Add a job for your pane or the named owner",
 	Args:  cobra.NoArgs,
 	RunE:  runCronAdd,
 }
 
 var cronRemoveCmd = &cobra.Command{
 	Use:   "remove <id>",
-	Short: "Remove a job: your own, or any if you are super",
+	Short: "Remove your own job, or any job as super or from a terminal",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runCronRemove,
 }
 
 func init() {
+	addForFlag(cronAddCmd)
+	addForFlag(cronRemoveCmd)
 	cronAddCmd.Flags().StringVar(&cronTo, "to", "", "The pane to deliver to")
 	cronAddCmd.Flags().StringVar(&cronAt, "at", "", `Once at a future local "YYYY-MM-DD HH:MM", or repeat at "09:30" or "09:30 weekdays"`)
 	cronAddCmd.Flags().StringVar(&cronEvery, "every", "", "An interval of a minute or more, like 15m")
@@ -80,8 +82,7 @@ func init() {
 }
 
 func cronCall(cmd *cobra.Command, req tui.IPCRequest) (*tui.IPCResponse, error) {
-	cmd.SilenceUsage = true
-	resp, err := ipcCall(withPaneKey(req))
+	resp, err := ownerCall(cmd, req)
 	if err != nil {
 		return nil, err
 	}
@@ -213,6 +214,9 @@ func runCronList(cmd *cobra.Command, _ []string) error {
 		}
 		if r := []rune(what); len(r) > 60 {
 			what = string(r[:57]) + "..."
+		}
+		if note := tui.SetFromNote(j.SetFrom); note != "" {
+			what += " (" + note + ")"
 		}
 		next := "-"
 		if !j.Next.IsZero() {

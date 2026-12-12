@@ -3,7 +3,6 @@ package tui
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -41,7 +40,7 @@ func stripRig(t *testing.T) (*TUI, *Pane, string) {
 	p.resizeFromMainLoop(38, 120)
 	tu := newTestTUI(p)
 	tu.strips = loadStripBook(filepath.Join(layoutDir(root), stripFileWindowOne), time.Now())
-	tu.identifyStripCaller = callerIs("super")
+	tu.probeCommand = callerIs("super")
 	return tu, p, filepath.Join(layoutDir(root), stripFileWindowOne)
 }
 
@@ -107,7 +106,7 @@ func TestStripIPC_EachRefusalLeavesTheListUnchanged(t *testing.T) {
 		req  IPCRequest
 		want string
 	}{
-		"outside a pane": {IPCRequest{Action: "strip", Items: []string{"x"}}, "INITECH_AGENT is not set"},
+		"other owner":    {IPCRequest{Action: "strip", For: "eng1", Items: []string{"x"}}, "only super"},
 		"11 items":       {IPCRequest{Action: "strip", Target: "super", Items: eleven}, "11 items; the limit is 10"},
 		"301 characters": {IPCRequest{Action: "strip", Target: "super", Items: []string{strings.Repeat("a", 301)}}, "301 characters; the limit is 300"},
 		"a tab":          {IPCRequest{Action: "strip", Target: "super", Items: []string{"a\tb"}}, "control character"},
@@ -204,7 +203,7 @@ func TestStrip_RemovingTheAgentRemovesItsList(t *testing.T) {
 	_, p, path := stripRig(t)
 	tu := newTestTUI(p, newEmuPane("eng1", 120, 38)) // the last agent cannot be removed
 	tu.strips = loadStripBook(path, time.Now())
-	tu.identifyStripCaller = callerIs("super")
+	tu.probeCommand = callerIs("super")
 	stripCall(t, tu.handleIPCStrip, IPCRequest{Action: "strip", Target: "super", Items: []string{"one"}})
 	tu.strips.set("eng1", []string{"stays"})
 	if err := tu.removePane("super"); err != nil {
@@ -256,8 +255,8 @@ func TestStripIPC_TheServeDaemonSetsItsPanes(t *testing.T) {
 	p.ResizeExact(30, 100)
 	root := t.TempDir()
 	d := &Daemon{headless: true, panes: []*Pane{p},
-		strips:         loadStripBook(filepath.Join(layoutDir(root), stripFileServe), time.Now()),
-		identifySender: callerIs("eng1")}
+		strips:       loadStripBook(filepath.Join(layoutDir(root), stripFileServe), time.Now()),
+		probeCommand: callerIs("eng1")}
 	full := stripEmuRows(p)
 	if resp := stripCall(t, d.handleIPCStrip, IPCRequest{Action: "strip", Target: "eng1", Items: []string{"one"}}); !resp.OK {
 		t.Fatalf("reply %+v", resp)
@@ -271,7 +270,7 @@ func TestStripIPC_TheServeDaemonSetsItsPanes(t *testing.T) {
 	if resp := stripCall(t, d.handleIPCStrip, IPCRequest{Action: "strip", Target: "nobody", Items: []string{"x"}}); resp.OK {
 		t.Fatal("a pane the daemon does not host was set")
 	}
-	d.identifySender = callerIs("eng2")
+	d.probeCommand = callerIs("eng2")
 	if resp := stripCall(t, d.handleIPCStrip, IPCRequest{Action: "strip", Target: "eng1", Items: []string{"x"}}); resp.OK || p.StripItems() != nil {
 		t.Fatalf("another agent set eng1's strip on the daemon: %+v", resp)
 	}
@@ -286,54 +285,32 @@ func mustRead(t *testing.T, path string) []byte {
 	return b
 }
 
-// callerIs is a caller identification that names agent.
-func callerIs(agent string) func(net.Conn) (string, error) {
-	return func(net.Conn) (string, error) { return agent, nil }
-}
-
-// Point 5: the list belongs to its pane's agent. A call from another agent's
-// pane, or from a process in no pane, is refused whatever it names, and the
-// list stays; twin: the pane's own agent sets it.
 func TestStripIPC_OnlyThePanesOwnAgentSetsItsStrip(t *testing.T) {
 	tu, p, _ := stripRig(t)
 	stripCall(t, tu.handleIPCStrip, IPCRequest{Action: "strip", Target: "super", Items: []string{"mine"}})
-	for name, identify := range map[string]func(net.Conn) (string, error){
-		"another agent":  callerIs("eng1"),
-		"no pane at all": func(net.Conn) (string, error) { return "", errors.New("not inside one of its panes") },
-	} {
-		tu.identifyStripCaller = identify
-		resp := stripCall(t, tu.handleIPCStrip, IPCRequest{Action: "strip", Target: "super", Items: []string{"spoofed"}})
-		if resp.OK || !strings.Contains(resp.Error, "sets only the strip of the pane it runs in") {
-			t.Errorf("%s: reply %+v", name, resp)
-		}
-		if got := p.StripItems(); !reflect.DeepEqual(got, []string{"mine"}) {
-			t.Errorf("%s: list became %q", name, got)
+	for _, tc := range []struct{ caller, want string }{{"eng1", "this call comes from eng1"}, {"", NeedAgent}} {
+		tu.probeCommand = callerIs(tc.caller)
+		resp := stripCall(t, tu.handleIPCStrip, IPCRequest{Action: "strip", Target: "super", Items: []string{"other"}})
+		if resp.OK || !strings.Contains(resp.Error, tc.want) || !reflect.DeepEqual(p.StripItems(), []string{"mine"}) {
+			t.Fatalf("caller %q: %+v, list %q", tc.caller, resp, p.StripItems())
 		}
 	}
 }
 
-// pm's ruling A: a Codex pane, whose commands initech cannot place in its
-// process tree, gets exit 1 and one line naming why, and its list stays;
-// twin: a Claude pane the caller cannot be placed in gets the general line.
-func TestStripIPC_ACodexPaneIsRefusedWithWhy(t *testing.T) {
+func TestStripIPC_CodexSetsAndClearsOnWindowAndServe(t *testing.T) {
 	tu, p, _ := stripRig(t)
-	unplaced := func(net.Conn) (string, error) { return "", errors.New("not inside one of its panes") }
-	tu.identifyStripCaller = unplaced
+	tu.probeCommand = nil
 	p.agentType = config.AgentTypeCodex
-	resp := stripCall(t, tu.handleIPCStrip, IPCRequest{Action: "strip", Target: "super", Items: []string{"x"}})
-	if resp.OK || resp.Error != stripCodexRefusal || p.StripItems() != nil {
-		t.Fatalf("codex pane: %+v, items %q", resp, p.StripItems())
-	}
-	p.agentType = ""
-	resp = stripCall(t, tu.handleIPCStrip, IPCRequest{Action: "strip", Target: "super", Items: []string{"x"}})
-	if resp.OK || resp.Error == stripCodexRefusal || !strings.Contains(resp.Error, "could not tell") {
-		t.Fatalf("claude pane: %+v", resp)
-	}
-
-	d := &Daemon{headless: true, panes: []*Pane{p}, identifySender: unplaced,
-		strips: loadStripBook(filepath.Join(t.TempDir(), stripFileServe), time.Now())}
-	p.agentType = config.AgentTypeCodex
-	if resp := stripCall(t, d.handleIPCStrip, IPCRequest{Action: "strip", Target: "super", Items: []string{"x"}}); resp.Error != stripCodexRefusal {
-		t.Fatalf("daemon codex pane: %+v", resp)
+	d := &Daemon{headless: true, panes: []*Pane{p}, strips: loadStripBook(filepath.Join(t.TempDir(), stripFileServe), opsT0)}
+	for _, h := range []func(net.Conn, IPCRequest){tu.handleIPCStrip, d.handleIPCStrip} {
+		// A failed PID lookup falls back to the stamp. Outside, name the pane.
+		r := stripCall(t, h, IPCRequest{Action: "strip", From: "super", Items: []string{"x"}})
+		if !r.OK || !reflect.DeepEqual(p.StripItems(), []string{"x"}) {
+			t.Fatalf("codex set: %+v %q", r, p.StripItems())
+		}
+		r = stripCall(t, h, IPCRequest{Action: "strip", For: "super"})
+		if !r.OK || p.StripItems() != nil {
+			t.Fatalf("codex clear: %+v %q", r, p.StripItems())
+		}
 	}
 }

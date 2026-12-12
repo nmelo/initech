@@ -3,16 +3,15 @@ package tui
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 // ini-18pz: initech send from an agent the serve runs reaches the Mac.
@@ -102,23 +101,14 @@ func sendVia(t *testing.T, d *Daemon, req IPCRequest) IPCResponse {
 	server, client := net.Pipe()
 	t.Cleanup(func() { client.Close() })
 	go func() { d.handleDaemonIPCConn(server); server.Close() }()
-	respCh := make(chan IPCResponse, 1)
-	go func() {
-		sc := bufio.NewScanner(client)
-		sc.Scan()
-		var r IPCResponse
-		json.Unmarshal(sc.Bytes(), &r)
-		respCh <- r
-	}()
-	data, _ := json.Marshal(req)
-	client.Write(append(data, '\n'))
-	select {
-	case r := <-respCh:
-		return r
-	case <-time.After(5 * time.Second):
-		t.Fatal("no answer from the serve within 5s")
-		return IPCResponse{}
+	if err := json.NewEncoder(client).Encode(req); err != nil {
+		t.Fatal(err)
 	}
+	var r IPCResponse
+	if err := json.NewDecoder(client).Decode(&r); err != nil {
+		t.Fatal(err)
+	}
+	return r
 }
 
 func fromPane(name string) func(net.Conn) (string, error) {
@@ -147,7 +137,7 @@ func TestPeerSend_ABareNameFromAServedPaneReachesTheMacWithItsVerdict(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			mac := &macSide{verdict: tc.verdict}
 			d := peerServe(t, mac)
-			d.identifySender = fromPane("eng2")
+			d.probeCommand = callerIs("eng2")
 			resp := sendVia(t, d, IPCRequest{Action: "send", Target: "super", Text: "[from eng2] probe", Enter: true, From: "someone-else"})
 			if !tc.check(resp) {
 				t.Fatalf("the sender heard %+v", resp)
@@ -163,17 +153,16 @@ func TestPeerSend_ABareNameFromAServedPaneReachesTheMacWithItsVerdict(t *testing
 	}
 }
 
-// TestPeerSend_OnlyAPaneTheServeStartedMaySendThrough is AC2's refusal.
-func TestPeerSend_OnlyAPaneTheServeStartedMaySendThrough(t *testing.T) {
+func TestPeerSend_TerminalKeepsOutsideSender(t *testing.T) {
 	mac := &macSide{verdict: SendVerdict{Outcome: DeliveryDelivered}}
 	d := peerServe(t, mac)
-	d.identifySender = func(net.Conn) (string, error) { return "", errors.New("not inside one of its panes") }
-	resp := sendVia(t, d, IPCRequest{Action: "send", Target: "super", Text: "hi", Enter: true, From: "eng2"})
-	if resp.OK || !strings.Contains(resp.Error, "only an agent this serve started can send to another machine through it") {
-		t.Fatalf("a process outside the serve's panes got %+v", resp)
-	}
-	if n := len(mac.asked()); n != 0 {
-		t.Fatalf("it was forwarded %d times", n)
+	d.probeCommand = callerIs("")
+	for _, from := range []string{"", OutsideSender, OperatorSender, "bad\nname"} {
+		resp := sendVia(t, d, IPCRequest{Action: "send", Target: "super", Text: "hi", Enter: true, From: from})
+		got := mac.asked()
+		if !resp.OK || len(got) == 0 || got[len(got)-1].From != OutsideSender {
+			t.Fatalf("sender %q: %+v %+v", from, resp, got)
+		}
 	}
 }
 
@@ -182,7 +171,7 @@ func TestPeerSend_OnlyAPaneTheServeStartedMaySendThrough(t *testing.T) {
 func TestPeerSend_TheMacUnreachableIsSaidAndNothingIsQueued(t *testing.T) {
 	mac := &macSide{verdict: SendVerdict{Outcome: DeliveryDelivered}}
 	d := peerServe(t, mac)
-	d.identifySender = fromPane("eng2")
+	d.probeCommand = callerIs("eng2")
 	d.sessionsMu.Lock()
 	delete(d.clients, "laptop")
 	d.clients["other-mac"] = nil // Someone else is connected; not eng2's owner.
@@ -209,7 +198,7 @@ func TestPeerSend_TheMacUnreachableIsSaidAndNothingIsQueued(t *testing.T) {
 func TestPeerSend_AnUnknownAgentGetsTheMacsWords(t *testing.T) {
 	mac := &macSide{err: fmt.Errorf("agent %q not found", "ghost")}
 	d := peerServe(t, mac)
-	d.identifySender = fromPane("eng2")
+	d.probeCommand = callerIs("eng2")
 	resp := sendVia(t, d, IPCRequest{Action: "send", Target: "ghost", Text: "hi", Enter: true})
 	if resp.OK || resp.Error != `agent "ghost" not found` {
 		t.Fatalf("the sender heard %+v", resp)
@@ -222,7 +211,7 @@ func TestPeerSend_AStartTimeAgentGoesToTheOnlyMachineAndSeveralAreNamed(t *testi
 	mac := &macSide{verdict: SendVerdict{Outcome: DeliveryDelivered}}
 	d := peerServe(t, mac)
 	d.ownership.release("eng2")
-	d.identifySender = fromPane("eng2")
+	d.probeCommand = callerIs("eng2")
 	if resp := sendVia(t, d, IPCRequest{Action: "send", Target: "super", Text: "hi", Enter: true}); !resp.OK {
 		t.Fatalf("one machine connected: %+v", resp)
 	}
@@ -231,6 +220,17 @@ func TestPeerSend_AStartTimeAgentGoesToTheOnlyMachineAndSeveralAreNamed(t *testi
 	if resp.OK || !strings.Contains(resp.Error, "2 machines are connected (desk, laptop): name one") {
 		t.Fatalf("two machines connected: %+v", resp)
 	}
+}
+
+// A writer signals completion by closing the pipe, so the test neither
+// polls a file nor reads a partial reply.
+func peerReplyPipe(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "reply")
+	if err := exec.Command("mkfifo", path).Run(); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // TestPeerSend_APushedPaneCarriesTheServesSocketAndItsOwnName is AC2's
@@ -242,11 +242,11 @@ func TestPeerSend_APushedPaneCarriesTheServesSocketAndItsOwnName(t *testing.T) {
 	}
 	d := newTestDaemon(t)
 	d.sockPath = "/tmp/serve-18pz.sock"
-	out := filepath.Join(t.TempDir(), "env")
+	out := peerReplyPipe(t)
 	cmd := ConfigureAgentCmd{
 		Action:  "configure_agent",
 		Name:    "eng2",
-		Command: []string{"/bin/sh", "-c", `printf '%s|%s|%s' "$INITECH_SOCKET" "$INITECH_AGENT" "$BEADS_ACTOR" > ` + out + `; sleep 30`},
+		Command: []string{"/bin/sh", "-c", `printf '%s|%s|%s' "$INITECH_SOCKET" "$INITECH_AGENT" "$BEADS_ACTOR" > "$1"`, "report", out},
 		Dir:     filepath.Join(d.project.Root, "eng2"),
 		Env:     []string{"INITECH_SOCKET=/Users/mac/rig/.initech/initech.sock", "INITECH_AGENT=super", "KEEP=1"},
 	}
@@ -255,8 +255,11 @@ func TestPeerSend_APushedPaneCarriesTheServesSocketAndItsOwnName(t *testing.T) {
 		t.Fatalf("configure: %+v", resp)
 	}
 	defer d.removePane("eng2")
-	var got []byte
-	waitFor(t, 5*time.Second, func() bool { got, _ = os.ReadFile(out); return len(got) > 0 }, "the agent's env")
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	if string(got) != "/tmp/serve-18pz.sock|eng2|eng2" {
 		t.Fatalf("the pushed agent sees %q", got)
 	}
@@ -297,7 +300,7 @@ func runPeerSendHelper(out string) {
 // TestPeerSend_AClientInsideAServedPaneIsIdentifiedByItsProcess is AC1 and
 // AC2 with no stand-in for identity: a process the serve's pane runs dials
 // the serve's socket and is forwarded; the test process itself, outside any
-// pane, is refused.
+// pane, also reaches the Mac with its terminal stamp.
 func TestPeerSend_AClientInsideAServedPaneIsIdentifiedByItsProcess(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("connection identity is darwin and linux only")
@@ -320,7 +323,7 @@ func TestPeerSend_AClientInsideAServedPaneIsIdentifiedByItsProcess(t *testing.T)
 	}
 	defer stop()
 	d.sockPath = sock
-	out := filepath.Join(t.TempDir(), "answer")
+	out := peerReplyPipe(t)
 	cmd := ConfigureAgentCmd{
 		Action:  "configure_agent",
 		Name:    "eng2",
@@ -333,8 +336,11 @@ func TestPeerSend_AClientInsideAServedPaneIsIdentifiedByItsProcess(t *testing.T)
 		t.Fatalf("configure: %+v", resp)
 	}
 	defer d.removePane("eng2")
-	var got []byte
-	waitFor(t, 10*time.Second, func() bool { got, _ = os.ReadFile(out); return len(got) > 0 }, "the pane's send")
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	var resp IPCResponse
 	if err := json.Unmarshal(got, &resp); err != nil || !resp.OK || resp.Delivery != DeliveryDelivered {
 		t.Fatalf("the agent heard %s", got)
@@ -342,23 +348,22 @@ func TestPeerSend_AClientInsideAServedPaneIsIdentifiedByItsProcess(t *testing.T)
 	if a := mac.asked(); len(a) != 1 || a[0].From != "eng2" || a[0].Text != "[from eng2] probe" {
 		t.Fatalf("the Mac was asked %+v", a)
 	}
-	// This test process is outside every pane: refused.
+	// The test process sends from outside the serve's panes.
 	conn, err := net.Dial("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	req, _ := json.Marshal(IPCRequest{Action: "send", Target: "super", Text: "hi", Enter: true, From: "eng2"})
+	req, _ := json.Marshal(IPCRequest{Action: "send", Target: "super", Text: "hi", Enter: true, From: OutsideSender})
 	conn.Write(append(req, '\n'))
 	sc := bufio.NewScanner(conn)
 	sc.Scan()
-	var refused IPCResponse
-	json.Unmarshal(sc.Bytes(), &refused)
-	if refused.OK || !strings.Contains(refused.Error, "only an agent this serve started") {
-		t.Fatalf("a process outside the panes got %+v", refused)
+	var outside IPCResponse
+	if err := json.Unmarshal(sc.Bytes(), &outside); err != nil || !outside.OK {
+		t.Fatalf("outside send: %+v %v", outside, err)
 	}
-	if n := len(mac.asked()); n != 1 {
-		t.Fatalf("the Mac was asked %d times, want only the pane's", n)
+	if a := mac.asked(); len(a) != 2 || a[1].From != OutsideSender {
+		t.Fatalf("Mac got %+v", a)
 	}
 }
 
@@ -366,7 +371,10 @@ func TestPeerSend_AClientInsideAServedPaneIsIdentifiedByItsProcess(t *testing.T)
 func TestPeerSend_AHostAgentSendIsUnchanged(t *testing.T) {
 	mac := &macSide{verdict: SendVerdict{Outcome: DeliveryDelivered}}
 	d := peerServe(t, mac)
-	d.identifySender = func(net.Conn) (string, error) { t.Error("host:agent asked who sends"); return "", nil }
+	d.probeCommand = func(net.Conn) (connIdentity, walkEnd) {
+		t.Error("host:agent asked who sends")
+		return connIdentity{}, walkLost
+	}
 	if resp := sendVia(t, d, IPCRequest{Action: "send", Target: "super", Host: "laptop", Text: "hi", Enter: true, From: "x"}); !resp.OK {
 		t.Fatalf("host:agent: %+v", resp)
 	}

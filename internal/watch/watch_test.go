@@ -41,12 +41,13 @@ func TestWatch_RoundTripsThroughYAML(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, absent := range []string{"ended", "delivery", "late", "detail", "hold_if_asleep"} {
+	for _, absent := range []string{"ended", "delivery", "late", "detail", "hold_if_asleep", "set_from"} {
 		if yamlHasKey(b, absent) {
 			t.Errorf("a waiting watch wrote %q:\n%s", absent, b)
 		}
 	}
 	ended := waiting
+	ended.SetFrom = "terminal"
 	ended.State, ended.Ended, ended.Detail, ended.Late = Fired, at.Add(time.Minute), "ini-x reached ready_for_qa", true
 	ended.Delivery = Delivery{Handed: at.Add(2 * time.Minute), Receipt: "r9", Delivered: at.Add(3 * time.Minute)}
 	b, err = yaml.Marshal(ended)
@@ -57,7 +58,7 @@ func TestWatch_RoundTripsThroughYAML(t *testing.T) {
 	if err := yaml.Unmarshal(b, &back); err != nil {
 		t.Fatal(err)
 	}
-	if back.State != Fired || !back.Ended.Equal(ended.Ended) || !back.Late || back.Delivery.Receipt != "r9" ||
+	if back.SetFrom != "terminal" || !yamlHasKey(b, "set_from") || back.State != Fired || !back.Ended.Equal(ended.Ended) || !back.Late || back.Delivery.Receipt != "r9" ||
 		!back.Delivery.Delivered.Equal(ended.Delivery.Delivered) || back.Params["status"] != "ready_for_qa" {
 		t.Errorf("round trip lost a field: %+v", back)
 	}

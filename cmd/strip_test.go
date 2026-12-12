@@ -21,6 +21,7 @@ func runStripWith(t *testing.T, agent, stdin string, args ...string) (out string
 		stripStdin, stripClear = false, false
 		stripCmd.Flags().Lookup("stdin").Changed = false
 		stripCmd.Flags().Lookup("clear").Changed = false
+		stripCmd.Flags().Lookup("for").Changed = false
 	})
 	var o bytes.Buffer
 	rootCmd.SetOut(&o)
@@ -68,7 +69,7 @@ func TestStripCmd_EachRefusalSendsNothing(t *testing.T) {
 	}{
 		"bare call":       {"super", nil, "a bare call changes nothing"},
 		"blank items":     {"super", []string{"  ", ""}, "every item is blank"},
-		"outside a pane":  {"", []string{"x"}, "INITECH_AGENT is not set"},
+		"empty owner":     {"", []string{"--for=", "x"}, "say which agent this is for"},
 		"11 items":        {"super", eleven, "11 items; the limit is 10"},
 		"301 characters":  {"super", []string{strings.Repeat("a", 301)}, "the limit is 300"},
 		"a tab":           {"super", []string{"a\tb"}, "control character"},

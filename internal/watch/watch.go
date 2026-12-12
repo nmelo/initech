@@ -98,6 +98,7 @@ const (
 type Watch struct {
 	ID           string            `yaml:"id"`
 	Owner        string            `yaml:"owner"`
+	SetFrom      string            `yaml:"set_from,omitempty" json:",omitempty"` // "terminal" or "another rig" for a named owner.
 	Kind         Kind              `yaml:"kind"`
 	Params       map[string]string `yaml:"params,omitempty"`
 	Why          string            `yaml:"why"`

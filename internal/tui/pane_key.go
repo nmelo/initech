@@ -19,8 +19,7 @@ import (
 // and gives each pane INITECH_PANE_KEY: an HMAC of the agent's name under that
 // key, so it is the same across window restarts and differs between rigs and
 // between agents. It proves the caller's pane only where the process walk
-// cannot: a chain that ends at PID 1 without passing any initech process,
-// such as a Claude Code session moved to its background host (identifyConnection).
+// cannot, for instance a background session or an unreadable process.
 //
 // The rig key and every pane key are secrets: never printed, never logged,
 // never on a command line, never in an error message. There is no rotation:
@@ -90,7 +89,7 @@ func openRigPaneKey(root, file string) *rigPaneKey {
 	}
 	k, err := loadOrCreatePaneKey(filepath.Join(layoutDir(root), file), stateNow())
 	if err != nil {
-		LogWarn("pane-key", "no pane key: background sessions are identified by the process walk alone", "err", err)
+		LogWarn("pane-key", "no pane key: commands use the caller name when the process cannot be read", "err", err)
 		return nil
 	}
 	setProcessPaneKey(k)

@@ -22,7 +22,7 @@ func ptr(t time.Time) *time.Time { return &t }
 func TestFile_RoundTripKeepsEveryFieldByteForByte(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
 	want := &File{NextID: 2, Jobs: []Job{
-		{ID: "s1", Owner: "eng1", To: "super", At: "09:30 weekdays", Message: "standup in 5",
+		{ID: "s1", Owner: "eng1", SetFrom: "another rig", To: "super", At: "09:30 weekdays", Message: "standup in 5",
 			Created: at(4, 8, 0), LastRun: ptr(at(4, 9, 30)), LastResult: "delivered"},
 		{ID: "s2", Owner: "qa1", To: "qa1", Every: "15m", Command: "bd ready --json | head -c 200",
 			Created: at(4, 8, 1), UnconfirmedTold: true},
@@ -31,6 +31,9 @@ func TestFile_RoundTripKeepsEveryFieldByteForByte(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, _ := os.ReadFile(path)
+	if strings.Count(string(first), "set_from:") != 1 {
+		t.Fatalf("expected only the outside source in %s", first)
+	}
 	got, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +46,7 @@ func TestFile_RoundTripKeepsEveryFieldByteForByte(t *testing.T) {
 		t.Fatalf("a round trip changed the file:\n%s\n---\n%s", first, second)
 	}
 	g := got.Jobs[0]
-	if g.ID != "s1" || g.Owner != "eng1" || g.To != "super" || g.At != "09:30 weekdays" ||
+	if g.ID != "s1" || g.Owner != "eng1" || g.SetFrom != "another rig" || g.To != "super" || g.At != "09:30 weekdays" ||
 		g.Message != "standup in 5" || !g.Created.Equal(at(4, 8, 0)) || g.LastRun == nil ||
 		!g.LastRun.Equal(at(4, 9, 30)) || g.LastResult != "delivered" {
 		t.Fatalf("a field was lost: %+v", g)

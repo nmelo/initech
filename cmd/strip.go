@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/nmelo/initech/internal/tui"
@@ -18,11 +17,11 @@ var (
 
 var stripCmd = &cobra.Command{
 	Use:   "strip ['<item>' ...]",
-	Short: "Set the list strip at the bottom of your own pane",
+	Short: "Set the list strip at the bottom of a pane",
 	Long: `Set the list strip initech draws at the bottom of your pane, directly above
 its bottom bar: one line per item, each starting with ▶, in the order given.
 A long item wraps under its text and is never cut. The command replaces the
-whole list; the strip belongs to the pane of the agent that runs it.
+whole list. From outside the rig, name the pane with --for <agent>.
 
   initech strip 'Release north? Recommended yes.' 'Register the CI runner?'
   printf '%s\n' "$item1" "$item2" | initech strip --stdin
@@ -39,6 +38,7 @@ the pane and of the rig.`,
 }
 
 func init() {
+	addForFlag(stripCmd)
 	stripCmd.Flags().BoolVar(&stripStdin, "stdin", false, "Read one item per non-empty line from stdin")
 	stripCmd.Flags().BoolVar(&stripClear, "clear", false, "Remove the strip")
 	rootCmd.AddCommand(stripCmd)
@@ -51,10 +51,6 @@ func runStrip(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	agent := os.Getenv("INITECH_AGENT")
-	if agent == "" {
-		return fmt.Errorf("initech strip runs inside an agent's pane (INITECH_AGENT is not set)")
-	}
 	checked, err := tui.CheckStripItems(items)
 	if err != nil {
 		return err
@@ -62,7 +58,7 @@ func runStrip(cmd *cobra.Command, args []string) error {
 	if !stripClear && len(checked) == 0 && !stripStdin {
 		return fmt.Errorf("every item is blank; give an item, or use --clear to remove the strip")
 	}
-	resp, err := ipcCall(withPaneKey(tui.IPCRequest{Action: "strip", Target: agent, Items: checked}))
+	resp, err := ownerCall(cmd, tui.IPCRequest{Action: "strip", Items: checked})
 	if err != nil {
 		return err
 	}

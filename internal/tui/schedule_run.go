@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,9 +56,6 @@ type rigScheduler struct {
 	// isAgent reports whether a name is an agent of this rig; nil accepts any.
 	// It may hop onto the main goroutine, so it is never called from it.
 	isAgent func(string) bool
-	// identify names the agent behind an IPC connection; nil uses the
-	// connection's own identity (identifyConnection). Tests set it.
-	identify func(net.Conn) (string, error)
 
 	busy     atomic.Bool
 	lastKick atomic.Int64

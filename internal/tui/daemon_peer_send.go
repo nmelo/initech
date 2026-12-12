@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 	"net"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -13,40 +12,10 @@ import (
 // initech send like any agent: its pane carries the serve's socket, and a
 // name the serve does not host (super, on the Mac) is forwarded over the
 // connection the Mac's window 1 already holds to this serve, the way a
-// second window's send reaches window 1. Only a pane the serve started may
-// do this, and the sender hears the Mac's verdict words unchanged.
+// second window's send reaches window 1. A terminal can use the same route.
 
-// identifySendingPane names the serve's pane whose process tree the
-// connection comes from, as the shared identity check (identifyConnection) does: never from
-// what the request says.
-func (d *Daemon) identifySendingPane(conn net.Conn, key string) (string, error) {
-	if d.identifySender != nil {
-		return d.identifySender(conn)
-	}
-	if err := connPlatformError(runtime.GOOS); err != nil {
-		return "", err
-	}
-	pid, err := connPeerPID(conn)
-	if err != nil {
-		return "", err
-	}
-	var processes []connPaneProcess
-	var names []string
-	for _, p := range d.snapshotPanes() {
-		p.mu.Lock()
-		names = append(names, p.name)
-		if p.alive && p.pid > 0 {
-			processes = append(processes, connPaneProcess{pid: p.pid, identity: connIdentity{agent: p.name}})
-		}
-		p.mu.Unlock()
-	}
-	// The window's rule (identifyConnection), with this serve's own key.
-	walked, end := walkAncestry(pid, processes, connParentPID, procIsInitech)
-	id, err := identityFrom(walked, end, key, names, currentPaneKey())
-	if err != nil {
-		return "", fmt.Errorf("not inside one of its panes: %w", err)
-	}
-	return id.agent, nil
+func (d *Daemon) commandCaller(conn net.Conn, req IPCRequest) commandCaller {
+	return identifyCommand(conn, req, d.snapshotPanes(), d.probeCommand)
 }
 
 // sendToConnectedMachine forwards a send for a name this serve does not host
@@ -54,16 +23,17 @@ func (d *Daemon) identifySendingPane(conn net.Conn, key string) (string, error) 
 // the only one connected. It answers in a local send's words, the agent named
 // as the sender named it.
 func (d *Daemon) sendToConnectedMachine(conn net.Conn, req IPCRequest) {
-	from, err := d.identifySendingPane(conn, req.PaneKey)
-	if err != nil {
-		writeIPCResponse(conn, IPCResponse{Error: fmt.Sprintf(
-			"agent %q is not on this machine, and only an agent this serve started can send to another machine through it (%v). For a remote agent use host:agent (e.g. 'initech send workbench:%s ...').",
-			req.Target, err, req.Target)})
-		return
+	caller := d.commandCaller(conn, req)
+	from := caller.agent
+	if from == "" {
+		from = outsideSender
+		if validCommandName(req.From) {
+			from = req.From
+		}
 	}
 	owner := ""
-	if d.ownership != nil {
-		owner, _ = d.ownership.verify(from, "")
+	if d.ownership != nil && caller.agent != "" {
+		owner, _ = d.ownership.verify(caller.agent, "")
 	}
 	d.sessionsMu.Lock()
 	var connected []string

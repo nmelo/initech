@@ -37,6 +37,7 @@ const LateBound = 15 * time.Minute
 type Job struct {
 	ID      string `yaml:"id"`
 	Owner   string `yaml:"owner"`
+	SetFrom string `yaml:"set_from,omitempty" json:",omitempty"` // "terminal" or "another rig" for a named owner.
 	To      string `yaml:"to"`
 	At      string `yaml:"at,omitempty"`
 	Every   string `yaml:"every,omitempty"`

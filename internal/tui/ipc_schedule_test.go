@@ -2,8 +2,6 @@ package tui
 
 import (
 	"encoding/json"
-	"errors"
-	"net"
 	"strings"
 	"testing"
 	"time"
@@ -27,12 +25,7 @@ func cronIPC(t *testing.T, tui *TUI, req IPCRequest) IPCResponse {
 	conn := &fakeConn{}
 	// The connection's identity is the request's From here: the stand-in for
 	// identifyConnection, which needs a real pane process behind the socket.
-	tui.sched.identify = func(net.Conn) (string, error) {
-		if req.From == "" {
-			return "", errors.New("not inside an agent's pane")
-		}
-		return req.From, nil
-	}
+	tui.probeCommand = callerIs(req.From)
 	tui.handleIPCCron(conn, req)
 	var resp IPCResponse
 	if err := json.Unmarshal(conn.written[:conn.findNewline()], &resp); err != nil {
@@ -150,7 +143,7 @@ func TestCron_TheOwnerIsTheConnectionsAgentNotWhatTheRequestSays(t *testing.T) {
 	tui, _ := cronTUI(t)
 	cronIPC(t, tui, cronAddReq("eng1", CronAddRequest{To: "qa1", Every: "5m", Message: "x"}))
 	conn := &fakeConn{}
-	tui.sched.identify = func(net.Conn) (string, error) { return "eng2", nil }
+	tui.probeCommand = callerIs("eng2")
 	tui.handleIPCCron(conn, IPCRequest{Action: "cron_remove", From: "super", Target: "s1"})
 	if !strings.Contains(string(conn.written), "belongs to eng1") {
 		t.Fatalf("a request saying super from eng2's pane: %q", conn.written)
@@ -163,11 +156,11 @@ func TestCron_TheOwnerIsTheConnectionsAgentNotWhatTheRequestSays(t *testing.T) {
 	}
 }
 
-// TestCron_ARequestFromOutsideAnyPaneIsRefused.
-func TestCron_ARequestFromOutsideAnyPaneIsRefused(t *testing.T) {
+// TestCron_OutsideAddNeedsAnOwner.
+func TestCron_OutsideAddNeedsAnOwner(t *testing.T) {
 	tui, _ := cronTUI(t)
 	resp := cronIPC(t, tui, cronAddReq("", CronAddRequest{To: "qa1", Every: "5m", Message: "x"}))
-	if resp.OK || !strings.Contains(resp.Error, "owned by the agent that adds it") {
+	if resp.OK || resp.Error != NeedAgent {
 		t.Fatalf("an add from outside any pane: %+v", resp)
 	}
 }

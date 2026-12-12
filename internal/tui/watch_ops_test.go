@@ -51,13 +51,13 @@ func TestWatchSet_ValidatesThenStores_ForTheConnectionsOwner(t *testing.T) {
 	}
 }
 
-// Every refusal sets nothing: outside a pane, the validator's (an unknown
+// Every refusal sets nothing: missing owner, the validator's (an unknown
 // bead, a status bd does not know, another's receipt, self-firing), and the
 // store's (the cap, a duplicate, a past deadline).
 func TestWatchSet_Refusals_SetNothing(t *testing.T) {
 	refuse := func(watch.Kind, map[string]string, string) error { return errors.New("ini-zzz is not a bead bd knows") }
 	cases := map[string]func(*watch.Store) error{
-		"outside a pane": func(s *watch.Store) error {
+		"missing owner": func(s *watch.Store) error {
 			_, err := watchSet(s, (&validateLog{}).ok, "", beadReq("ini-a", "w"), opsT0)
 			return err
 		},
@@ -99,14 +99,14 @@ func TestWatchSet_Refusals_SetNothing(t *testing.T) {
 	})
 }
 
-func TestWatchCancel_OwnOnly_OutsideAPaneRefused_IDsNeverReused(t *testing.T) {
+func TestWatchCancel_OwnOnly_MissingOwnerRefused_IDsNeverReused(t *testing.T) {
 	s := opsStore(t)
 	id, _ := watchSet(s, (&validateLog{}).ok, "eng6", beadReq("ini-a", "w"), opsT0)
 	if _, err := watchCancel(s, "eng4", id, opsT0); err == nil {
 		t.Error("eng4 cancelled eng6's watch")
 	}
-	if _, err := watchCancel(s, "", id, opsT0); err == nil || err != errWatchOutsidePane {
-		t.Errorf("outside a pane: %v", err)
+	if _, err := watchCancel(s, "", id, opsT0); err == nil || err != errWatchNeedsOwner {
+		t.Errorf("missing owner: %v", err)
 	}
 	if got := s.Snapshot(opsT0)[0].State; got != watch.Waiting {
 		t.Fatalf("after two refusals the watch is %s", got)
@@ -141,8 +141,8 @@ func TestWatchList_OwnOrAll_WhoMayAskAll(t *testing.T) {
 	if _, err := watchList(s, "eng6", WatchListRequest{All: true}, opsT0, watchKey, none); err == nil {
 		t.Error("an engineer listed every watch")
 	}
-	if _, err := watchList(s, "", WatchListRequest{}, opsT0, watchKey, none); err == nil {
-		t.Error("an own list outside any pane was answered")
+	if rows, err := watchList(s, "", WatchListRequest{}, opsT0, watchKey, none); err != nil || len(rows) != 2 {
+		t.Errorf("plain outside list: %d rows, %v", len(rows), err)
 	}
 }
 

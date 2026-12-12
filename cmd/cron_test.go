@@ -76,8 +76,8 @@ func TestCronCommand_AddSendsTheJobAsTheAgent(t *testing.T) {
 	}
 	var add tui.CronAddRequest
 	json.Unmarshal([]byte(got.Text), &add)
-	// No From: window 1 works out the owner from the connection.
-	if got.Action != "cron_add" || got.From != "" || add.To != "qa1" || add.Every != "15m" || add.Command != "bd ready" {
+	// From is the fallback when window 1 cannot read the caller.
+	if got.Action != "cron_add" || got.From != "eng1" || add.To != "qa1" || add.Every != "15m" || add.Command != "bd ready" {
 		t.Fatalf("sent %+v with job %+v", got, add)
 	}
 }

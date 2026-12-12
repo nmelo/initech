@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -71,8 +70,8 @@ var watchSetCmd = &cobra.Command{
 sense after you have been cleared. --until is the deadline in local time: a
 duration (45m, 2h), a clock time today (14:30; a time already past is refused,
 never moved to tomorrow) or an RFC 3339 time. --hold-if-asleep keeps the line
-until you wake instead of waking you. Run it from your agent's pane: the
-watch's owner is the pane that runs the command.
+until you wake instead of waking you. From outside the rig, name the owner
+with --for <agent>.
 
 --mine uses one slot and lists any beads already stale after the watch ID.
 The first poll with new stale beads names them together and ends the watch.
@@ -83,7 +82,7 @@ If nothing turns stale by the deadline, only you get the quiet ending.`,
 
 var watchListCmd = &cobra.Command{
 	Use:           "list",
-	Short:         "List your watches or those of an agent you lead",
+	Short:         "List your watches, or all watches from outside the rig",
 	Args:          cobra.NoArgs,
 	SilenceUsage:  true,
 	SilenceErrors: true,
@@ -98,6 +97,8 @@ var watchCancelCmd = &cobra.Command{
 }
 
 func init() {
+	addForFlag(watchSetCmd)
+	addForFlag(watchCancelCmd)
 	f := watchSetCmd.Flags()
 	f.StringVar(&watchBead, "bead", "", "The bead the condition is about")
 	f.BoolVar(&watchMine, "mine", false, "With --stale, watch beads assigned to you")
@@ -218,14 +219,7 @@ func parseWatchUntil(s string, now time.Time) (time.Time, error) {
 // not know the action is the older-initech line with exit 2; any other
 // refusal is its one line with exit 1.
 func watchCall(cmd *cobra.Command, req tui.IPCRequest) (*tui.IPCResponse, error) {
-	cmd.SilenceUsage = true
-	req = withPaneKey(req)
-	if req.From == "" {
-		// The pane's agent, so a window can refuse an agent it cannot prove
-		// rather than take it for someone outside any pane (ini-x8qm).
-		req.From = os.Getenv("INITECH_AGENT")
-	}
-	resp, err := ipcCall(req)
+	resp, err := ownerCall(cmd, req)
 	if err != nil {
 		return nil, err
 	}
@@ -279,7 +273,7 @@ func runWatchList(cmd *cobra.Command, _ []string) error {
 			}
 		}
 	}
-	printWatchList(cmd.OutOrStdout(), rows, showOwner, watchNow())
+	printWatchList(cmd.OutOrStdout(), rows, showOwner || resp.WatchAll, watchNow())
 	return nil
 }
 
@@ -360,6 +354,9 @@ func printWatchList(w io.Writer, rows []tui.WatchListing, showOwner bool, now ti
 		}
 		cols = append(cols, r.StateLabel(), "until "+deadline, watchCondition(r.Watch), r.Why)
 		var notes []string
+		if note := tui.SetFromNote(r.SetFrom); note != "" {
+			notes = append(notes, note)
+		}
 		if state := r.Delivery.UncertainLine(); state != "" {
 			notes = append(notes, "line "+state)
 		}

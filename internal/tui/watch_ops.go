@@ -15,16 +15,14 @@ import (
 	"github.com/nmelo/initech/internal/watch"
 )
 
-// errWatchOutsidePane is the refusal for set and cancel run outside any
-// agent's pane: a watch's owner is the pane that runs the command.
-var errWatchOutsidePane = errors.New("run initech watch from inside your agent's pane: a watch belongs to the pane that sets it")
+var errWatchNeedsOwner = errors.New(NeedAgent)
 
 // watchValidator is 2B's check of a condition at set time: the bead exists,
 // the status is one bd knows, the receipt is the owner's own, no self-firing.
 type watchValidator func(kind watch.Kind, params map[string]string, owner string) error
 
 // watchSet validates the condition and adds the watch for owner, returning
-// its id. owner is "" outside any pane, which is refused.
+// its id. An owner is required.
 func watchSet(s *watch.Store, validate watchValidator, owner string, req WatchSetRequest, now time.Time) (string, error) {
 	if err := watchCheck(validate, owner, req); err != nil {
 		return "", err
@@ -36,7 +34,7 @@ func watchSet(s *watch.Store, validate watchValidator, owner string, req WatchSe
 // condition check (which reads the bead poll itself).
 func watchCheck(validate watchValidator, owner string, req WatchSetRequest) error {
 	if owner == "" {
-		return errWatchOutsidePane
+		return errWatchNeedsOwner
 	}
 	return validate(req.Kind, req.Params, owner)
 }
@@ -44,14 +42,14 @@ func watchCheck(validate watchValidator, owner string, req WatchSetRequest) erro
 // watchAdd is set's part on the main goroutine: the store's own refusals
 // (mandatory parts, a past deadline, the cap, a duplicate) and the add.
 func watchAdd(s *watch.Store, owner string, req WatchSetRequest, now time.Time) (string, error) {
-	return s.Add(watch.Watch{Owner: owner, Kind: req.Kind, Params: req.Params, Why: req.Why,
+	return s.Add(watch.Watch{Owner: owner, SetFrom: req.setFrom, Kind: req.Kind, Params: req.Params, Why: req.Why,
 		Deadline: req.Deadline, HoldIfAsleep: req.HoldIfAsleep}, now)
 }
 
-// watchCancel cancels owner's own watch id. owner is "" outside any pane.
+// watchCancel cancels owner's own watch id.
 func watchCancel(s *watch.Store, owner, id string, now time.Time) (string, error) {
 	if owner == "" {
-		return "", errWatchOutsidePane
+		return "", errWatchNeedsOwner
 	}
 	if err := s.Cancel(id, owner, now); err != nil {
 		return "", err
@@ -65,11 +63,8 @@ func watchCancel(s *watch.Store, owner, id string, now time.Time) (string, error
 // wakes says whether a watch's line will wake its sleeping owner.
 func watchList(s *watch.Store, asker string, req WatchListRequest, now time.Time,
 	key func(watch.Watch) string, wakes func(watch.Watch) bool) ([]WatchListing, error) {
-	switch {
-	case req.All && asker != "" && asker != superPaneName:
+	if req.All && asker != "" && asker != superPaneName {
 		return nil, fmt.Errorf("--all is for super or the operator outside any pane; %s lists its own watches", asker)
-	case !req.All && asker == "":
-		return nil, errors.New("outside any agent's pane there are no own watches: use initech watch list --all")
 	}
 	all := s.Snapshot(now)
 	owners := map[string]map[string]bool{} // check key -> owners of waiting watches on it
@@ -84,7 +79,7 @@ func watchList(s *watch.Store, asker string, req WatchListRequest, now time.Time
 	}
 	out := []WatchListing{}
 	for _, w := range all {
-		if !req.All && w.Owner != asker {
+		if !req.All && asker != "" && w.Owner != asker {
 			continue
 		}
 		row := WatchListing{Watch: w}

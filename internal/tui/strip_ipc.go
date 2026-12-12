@@ -5,8 +5,6 @@ import (
 	"net"
 	"path/filepath"
 	"time"
-
-	"github.com/nmelo/initech/internal/config"
 )
 
 // openStripBook loads the process's strip file and makes it the book NewPane
@@ -58,10 +56,6 @@ func (t *TUI) handleIPCStrip(conn net.Conn, req IPCRequest) {
 		LogInfo("ipc", "strip action", "target", req.Target, "items", len(req.Items), "result", result)
 		writeIPCResponse(conn, resp)
 	}
-	if req.Target == "" {
-		reply(IPCResponse{Error: "initech strip runs inside an agent's pane (INITECH_AGENT is not set)"})
-		return
-	}
 	items, err := CheckStripItems(req.Items)
 	if err != nil {
 		reply(IPCResponse{Error: err.Error()})
@@ -71,18 +65,13 @@ func (t *TUI) handleIPCStrip(conn net.Conn, req IPCRequest) {
 		reply(IPCResponse{Error: "this window keeps no strips (no project)"})
 		return
 	}
-	if err := t.stripCallerIs(conn, req.Target, req.PaneKey); err != nil {
-		var codex bool
-		t.runOnMain(func() {
-			if pv := t.findPaneByName(req.Target); pv != nil {
-				p, _ := pv.(*Pane)
-				codex = p != nil && isCodexPane(p)
-			}
-		})
-		if codex {
-			reply(IPCResponse{Error: stripCodexRefusal})
-			return
-		}
+	caller, err := t.identifyConnection(conn, req)
+	if err != nil {
+		reply(IPCResponse{Error: err.Error()})
+		return
+	}
+	req.Target, err = caller.stripOwner(req)
+	if err != nil {
 		reply(IPCResponse{Error: err.Error()})
 		return
 	}
@@ -125,10 +114,6 @@ func (d *Daemon) handleIPCStrip(conn net.Conn, req IPCRequest) {
 		LogInfo("daemon", "strip action", "target", req.Target, "items", len(req.Items), "result", result)
 		writeIPCResponse(conn, resp)
 	}
-	if req.Target == "" {
-		reply(IPCResponse{Error: "initech strip runs inside an agent's pane (INITECH_AGENT is not set)"})
-		return
-	}
 	items, err := CheckStripItems(req.Items)
 	if err != nil {
 		reply(IPCResponse{Error: err.Error()})
@@ -138,12 +123,9 @@ func (d *Daemon) handleIPCStrip(conn net.Conn, req IPCRequest) {
 		reply(IPCResponse{Error: "this daemon keeps no strips (no project)"})
 		return
 	}
-	if caller, err := d.identifySendingPane(conn, req.PaneKey); err != nil || caller != req.Target {
-		if p := d.findPane(req.Target); p != nil && isCodexPane(p) && (err != nil || caller == "") {
-			reply(IPCResponse{Error: stripCodexRefusal})
-			return
-		}
-		reply(IPCResponse{Error: stripNotYours(req.Target, caller, err)})
+	req.Target, err = d.commandCaller(conn, req).stripOwner(req)
+	if err != nil {
+		reply(IPCResponse{Error: err.Error()})
 		return
 	}
 	p := d.findPane(req.Target)
@@ -170,40 +152,11 @@ func (d *Daemon) handleIPCStrip(conn net.Conn, req IPCRequest) {
 	reply(IPCResponse{OK: true, Data: stripReply(req.Target, items)})
 }
 
-// stripCallerIs refuses a strip request that does not come from inside the
-// pane it names: the list belongs to its pane's agent (point 5), so it is
-// attributed by the caller's process tree (identifyConnection), never by what
-// the request says.
-func (t *TUI) stripCallerIs(conn net.Conn, agent, key string) error {
-	identify := t.identifyStripCaller
-	if identify == nil {
-		identify = func(c net.Conn) (string, error) {
-			id, err := t.identifyConnection(c, key)
-			return id.agent, err
-		}
+// An older CLI names its pane in Target. It still cannot change a different
+// pane's strip. The current CLI also sends From, which can be stale.
+func (c commandCaller) stripOwner(req IPCRequest) (string, error) {
+	if req.For == "" && req.From == "" && req.Target != "" && c.agent != "" && c.agent != req.Target {
+		return "", fmt.Errorf("initech strip sets only the strip of the pane it runs in, this call comes from %s's pane", c.agent)
 	}
-	caller, err := identify(conn)
-	if err != nil || caller != agent {
-		return fmt.Errorf("%s", stripNotYours(agent, caller, err))
-	}
-	return nil
-}
-
-// stripNotYours is the refusal for a request from outside the pane it names.
-func stripNotYours(agent, caller string, err error) string {
-	if err != nil || caller == "" {
-		return fmt.Sprintf("initech strip sets only the strip of the pane it runs in; could not tell that this call comes from %s's pane", agent)
-	}
-	return fmt.Sprintf("initech strip sets only the strip of the pane it runs in; this call comes from %s's pane, not %s's", caller, agent)
-}
-
-// stripCodexRefusal is the line a Codex pane gets: Codex runs a command in a
-// process of its own, outside the pane's process tree, so initech cannot tell
-// the command comes from that pane, and the list belongs to its pane's agent
-// (point 5). Codex panes set a strip once their commands can be attributed.
-const stripCodexRefusal = "a Codex pane cannot set a strip yet: Codex runs commands outside its pane's processes, so initech cannot tell the call comes from that pane"
-
-// isCodexPane is whether p runs Codex.
-func isCodexPane(p *Pane) bool {
-	return config.NormalizeAgentType(p.AgentType()) == config.AgentTypeCodex
+	return c.owner(req.For)
 }

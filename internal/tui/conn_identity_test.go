@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestConnIdentity_AnAncestorPaneIsFound(t *testing.T) {
@@ -69,12 +68,11 @@ func TestConnIdentity_RealPaneConnectionIgnoresForgedEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	_ = listener.SetDeadline(time.Now().Add(10 * time.Second)) // a hang guard
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := NewPane(PaneConfig{Name: "eng3", AgentType: "generic", Command: []string{"/bin/sh", "-c", `"$1" -test.run=^TestConnIdentityProcessHelper$; sleep 1`, "conn-helper", executable}, Env: []string{"INITECH_CONN_TEST_SOCKET=" + endpoint, "INITECH_AGENT=super"}}, 24, 100)
+	p, err := NewPane(PaneConfig{Name: "eng3", AgentType: "generic", Command: []string{"/bin/sh", "-c", `"$1" -test.run=^TestConnIdentityProcessHelper$`, "conn-helper", executable}, Env: []string{"INITECH_CONN_TEST_SOCKET=" + endpoint, "INITECH_AGENT=super"}}, 24, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,12 +84,11 @@ func TestConnIdentity_RealPaneConnectionIgnoresForgedEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	scanner := NewIPCScanner(conn)
 	if !scanner.Scan() || scanner.Text() != "hello" {
 		t.Fatalf("helper did not call: %v", scanner.Err())
 	}
-	identity, err := app.identifyConnection(conn, "")
+	identity, err := app.identifyConnection(conn, IPCRequest{From: "super"})
 	if err != nil || identity.agent != "eng3" {
 		t.Fatalf("peer attribution = %+v, %v; want eng3 (the pane), not the caller's INITECH_AGENT", identity, err)
 	}
@@ -111,7 +108,6 @@ func TestConnIdentityProcessHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
 	if _, err := conn.Write([]byte("hello\n")); err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/nmelo/initech/internal/rignumbers"
@@ -221,6 +222,15 @@ type IPCHost interface {
 // (peek, list) are handled here. Send is delegated to h.HandleSend. Anything
 // else goes to h.HandleExtended.
 func dispatchIPC(h IPCHost, conn net.Conn, req IPCRequest, rawJSON []byte) {
+	// Old windows reject these actions before changing the wrong owner's state.
+	switch req.Action {
+	case "watch_set_for", "watch_cancel_for", "cron_add_for", "cron_remove_for", "strip_for":
+		if req.For == "" {
+			writeIPCResponse(conn, IPCResponse{Error: NeedAgent})
+			return
+		}
+		req.Action = strings.TrimSuffix(req.Action, "_for")
+	}
 	switch req.Action {
 	case "send", "send_after", "withdraw":
 		conn.SetReadDeadline(time.Time{})

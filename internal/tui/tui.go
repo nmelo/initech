@@ -175,10 +175,8 @@ type TUI struct {
 	// owns no panes, and with no project root.
 	held *heldWriter
 	// strips is window 1's list strips (initech strip); nil in a viewer.
-	strips *stripBook
-	// identifyStripCaller names the pane a strip request comes from; nil
-	// uses the caller's process tree (identifyConnection). Tests set it.
-	identifyStripCaller func(net.Conn) (string, error)
+	strips       *stripBook
+	probeCommand commandProbe // nil reads the caller from the socket.
 	// lastDrawn is how the frame loop last drew each pane, and frameChanged
 	// the panes whose content or drawing changed in the last frame drawn
 	// (ini-ysr.1). Main loop only. Nothing acts on frameChanged yet.
