@@ -58,7 +58,8 @@ agent whose context is at or above it also sends you (the agent running
 assign; stderr outside a pane) one line from initech:
   [from initech] eng1 is at 85% context; clear it (initech clear eng1) or
   restart it (initech restart eng1) before new work
-It is advice: the dispatch, its output and its exit code are unchanged.
+For an agent that resumes on restart, the reminder suggests only clear.
+The dispatch, its output and its exit code are unchanged.
 
 Requires bd and a running initech TUI.`,
 	Args: assignArgs,

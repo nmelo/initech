@@ -28,6 +28,10 @@ Nothing changes in an existing project on its own. Its files change only when yo
 
 Run `initech` (no subcommand) from your project root. The TUI starts agents in batches and leaves suspended agents parked. Each agent gets its own PTY with the command and flags from your `initech.yaml`.
 
+When you start the rig, each local seat running a direct `codex` command continues its most recent interactive CLI conversation in that seat’s exact folder. Give each seat its own folder. An empty history starts a new conversation quietly. Lookups run in the existing startup batches, up to four seats at a time every two seconds. A seat that needs the full [30-second startup wait](#suspend-and-resume) leaves later batches free to start.
+
+After the last Codex seat in the launch plan finishes its startup wait, `super` gets one message if any conversation failed to resume or remains unconfirmed. The message names seats that started fresh after a failure and lists unconfirmed seats separately. Re-dispatch work to the first group and check the second with `initech peek <agent>`. If `super` is parked at launch, Initech logs the message once and leaves it parked.
+
 If you move a Claude session to the background, it can keep running through `initech down`. Claude's `--continue` skips sessions still running there, so the pane can open empty. Initech leaves Claude's background service alone by design and cannot tell which sessions are running there.
 
 When the rig starts at least one Claude Code pane with `--continue`, Initech sends the local `super` one message through the usual send path. If `super` is set to stay parked at startup, Initech records the note once in `.initech/initech.log` and leaves `super` parked.
@@ -112,6 +116,8 @@ Several beads in one call each get their own rule; a refused bead is listed as f
 **A reminder before new work on a full context.** With `dispatch_context_warn_percent` set (see Configuration), `initech assign` and `initech bead <bead> --agent <agent>` check the target's context, the number `initech status --json` gives as `context_percent`, before the dispatch. When it is at or above the setting and a bead is new to the agent (not on its ribbon, and for assign not a fold-in that bd already holds for it), the agent that ran the command gets one line from initech, through the send path like any message:
 
 `[from initech] eng1 is at 85% context; clear it (initech clear eng1) or restart it (initech restart eng1) before new work`
+
+For Codex and Claude Code seats that continue their conversation on restart, the reminder suggests only `initech clear <agent>`.
 
 Run outside a pane, the line goes to stderr. It is advice only: the dispatch happens as asked, and its output and exit code are unchanged; a line that cannot be delivered is one stderr line. No line comes when the setting is off, when the context is not reported (for example, a generic command without a context reader), or when an agent sets its own bead with `initech bead`.
 
@@ -366,7 +372,21 @@ Give each Codex seat its own folder. On wake, Initech asks Codex for the most re
 - If the lookup fails, takes more than five seconds, or Codex exits while resuming, Initech starts a new session and `resume` exits 1. The message reads `<agent> is awake with a new session: its earlier conversation could not be continued (<reason>); re-dispatch its bead`. The seat is already awake. Send it its assignment again. On an automatic wake, super gets the same notice once and the waking message still goes to the seat.
 - If Codex stays alive but shows neither a prompt nor a dialog within the 30-second startup wait, Initech leaves it running. The lookup, launch and any fallback share those 30 seconds. The command exits 2 and says `<agent> is awake, but initech could not confirm its conversation came back; peek <agent>`. Use `initech peek <agent>` to check it.
 
-This applies to a direct interactive `codex` command. Wrappers, explicit subcommands and commands that select another working directory keep their own behavior. Restart and whole-rig startup run the configured command, so a plain Codex seat starts fresh. An agent already suspended at shutdown stays parked until it wakes. Claude Code still follows its configured `--continue` setting.
+This applies to a direct interactive `codex` command. Wrappers, explicit subcommands and commands that select another working directory keep their own behavior. An agent already suspended at shutdown stays parked until it wakes. Claude Code still follows its configured `--continue` setting.
+
+### Restart or start fresh
+
+`initech restart <agent>`, the command bar’s `restart` and the `top` restart all bring back the same conversation as a wake for a local, direct Codex seat. Initech waits for the chosen process before passing it the held messages. A Codex seat on a machine running `initech serve` follows its configured command and starts fresh with plain `codex`.
+
+The CLI waits up to 45 seconds for the restart reply. The lookup and startup limits are the same as for [resume](#suspend-and-resume).
+
+- **Exit 0** means Codex continued the conversation or had no conversation to continue.
+- **Exit 1 after a fresh start** means the seat is awake with a new session. With `--bead <id>`, Initech still sends the assignment and reports the send result alongside the loss. If the send itself is unconfirmed, its usual exit 2 applies. A failed launch is an error and sends nothing.
+- **Exit 2 for an unconfirmed restart** leaves the live process alone and the bead unsent. Check the seat with `initech peek <agent>` before sending the assignment. The warning gives the send command.
+
+For a fresh Codex conversation, use `/new` in the idle seat, `initech clear <agent>` while idle, or `initech stop <agent>` followed by `initech start <agent>`. The command bar asks for confirmation when you name a seat and says that Codex will try to resume.
+
+After a confirmed `initech clear`, the current window remembers the clear until the seat takes a new turn. A restart or wake in that window starts fresh, exits 0 and says `<agent> starts with a new session: it was cleared`. The window checks the saved conversation ID at clear time so it can also recognize a new conversation started from the keyboard. A Codex seat cleared and unused since comes back with its old conversation after a whole-rig restart or upgrade, so send its next task first or stop and start the seat to begin fresh.
 
 ### initech last
 
@@ -817,6 +837,8 @@ The process exited. Common causes:
 - Out of memory (check `top` for RSS values)
 
 Restart from the `top` modal (select agent, press `r`) or via the command bar (`restart`). Claude's `--continue` flag skips sessions still running in Claude's background service. Either restart runs in the background, so the window keeps moving while it happens. A notice tells you if the restart fails.
+
+A local Codex seat [continues its conversation](#restart-or-start-fresh) on restart.
 
 ### TUI Crash
 

@@ -363,7 +363,7 @@ type TUI struct {
 	// Set from Config.PaneConfigBuilder. Nil disables the add command.
 	paneConfigBuilder func(name string) (PaneConfig, error)
 
-	// paneSpawner starts a new seat on add or wake.
+	// paneSpawner starts a new seat on add, restart or wake.
 	// Nil (always, in production) means NewPane, which starts the configured
 	// process. Tests set it to wake through the real swap path without
 	// starting a process. Read through spawnPane.
@@ -371,6 +371,9 @@ type TUI struct {
 
 	// Tests can substitute a Codex metadata server on the same clock as the pane.
 	codexLookup codexLookupFunc
+	codexStarts codexStartup
+	// Successful clears live only in this window, across pane swaps.
+	codexClears sync.Map // codexSeat -> codexClear
 
 	// resumeLocks serializes resumePane per pane IDENTITY (name), not per
 	// object (ini-x23q): a resume replaces the *Pane in t.panes, so callers
@@ -1289,11 +1292,7 @@ func Run(cfg Config) error {
 	// so a message to a not-yet-booted agent wakes it immediately — the
 	// stagger delays idle boots, never work.
 	suspendedAtExit := t.fleetState().SuspendedMap()
-	names := make([]string, len(cfg.Agents))
-	for i := range cfg.Agents {
-		names[i] = cfg.Agents[i].Name
-	}
-	plan := startupSpawnPlan(names, suspendedAtExit, startupLiveBatch)
+	plan := startupSpawnPlan(cfg.Agents, suspendedAtExit, startupLiveBatch)
 	// The machine ceiling reads the Mac once before the first agent starts
 	// (ini-49q): the window opens either way, and an agent the gate refuses
 	// boots parked with the words, to wake later through any wake.
@@ -1306,7 +1305,7 @@ func Run(cfg Config) error {
 	if !viewer {
 		t.strips = openStripBook(cfg.ProjectRoot, stripFileWindowOne)
 	}
-	var staggered []*Pane
+	initial := make([]*Pane, len(plan))
 	for i, acfg := range cfg.Agents {
 		r := regions[i%len(regions)]
 		cols, rows := r.TerminalSize()
@@ -1341,30 +1340,14 @@ func Run(cfg Config) error {
 		p.idleWithBeadThreshold = beadThreshold
 		if plan[i] == spawnLive {
 			p.Start()
-		} else if plan[i] == spawnStaggered {
-			staggered = append(staggered, p)
 		}
+		initial[i] = p
 		old := len(t.panes)
 		t.appendPane(p)
 		t.logPanesMutation("create-pane", old)
 		LogDebug("pane", "created", "name", acfg.Name, "dir", acfg.Dir, "mode", plan[i])
 	}
-	liveN, parkedN := 0, 0
-	for _, m := range plan {
-		switch m {
-		case spawnLive:
-			liveN++
-		case spawnParked:
-			parkedN++
-		}
-	}
-	if parkedN > 0 || len(staggered) > 0 {
-		LogInfo("pane", "launch plan",
-			"live", liveN, "staggered", len(staggered), "parked", parkedN)
-	}
-	if len(staggered) > 0 {
-		t.safeGo(func() { t.staggerStartPanes(staggered) })
-	}
+	t.startPlannedPanes(initial, plan)
 
 	// Multi-monitor: serve the pane-stream protocol in-process so secondary
 	// windows can attach (ini-9ka.2). Started here, after the panes exist,

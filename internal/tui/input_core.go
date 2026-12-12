@@ -440,8 +440,12 @@ func (t *TUI) restartPane(fp *Pane) error {
 	go func() {
 		defer t.restarts.Done()
 		if _, err := t.restartOffMain(fp, idx, fp.cfg); err != nil {
+			kind := EventAgentStalled
+			if n, ok := err.(*codexNotice); ok && n.cleared {
+				kind = EventAgentRestarted
+			}
 			EmitEvent(t.agentEvents, AgentEvent{
-				Type:   EventAgentStalled,
+				Type:   kind,
 				Pane:   fp.Name(),
 				Detail: err.Error(),
 			})

@@ -207,3 +207,109 @@ func TestCodexWakeStartupBudget(t *testing.T) {
 		})
 	}
 }
+
+// A rejected resume may never take the queue. The only child to receive
+// the message is the live fallback, and a later rig start cannot replay it.
+func TestCodexRestartFallback(t *testing.T) {
+	dir := t.TempDir()
+	for _, mode := range []string{"exited", "slow", "both exited", "empty"} {
+		t.Run(mode, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				old := NewParkedPane(PaneConfig{Name: "seat", Dir: dir, AgentType: "codex", Command: []string{"codex"}}, 24, 80)
+				app := newTestTUI(old)
+				app.agentEvents = make(chan AgentEvent, 16)
+				app.held = newHeldWriter(t.TempDir(), heldFileWindowOne)
+				app.held.start()
+				app.wireSuspendResume(old)
+				old.EnqueueMessage("message", true)
+				checkHeld := func(want int) {
+					t.Helper()
+					entries, err := readHeldFile(app.held.path)
+					if err != nil || len(entries) != want {
+						t.Errorf("held file: %d entries, want %d, err %v", len(entries), want, err)
+					}
+				}
+				app.codexLookup = func(context.Context, PaneConfig, string) (string, error) {
+					checkHeld(1)
+					if mode == "empty" {
+						// The layout can reorder seats during the lookup.
+						app.runOnMain(func() {
+							app.appendPane(testPane("other"))
+							app.movePane(0, 1)
+						})
+						return "", nil
+					}
+					return "00000000-0000-4000-8000-000000000001", nil
+				}
+				var calls []bool
+				var children []*wakeEcho
+				app.paneSpawner = func(c PaneConfig, r, w int) (*Pane, error) {
+					resuming := containsArg(c.Command, "resume")
+					calls = append(calls, resuming)
+					if len(calls) > 2 {
+						return nil, fmt.Errorf("repeated resume")
+					}
+					child := NewParkedPane(c, r, w)
+					reader, writer := io.Pipe()
+					echo := &wakeEcho{spawnPty: &spawnPty{r: reader, w: writer}, p: child}
+					children = append(children, echo)
+					child.ptmx, child.alive, child.suspended = echo, true, false
+					switch {
+					case mode == "slow":
+					case resuming || mode == "both exited":
+						writer.Close()
+					default:
+						go func() { _, _ = writer.Write([]byte("\r\n› Ask Codex to do anything\r\n\r\n")) }()
+					}
+					return child, nil
+				}
+				start := time.Now()
+				conn := &dispatchConn{}
+				app.handleIPCRestart(conn, IPCRequest{Target: "seat"})
+				resp := decodeDispatchResponse(t, conn)
+				live, _ := app.findLocalPane("seat")
+				defer live.Close()
+				checkHeld(1)
+				if mode == "both exited" {
+					if resp.OK || resp.RestartFresh || !strings.Contains(resp.Error, "restart failed") || old.QueueLen() != 1 || !slices.Equal(calls, []bool{true, false}) {
+						t.Fatalf("failed fallback: %v %+v", calls, resp)
+					}
+					return
+				}
+				if !live.IsAlive() || live.IsSuspended() || resp.Data != "carried 1 held message(s)" {
+					t.Fatalf("installed: %+v", resp)
+				}
+				switch mode {
+				case "slow":
+					if resp.OK || resp.RestartFresh || resp.Error != ResumeUnconfirmed("seat") || !slices.Equal(calls, []bool{true}) || time.Since(start) != 30*time.Second {
+						t.Fatalf("slow: %v %+v", calls, resp)
+					}
+					// The chosen child is alive but its box is not ready.
+					live.maybeDrainModalQueue()
+					synctest.Wait()
+					checkHeld(1)
+					_, _ = children[0].w.Write([]byte("\r\n› Ask Codex to do anything\r\n\r\n"))
+				case "exited":
+					if resp.OK || !resp.RestartFresh || !strings.Contains(resp.Error, "Codex exited while resuming") || !slices.Equal(calls, []bool{true, false}) || children[0].input.Len() != 0 {
+						t.Fatalf("fallback: %v %+v", calls, resp)
+					}
+				case "empty":
+					if !resp.OK || resp.RestartFresh || !slices.Equal(calls, []bool{false}) {
+						t.Fatalf("empty: %v %+v", calls, resp)
+					}
+				}
+				live.maybeDrainModalQueue()
+				for ev := range app.agentEvents {
+					if ev.Type == EventMessageSent && ev.Receipt == nil {
+						break
+					}
+				}
+				synctest.Wait()
+				if got := children[len(children)-1].input.String(); got != string(bracketedBody("message"))+"\r" {
+					t.Errorf("input: %q", got)
+				}
+				checkHeld(0)
+			})
+		})
+	}
+}

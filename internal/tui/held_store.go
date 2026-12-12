@@ -212,6 +212,21 @@ func newHeldWriter(root, name string) *heldWriter {
 	return &heldWriter{path: filepath.Join(layoutDir(root), name), panes: map[*Pane][]heldEntry{}}
 }
 
+// moveRestartMail transfers ownership of the saved queue before the
+// replacement's first update. The file names the seat, so changing just
+// the in-memory owner neither removes nor duplicates the saved messages.
+func (w *heldWriter) moveRestartMail(old, next *Pane) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if entries, ok := w.panes[old]; ok {
+		w.panes[next] = entries
+		delete(w.panes, old)
+	}
+}
+
 // update records one pane's held mail and rewrites the file.
 func (w *heldWriter) update(pane *Pane) {
 	if w == nil {

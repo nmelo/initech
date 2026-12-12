@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/nmelo/initech/internal/config"
 	"github.com/nmelo/initech/internal/tui"
@@ -19,9 +20,10 @@ import (
 // dispatchTarget is what the reminder knows of the target before the
 // dispatch: its context reading and the beads on its ribbon.
 type dispatchTarget struct {
-	listed  bool // the pane list answered and named the target as a local pane
-	context *int // context_percent, as initech status --json gives it; nil if not read
-	beads   []string
+	listed    bool // the pane list answered and named the target as a local pane
+	context   *int // context_percent, as initech status --json gives it; nil if not read
+	beads     []string
+	continues bool
 }
 
 // dispatchWarnThreshold is the rig's dispatch_context_warn_percent, 0 (off)
@@ -52,7 +54,14 @@ func readDispatchTarget(agent, host string) dispatchTarget {
 		if pi.Name != agent || pi.Host != "" {
 			continue
 		}
-		t := dispatchTarget{listed: true, context: pi.ContextPercent}
+		t := dispatchTarget{listed: true, context: pi.ContextPercent, continues: pi.AgentType == config.AgentTypeCodex}
+		if pi.AgentType == config.AgentTypeClaudeCode {
+			if project := discoverProjectBestEffort(); project != nil {
+				command, _ := agentCommand(agent, project)
+				t.continues = slices.Contains(command, "--continue") || slices.Contains(command, "-c") ||
+					slices.Contains(command, "--resume") || slices.Contains(command, "-r")
+			}
+		}
 		if pi.Beads != nil {
 			for _, b := range *pi.Beads {
 				t.beads = append(t.beads, tui.CutBeadID(b))
@@ -80,8 +89,11 @@ func highContextLine(threshold config.WarnPercent, agent string, t dispatchTarge
 	if !fresh {
 		return "", false
 	}
-	return fmt.Sprintf("[from initech] %s is at %d%% context; clear it (initech clear %s) or restart it (initech restart %s) before new work",
-		agent, *t.context, agent, agent), true
+	advice := fmt.Sprintf("clear it (initech clear %s)", agent)
+	if !t.continues {
+		advice += fmt.Sprintf(" or restart it (initech restart %s)", agent)
+	}
+	return fmt.Sprintf("[from initech] %s is at %d%% context; %s before new work", agent, *t.context, advice), true
 }
 
 // warnHighContext sends the reminder, when one is owed, to the dispatcher:

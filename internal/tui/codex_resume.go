@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,7 +48,7 @@ func plainCodex(cfg PaneConfig) bool {
 
 type codexLookupFunc func(context.Context, PaneConfig, string) (string, error)
 
-// The lookup runs once per waking seat under its resume lock. An empty
+// The lookup runs once per launch under the seat’s resume lock. An empty
 // successful list means a normal first conversation. Never surface a server
 // response or a process error here: both can contain private text.
 func codexWakeThread(cfg PaneConfig, lookup codexLookupFunc) (string, string) {
@@ -195,5 +196,111 @@ func (p *Pane) codexResumeReady(quit <-chan struct{}, until time.Time) bool {
 		case <-quit:
 			return false
 		}
+	}
+}
+
+type codexSeat struct{ name, dir string }
+type codexClear struct {
+	thread string
+	known  bool
+}
+
+// Called under sendMu after submission, including on a held message's
+// actual release. A draft, hold or uncertain clear is not a reset.
+// Codex saves a new conversation only after its first turn. Remember
+// which saved ID predates the clear, without storing it on disk.
+func (t *TUI) recordCodexTurn(cfg PaneConfig, text string, enter bool, v SendVerdict) {
+	if !enter || (v.Outcome != DeliveryDelivered && v.Outcome != DeliverySteered) {
+		return
+	}
+	key := codexSeat{cfg.Name, cfg.Dir}
+	if text == "/clear" && v.Outcome == DeliveryDelivered {
+		id, reason := codexWakeThread(cfg, t.codexLookup)
+		t.codexClears.Store(key, codexClear{thread: id, known: reason == ""})
+	} else if !strings.HasPrefix(strings.TrimSpace(text), "/") {
+		t.codexClears.Delete(key)
+	}
+}
+
+// The operator can also type a turn directly. A different saved ID in
+// this exact folder proves that turn even if no send went through us.
+func (t *TUI) codexStillCleared(cfg PaneConfig, thread string) bool {
+	key := codexSeat{cfg.Name, cfg.Dir}
+	v, ok := t.codexClears.Load(key)
+	if !ok {
+		return false
+	}
+	mark := v.(codexClear)
+	if mark.known && thread != "" && thread != mark.thread {
+		t.codexClears.Delete(key)
+		return false
+	}
+	return true
+}
+
+// CodexClearedStart reports a deliberate fresh start after a clear.
+func CodexClearedStart(agent string) string {
+	return agent + " starts with a new session: it was cleared"
+}
+
+// A codexNotice accompanies a live replacement. A deliberate clear
+// succeeds. A failed resume or an unconfirmed launch does not.
+type codexNotice struct {
+	agent, reason string
+	cleared       bool
+}
+
+func (n *codexNotice) Error() string {
+	if n.cleared {
+		return CodexClearedStart(n.agent)
+	}
+	if n.reason == "" {
+		return ResumeUnconfirmed(n.agent)
+	}
+	return fmt.Sprintf("%s is awake with a new session: its earlier conversation could not be continued (%s); re-dispatch its bead", n.agent, n.reason)
+}
+
+// continueCodex runs off-main before handing the pane its mail. The terminal
+// starts here so a rejected resume can exit before the pane is published.
+// The caller starts only the journal when it installs the chosen child.
+func (t *TUI) continueCodex(cfg PaneConfig, spawn func(PaneConfig) (*Pane, error)) (*Pane, *codexNotice, error) {
+	deadline := time.Now().Add(resumeTimeout)
+	thread, reason := codexWakeThread(cfg, t.codexLookup)
+	cleared := t.codexStillCleared(cfg, thread)
+	if cleared {
+		thread, reason = "", ""
+	}
+	for {
+		launch := cfg
+		if thread != "" {
+			launch.Command = append(slices.Clone(cfg.Command), "resume", thread)
+		}
+		p, err := spawn(launch)
+		if err != nil {
+			return nil, nil, err
+		}
+		// Never save a one-shot selector for the next launch.
+		p.cfg.Command = cfg.Command
+		p.safeGo = t.safeGo
+		p.startTerminal()
+		ready := p.codexResumeReady(t.quitCh, deadline)
+		if !p.IsAlive() {
+			p.Close()
+			if thread == "" {
+				return nil, nil, errors.New("Codex exited during startup")
+			}
+			thread, reason = "", "Codex exited while resuming"
+			continue // One ordinary start, using only the remaining time.
+		}
+		if !ready {
+			return p, &codexNotice{agent: cfg.Name}, nil
+		}
+		if cleared {
+			return p, &codexNotice{agent: cfg.Name, cleared: true}, nil
+		}
+		if reason != "" {
+			return p, &codexNotice{agent: cfg.Name, reason: reason}, nil
+		}
+		return p, nil, nil
 	}
 }

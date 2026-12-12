@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 )
@@ -297,7 +298,8 @@ func (t *TUI) handleIPCRestart(conn net.Conn, req IPCRequest) {
 		}
 	}
 	n, err := t.restartOffMain(old, oldIdx, cfg)
-	if err != nil {
+	notice, live := err.(*codexNotice)
+	if err != nil && !live {
 		writeIPCResponse(conn, IPCResponse{Error: err.Error()})
 		return
 	}
@@ -307,11 +309,24 @@ func (t *TUI) handleIPCRestart(conn net.Conn, req IPCRequest) {
 		data = fmt.Sprintf("carried %d held message(s)", n)
 		detail += " (" + data + ")"
 	}
+	if live {
+		detail = notice.Error()
+		if notice.cleared {
+			if data != "" {
+				detail += "; " + data
+			}
+			data = detail
+		}
+	}
 	EmitEvent(t.agentEvents, AgentEvent{
 		Type:   EventAgentRestarted,
 		Pane:   req.Target,
 		Detail: detail,
 	})
+	if live && !notice.cleared {
+		writeIPCResponse(conn, IPCResponse{Error: detail, Data: data, RestartFresh: notice.reason != ""})
+		return
+	}
 	writeIPCResponse(conn, IPCResponse{OK: true, Data: data})
 }
 
@@ -320,6 +335,17 @@ func (t *TUI) handleIPCRestart(conn net.Conn, req IPCRequest) {
 // runs off the main goroutine, because taking sendMu and stopping a child can
 // both wait, and it hops onto main only for the swap.
 func (t *TUI) restartOffMain(old *Pane, oldIdx int, cfg PaneConfig) (int, error) {
+	codex := plainCodex(cfg)
+	if codex {
+		// A message can already be waking this same parked seat.
+		lock := t.resumeLockFor(old.name)
+		lock.Lock()
+		defer lock.Unlock()
+		var current *Pane
+		if !t.runOnMain(func() { current, _ = t.findLocalPane(old.name) }) || current != old {
+			return 0, fmt.Errorf("restart of %s: the pane changed during restart", old.name)
+		}
+	}
 	// The machine ceiling asks first, before the old pane is touched: a
 	// refused restart leaves the running agent running (ini-49q).
 	if err := t.admitAgent(old, old.Name(), "restart"); err != nil {
@@ -328,7 +354,16 @@ func (t *TUI) restartOffMain(old *Pane, oldIdx int, cfg PaneConfig) (int, error)
 	// A send in flight ends now, and what it held is on the queue below.
 	old.markClosing()
 	old.sendMu.Lock()
-	carried := old.DrainQueue()
+	var carried []QueuedMessage
+	if codex {
+		// Leave the saved queue in place through lookup and both starts.
+		// Maintenance must not see a dead seat with undeliverable mail.
+		old.mu.Lock()
+		carried, old.messageQueue = old.messageQueue, nil
+		old.mu.Unlock()
+	} else {
+		carried = old.DrainQueue()
+	}
 	cols, rows := old.emuSize() // never waits on the pane (ini-psjt)
 	// Dead panes may report zero dimensions; use sensible defaults.
 	if cols < 1 {
@@ -340,7 +375,7 @@ func (t *TUI) restartOffMain(old *Pane, oldIdx int, cfg PaneConfig) (int, error)
 	old.closeHoldingSendMu()
 	old.sendMu.Unlock()
 	// Create new pane off-main (may fork/exec).
-	np, err := NewPane(cfg, rows, cols)
+	np, notice, err := t.spawnPane(cfg, rows, cols, codex)
 	if err != nil {
 		LogError("pane", "restart failed", "name", old.Name(), "err", err)
 		restoreQueueAfterFailedRestart(old, carried)
@@ -348,30 +383,49 @@ func (t *TUI) restartOffMain(old *Pane, oldIdx int, cfg PaneConfig) (int, error)
 	}
 	np.eventCh = t.agentEvents
 	t.wireSuspendResume(np)
-	np.safeGo = t.safeGo
 	np.protected = old.IsProtected()
-	// Carried before Start, as a spawn does: the new pane's maintenance drain
-	// delivers it by its normal path once the pane is up.
-	n := giveQueueToRestartedPane(np, carried)
-	// Replace in t.panes on main; re-verify index is still valid.
-	// replaced is read only when runOnMain reports the closure ran: on a
-	// shutdown it may still run later, and reading it then would race.
+	if !codex {
+		np.safeGo = t.safeGo
+	}
+	// The slot may change while Codex is starting. Transfer the queue
+	// only on installation. A shutdown racing a queued callback leaves
+	// exactly one owner, as for a hot add.
+	var commit sync.Once
 	replaced := false
-	ran := t.runOnMain(func() {
-		if oldIdx < len(t.panes) && t.panes[oldIdx] == old {
-			np.inheritViewport(old)
-			np.Start()
-			t.replacePane(oldIdx, np)
-			t.applyLayout()
-			replaced = true
+	install := func() {
+		if codex {
+			// The grid can move this pane during the startup wait.
+			// Follow the object, never a new occupant of its old slot.
+			oldIdx = slices.Index(t.panes, PaneView(old))
 		}
-	})
-	if !ran || !replaced {
-		// The new pane never went in: the mail goes back to the old pane, as
-		// for a spawn failure, rather than out with a pane nobody can see.
-		restoreQueueAfterFailedRestart(old, np.DrainQueue())
+		if oldIdx < 0 || oldIdx >= len(t.panes) || t.panes[oldIdx] != old {
+			return
+		}
+		np.inheritViewport(old)
+		if codex && len(carried) > 0 {
+			t.held.moveRestartMail(old, np)
+		}
+		giveQueueToRestartedPane(np, carried)
+		if codex {
+			np.startJournal()
+		} else {
+			np.Start()
+		}
+		t.replacePane(oldIdx, np)
+		t.applyLayout()
+		replaced = true
+	}
+	if !t.runOnMain(func() { commit.Do(install) }) {
+		commit.Do(func() {})
+	}
+	if !replaced {
+		restoreQueueAfterFailedRestart(old, carried)
 		np.Close()
 		return 0, fmt.Errorf("restart of %s did not replace the pane (the pane list changed or the TUI is shutting down)", old.Name())
+	}
+	n := len(carried)
+	if notice != nil {
+		return n, notice
 	}
 	return n, nil
 }
@@ -450,7 +504,7 @@ func (t *TUI) addPaneWithDetail(name string) (string, error) {
 		return "", err
 	}
 	// Create the pane off-main (may fork/exec).
-	p, err := t.spawnPane(cfg, shortTileTerminalRows, cols)
+	p, _, err := t.spawnPane(cfg, shortTileTerminalRows, cols, false)
 	if err != nil {
 		LogError("pane", "hot-add launch failed", "name", name, "err", err)
 		return "", fmt.Errorf("create pane %q: %w", name, err)

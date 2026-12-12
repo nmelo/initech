@@ -256,7 +256,8 @@ type Pane struct {
 	// (ini-g7fl): the TUI wires it to resume-on-message, because the pane
 	// cannot respawn itself and entry points must not each remember to.
 	onSuspendedMessage func(*Pane)
-	fleetNum           int // Fleet-canonical number PLUS ONE (ini-6m4); zero value = unstamped, so struct-literal construction (tests, fakes) falls back to local numbering instead of reading as "stamped at 0". See fleetNumbered.
+	onCodexTurn        func(PaneConfig, string, bool, SendVerdict) // Local window only, after a send verdict.
+	fleetNum           int                                         // Fleet-canonical number PLUS ONE (ini-6m4); zero value = unstamped, so struct-literal construction (tests, fakes) falls back to local numbering instead of reading as "stamped at 0". See fleetNumbered.
 	ptmx               xpty.Pty
 	cmd                *exec.Cmd
 	pid                int // Cached PID from process start (avoids race with restart).

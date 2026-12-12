@@ -170,6 +170,10 @@ func (t *TUI) handleIPCResume(conn net.Conn, req IPCRequest) {
 		return
 	}
 	delivered, err := t.resumeAgent(req.Target)
+	if n, ok := err.(*codexNotice); ok && n.cleared {
+		writeIPCResponse(conn, IPCResponse{OK: true, Data: n.Error()})
+		return
+	}
 	if err != nil {
 		writeIPCResponse(conn, IPCResponse{OK: false, Error: err.Error()})
 		return

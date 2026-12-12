@@ -10,9 +10,7 @@
 package tui
 
 import (
-	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -170,11 +168,12 @@ type spawnMode int
 
 const (
 	spawnLive      spawnMode = iota // boot now, in the startup loop
+	spawnCodexNow                   // first batch, off-main for conversation lookup
 	spawnStaggered                  // cold-park now, booted by the stagger walker
 	spawnParked                     // cold-park and stay parked (persisted suspension)
 )
 
-// startupLiveBatch is how many agents boot synchronously at launch; the rest
+// startupLiveBatch is how many agents start immediately at launch; the rest
 // are staggered. Small on purpose: each claude boot wants CPUs and a
 // transcript parse, and the operator is watching exactly then.
 const startupLiveBatch = 4
@@ -190,15 +189,18 @@ const (
 // wins over position — a parked agent never boots just because it sorts
 // early. The first liveBatch non-suspended agents (config order, so super/pm
 // lead) boot immediately; the rest are staggered.
-func startupSpawnPlan(names []string, suspended map[string]bool, liveBatch int) []spawnMode {
-	plan := make([]spawnMode, len(names))
+func startupSpawnPlan(agents []PaneConfig, suspended map[string]bool, liveBatch int) []spawnMode {
+	plan := make([]spawnMode, len(agents))
 	live := 0
-	for i, n := range names {
+	for i, agent := range agents {
 		switch {
-		case suspended[n]:
+		case suspended[agent.Name]:
 			plan[i] = spawnParked
 		case live < liveBatch:
 			plan[i] = spawnLive
+			if plainCodex(agent) {
+				plan[i] = spawnCodexNow
+			}
 			live++
 		default:
 			plan[i] = spawnStaggered
@@ -226,7 +228,9 @@ func (t *TUI) staggerStartPanes(pending []*Pane) {
 			return
 		default:
 		}
-		if err := t.resumePane(p, "startup stagger"); err != nil {
+		if plainCodex(p.cfg) {
+			t.safeGo(func() { t.bootCodex(p) })
+		} else if err := t.resumePane(p, "startup stagger"); err != nil {
 			LogWarn("resource", "staggered start failed", "agent", p.Name(), "err", err)
 		}
 	}
@@ -444,6 +448,9 @@ type QueuedMessage struct {
 // to lost.
 func (t *TUI) wireSuspendResume(p *Pane) {
 	p.eventQuit = t.quitCh
+	if plainCodex(p.cfg) {
+		p.onCodexTurn = t.recordCodexTurn
+	}
 	p.setHeldHook(t.held) // every pane window 1 owns writes the held file (ini-8rkg)
 	p.SetOnSuspendedMessage(func(pane *Pane) {
 		run := t.safeGo
@@ -747,14 +754,10 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 	}()
 
 	var current *Pane
-	var wasSuspended bool
 	if !t.runOnMain(func() {
 		for _, pv := range t.panes {
 			if lp, ok := pv.(*Pane); ok && lp.name == agentName {
 				current = lp
-				// A deferred first boot also uses a parked pane. Only a
-				// previous process or a recorded suspension has a past.
-				wasSuspended = !lp.startedAt.IsZero() || (t.fleet != nil && t.fleet.IsSuspended(agentKey(lp)))
 				break
 			}
 		}
@@ -838,47 +841,11 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 	// Create new pane process off-main (may fork/exec).
 	LogInfo("resource", "resume spawn size", "agent", agentName,
 		"rows", rows, "cols", cols, "emu_h", rawRows, "emu_w", rawCols)
-	codex := wasSuspended && plainCodex(cfg)
-	var deadline time.Time
-	var thread, reason, notice string
-	wake := cfg
-	if codex {
-		deadline = time.Now().Add(resumeTimeout)
-		thread, reason = codexWakeThread(cfg, t.codexLookup)
-		if thread != "" {
-			wake.Command = append(slices.Clone(cfg.Command), "resume", thread)
-		}
-	}
-	var np *Pane
-	for {
-		var err error
-		np, err = t.spawnPane(wake, rows, cols)
-		if err != nil {
-			LogError("resource", "resume failed", "agent", pane.name, "err", err)
-			return fmt.Errorf("resume %s: %w", pane.name, err)
-		}
-		if !codex {
-			break
-		}
-
-		// Keep the old pane parked with its mail until we know which
-		// child lives. Never save the one-shot selector for restart.
-		np.cfg.Command = cfg.Command
-		np.safeGo = t.safeGo
-		np.startTerminal()
-		ready := np.codexResumeReady(t.quitCh, deadline)
-		if thread != "" && !np.IsAlive() {
-			np.Close()
-			thread, reason = "", "Codex exited while resuming"
-			wake = cfg
-			continue // One ordinary start, using only the remaining time.
-		}
-		if !ready {
-			notice = ResumeUnconfirmed(agentName)
-		} else if reason != "" {
-			notice = fmt.Sprintf("%s is awake with a new session: its earlier conversation could not be continued (%s); re-dispatch its bead", agentName, reason)
-		}
-		break
+	codex := plainCodex(cfg)
+	np, notice, err := t.spawnPane(cfg, rows, cols, codex)
+	if err != nil {
+		LogError("resource", "resume failed", "agent", pane.name, "err", err)
+		return fmt.Errorf("resume %s: %w", pane.name, err)
 	}
 
 	// Replace the old pane in t.panes on the main goroutine.
@@ -1003,8 +970,8 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 		return fmt.Errorf("resume %s: process died during startup; %d message(s) remain queued", agentName, len(msgs))
 	}
 
-	if notice != "" && senderName != resumeCommand {
-		t.sendInitechLine(notice)
+	if !t.finishCodexStart(pane, notice) && notice != nil && senderName != resumeCommand {
+		t.sendInitechLine(notice.Error())
 	}
 
 	// DELIVER ONLY INTO A LISTENING PROCESS (ini-hbj4, the timing half of
@@ -1062,8 +1029,8 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 			detail += fmt.Sprintf(", delivered %d queued", len(msgs))
 		}
 
-		if notice != "" {
-			detail = notice
+		if notice != nil {
+			detail = notice.Error()
 		}
 		LogInfo("resource", "agent resumed",
 			"agent", agentName,
@@ -1085,8 +1052,8 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 		return nil
 	}
 	deliver()
-	if notice != "" && senderName == resumeCommand {
-		return errors.New(notice)
+	if notice != nil && senderName == resumeCommand {
+		return notice
 	}
 	return nil
 }
@@ -1132,13 +1099,21 @@ func waitForQuiescence(lastOutput func() time.Time, stable, cap time.Duration, q
 	}
 }
 
-// spawnPane creates the pane for a wake or hot add: NewPane unless a test
-// set t.paneSpawner.
-func (t *TUI) spawnPane(cfg PaneConfig, rows, cols int) (*Pane, error) {
-	if t.paneSpawner != nil {
-		return t.paneSpawner(cfg, rows, cols)
+// spawnPane starts an admitted seat. Only a wake or restart of a direct
+// Codex command needs to choose a conversation before installing the pane.
+// A hot add starts the configured command as-is.
+func (t *TUI) spawnPane(cfg PaneConfig, rows, cols int, continueCodex bool) (*Pane, *codexNotice, error) {
+	spawn := func(c PaneConfig) (*Pane, error) {
+		if t.paneSpawner != nil {
+			return t.paneSpawner(c, rows, cols)
+		}
+		return NewPane(c, rows, cols)
 	}
-	return NewPane(cfg, rows, cols)
+	if continueCodex {
+		return t.continueCodex(cfg, spawn)
+	}
+	p, err := spawn(cfg)
+	return p, nil, err
 }
 
 // waitForInit polls a newly started pane for signs of initialization.

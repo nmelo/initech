@@ -116,10 +116,13 @@ type IPCResponse struct {
 	Fleet      *rignumbers.Fleet   `json:"fleet,omitempty"`     // The machine ceiling's last reading, on list (ini-49q); absent before the first.
 	WatchAll   bool                `json:"watch_all,omitempty"` // A plain list from outside shows every owner.
 	OK         bool                `json:"ok"`
-	Error      string              `json:"error,omitempty"`
-	Data       string              `json:"data,omitempty"`     // Pane content for peek, pane list for list.
-	Delivery   string              `json:"delivery,omitempty"` // A send's verdict (ini-69fy): a Delivery* outcome, its reason in Data.
-	Removed    int                 `json:"removed,omitempty"`  // A send's count of control characters removed before typing (ini-47vy).
+	// RestartFresh permits --bead dispatch even though restart reports a
+	// lost conversation. Never decide to type from an error message.
+	RestartFresh bool   `json:"restart_fresh,omitempty"`
+	Error        string `json:"error,omitempty"`
+	Data         string `json:"data,omitempty"`     // Pane content for peek, pane list for list.
+	Delivery     string `json:"delivery,omitempty"` // A send's verdict (ini-69fy): a Delivery* outcome, its reason in Data.
+	Removed      int    `json:"removed,omitempty"`  // A send's count of control characters removed before typing (ini-47vy).
 }
 
 // IPCProject names the project behind a socket, so a caller that reached it

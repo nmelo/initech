@@ -2,9 +2,6 @@ package cmd
 
 // suspend_resume.go is the command surface for ini-zffi: parking an agent on
 // purpose and waking one on purpose, both preserving queued messages.
-//
-// An explicit restart uses the configured command. Resume also restores
-// a plain Codex seat's conversation.
 
 import (
 	"errors"
@@ -46,7 +43,7 @@ Other ways to wake a suspended agent:
   - press any key in its pane in the TUI — the keystroke wakes it and is not
     passed through to the agent
 
-'initech restart' starts a plain Codex seat with a fresh conversation.
+'initech restart' also resumes a local Codex seat. Stop then start it for a new session.
 
 Requires a running initech TUI (connects via INITECH_SOCKET).`,
 	Args: cobra.ExactArgs(1),

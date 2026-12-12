@@ -521,8 +521,8 @@ func discoverProjectBestEffort() *config.Project {
 // not a const, so tests can shrink it instead of waiting out the real value.
 var ipcCallTimeout = 10 * time.Second
 
-// A send or explicit resume can wake a suspended seat. A Codex lookup
-// takes up to five seconds before the shared 30-second startup wait.
+// A send, resume or restart can bring back a Codex conversation. The
+// five-second lookup is part of the shared 30-second startup wait.
 // The remaining margin covers process creation, the swap and the reply.
 // A send drains queued mail off the reply path.
 var sendActionTimeout = 45 * time.Second
@@ -562,7 +562,7 @@ var typingHoldMaxBestEffort = func() int {
 // ipcDeadlineFor is how long a call waits for its response, by action.
 func ipcDeadlineFor(action string) time.Duration {
 	switch action {
-	case "resume":
+	case "resume", "restart":
 		return sendActionTimeout
 	case "send", "send_after":
 		return sendDeadline(typingHoldMaxBestEffort())

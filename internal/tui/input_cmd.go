@@ -719,12 +719,17 @@ func (t *TUI) cmdRestart(parts []string) bool {
 	if len(parts) >= 2 && parts[1] != "" {
 		// Named restart requires confirmation: operator must press Enter again.
 		name := parts[1]
-		if t.findPaneByName(name) == nil {
+		target := t.findPaneByName(name)
+		if target == nil {
 			t.cmd.error = fmt.Sprintf("restart: unknown agent %q", name)
 			return false
 		}
 		t.cmd.pendingConfirm = "restart " + name
-		t.cmd.confirmMsg = fmt.Sprintf("Restart %s? Context window will be lost. Enter to confirm, Esc to cancel.", name)
+		effect := "Context window will be lost."
+		if p, ok := target.(*Pane); ok && plainCodex(p.cfg) {
+			effect = "Codex will try to resume."
+		}
+		t.cmd.confirmMsg = fmt.Sprintf("Restart %s? %s Enter to confirm, Esc to cancel.", name, effect)
 		t.cmd.confirmExpiry = time.Now().Add(10 * time.Second)
 		t.cmd.active = true
 	} else {

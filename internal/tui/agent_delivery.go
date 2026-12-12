@@ -128,6 +128,9 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 		return p.holdAgentMessage(QueuedMessage{Text: text, Enter: enter, From: from, Time: time.Now(), HeldForAgent: true, HeldForDialog: f.dialog || p.dialogLatched(), After: p.sendAfter}, f, reason)
 	}
 	v := p.typeAgentMessage(text, enter, f)
+	if p.onCodexTurn != nil {
+		p.onCodexTurn(p.cfg, text, enter, v)
+	}
 	if v.Outcome == DeliveryDeferred {
 		return p.holdAgentMessage(QueuedMessage{Text: text, Enter: enter, Time: time.Now(), From: from, After: p.sendAfter}, f, StuckInputDeferral)
 	}
@@ -522,6 +525,9 @@ func (p *Pane) drainAgentQueue() {
 		v := SendVerdict{Outcome: DeliveryDeferred}
 		if available && f.free() && !p.dialogLatched() && !p.inputWedged() {
 			v = p.typeAgentMessage(m.Text, m.Enter, f)
+			if p.onCodexTurn != nil {
+				p.onCodexTurn(p.cfg, m.Text, m.Enter, v)
+			}
 		}
 		// Publish the verdict before waking withdrawals. A deferred write
 		// leaves the receipt held and restores the queue under mu below.

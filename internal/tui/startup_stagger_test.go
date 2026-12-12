@@ -49,7 +49,11 @@ func TestStartupSpawnPlan(t *testing.T) {
 	names := []string{"super", "pm", "eng1", "eng2", "eng3", "qa1", "mktg"}
 	suspended := map[string]bool{"eng2": true, "mktg": true}
 
-	plan := startupSpawnPlan(names, suspended, 3)
+	agents := make([]PaneConfig, len(names))
+	for i, n := range names {
+		agents[i].Name = n
+	}
+	plan := startupSpawnPlan(agents, suspended, 3)
 
 	want := map[string]spawnMode{
 		"super": spawnLive, "pm": spawnLive, "eng1": spawnLive, // first 3 non-suspended

@@ -193,6 +193,36 @@ func TestRestartNamedRequiresConfirmation(t *testing.T) {
 	}
 }
 
+func TestRestartNamedCodexConfirmation(t *testing.T) {
+	const resume = "Restart seat? Codex will try to resume. Enter to confirm, Esc to cancel."
+	const other = "Restart seat? Context window will be lost. Enter to confirm, Esc to cancel."
+	for _, tc := range []struct {
+		name    string
+		kind    string
+		command []string
+		want    string
+	}{
+		{"direct", "codex", []string{"codex", "-m", "example"}, resume},
+		{"wrapper", "codex", []string{"env", "codex"}, other},
+		{"other", "generic", []string{"agy"}, other},
+		{"no command", "codex", nil, other},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := testPane("seat")
+			target.cfg = PaneConfig{Name: "seat", AgentType: tc.kind, Command: tc.command}
+			app := newTestTUI(testPane("focused"), target)
+			app.execCmd("restart seat")
+			if app.cmd.confirmMsg != tc.want || app.cmd.pendingConfirm != "restart seat" || !app.cmd.active {
+				t.Fatalf("confirmation %q, pending %q, active %v", app.cmd.confirmMsg, app.cmd.pendingConfirm, app.cmd.active)
+			}
+			app.handleCmdKey(tcell.NewEventKey(tcell.KeyEscape, 0, 0))
+			if app.cmd.pendingConfirm != "" {
+				t.Error("Escape kept the pending restart")
+			}
+		})
+	}
+}
+
 func TestRestartNamedUnknownErrors(t *testing.T) {
 	tui := newTestTUI(testPane("eng1"))
 	tui.execCmd("restart nobody")

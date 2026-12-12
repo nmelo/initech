@@ -121,8 +121,8 @@ func TestCodexWakeTwoSeats(t *testing.T) {
 		if err := app.resumePane(seat, "startup stagger"); err != nil {
 			t.Fatal(err)
 		}
-		if got := wakeRead(t, seat.cfg.Dir, "active"); got != "new" {
-			t.Fatalf("first boot recalled %q", got)
+		if got := wakeRead(t, seat.cfg.Dir, "active"); got != "remember "+seat.name {
+			t.Errorf("first boot of %s recalled %q", seat.name, got)
 		}
 		if err := app.suspendAgent(seat.name); err != nil {
 			t.Fatal(err)
@@ -184,5 +184,43 @@ func TestCodexWakeOutcomes(t *testing.T) {
 				t.Fatalf("fallback: %q", got)
 			}
 		})
+	}
+}
+
+func TestCodexRestartTwoSeats(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script stands in for codex")
+	}
+	left := wakeSeat(t, "left", t.TempDir(), wakeFirst, "ok")
+	right := wakeSeat(t, "right", t.TempDir(), "00000000-0000-4000-8000-000000000002", "ok")
+	app := wakeTUI(t, left, right)
+	for i, seat := range []*Pane{left, right} {
+		if err := app.resumePane(seat, "startup stagger"); err != nil {
+			t.Fatal(err)
+		}
+		// Another turn and another thread before restart. A cached choice
+		// from boot or a stale active file cannot satisfy this assertion.
+		dir := seat.cfg.Dir
+		if err := os.WriteFile(filepath.Join(dir, "turn"), []byte("later "+seat.name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		thread := []string{"00000000-0000-4000-8000-000000000005", "00000000-0000-4000-8000-000000000006"}[i]
+		if err := os.WriteFile(filepath.Join(dir, "thread"), []byte(thread), 0600); err != nil {
+			t.Fatal(err)
+		}
+		old, _ := app.findLocalPane(seat.name)
+		old.EnqueueMessage("keep me", true)
+		conn := &dispatchConn{}
+		app.handleIPCRestart(conn, IPCRequest{Target: seat.name})
+		if r := decodeDispatchResponse(t, conn); !r.OK || r.Data != "carried 1 held message(s)" {
+			t.Fatalf("restart %s: %+v", seat.name, r)
+		}
+		live, _ := app.findLocalPane(seat.name)
+		if !live.IsAlive() || live == old || containsArg(live.cfg.Command, "resume") || f6kgTexts(live.DrainQueue()) != "keep me" {
+			t.Errorf("restart of %s did not transfer its mail and original command", seat.name)
+		}
+		if got := wakeRead(t, dir, "active"); got != "later "+seat.name {
+			t.Errorf("restart of %s recalled %q", seat.name, got)
+		}
 	}
 }
