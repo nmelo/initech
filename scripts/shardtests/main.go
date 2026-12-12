@@ -37,6 +37,10 @@
 // the binary in the same verbose mode as -v, and no test reads
 // testing.Verbose, so it changes the output only.
 //
+// Ordinary shards run at most two packages at a time: internal/tui and a
+// serial pass over the rest. Race and profile runs stay one package at a
+// time. The shard waits for both sides before writing its census records.
+//
 // # WHAT THE CENSUS PROVES
 //
 // From each shard's record: every shard listed the same tests; the shards'
@@ -392,6 +396,10 @@ func listAll(pkgs []string) ([]testID, error) {
 }
 
 func runShard(args []string) error {
+	return runShardWith(args, os.Stdout, listAll, testPackage)
+}
+
+func runShardWith(args []string, out io.Writer, list func([]string) ([]testID, error), test func([]string, string, io.Writer) packageResult) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	n := fs.Int("shards", 0, "number of shards")
 	k := fs.Int("shard", 0, "this shard, 1-based")
@@ -410,7 +418,7 @@ func runShard(args []string) error {
 	if len(pkgs) == 0 {
 		pkgs = []string{"./..."}
 	}
-	all, err := listAll(pkgs)
+	all, err := list(pkgs)
 	if err != nil {
 		return err
 	}
@@ -418,65 +426,44 @@ func runShard(args []string) error {
 	if err := os.MkdirAll(*outDir, 0o755); err != nil {
 		return err
 	}
-	var selected, executed []testID
+	var selected, executed, failedTests []testID
 	var failed []string
-	var failedTests []testID
 	order := make([]string, 0, len(sel))
 	for pkg := range sel {
 		order = append(order, pkg)
 	}
 	sort.Strings(order)
-	for _, pkg := range order {
+	serial := *race || *profile || strings.Contains(os.Getenv("GOFLAGS"), "-race")
+	results, logErr := runPackages(order, serial, out, func(pkg string, log io.Writer) packageResult {
 		names := sel[pkg]
-		for _, name := range names {
-			selected = append(selected, testID{pkg, name})
-		}
 		prefix := ""
 		if *profile {
 			abs, err := filepath.Abs(*outDir)
 			if err != nil {
-				return err
+				return packageResult{err: err}
 			}
 			prefix = profilePrefix(abs, pkg)
 			if err := os.MkdirAll(filepath.Dir(prefix), 0o755); err != nil {
-				return err
+				return packageResult{err: err}
 			}
 		}
 		a := shardCommandArgs(pkg, names, *race, *timeout, prefix)
-		fmt.Printf("SHARD %d/%d: go %s  [%d tests]\n", *k, *n, strings.Join(a[:len(a)-1], " ")+" '^(...)$'", len(names))
-		cmd := exec.Command("go", a...)
-		if env := shardCommandEnv(prefix); env != nil {
-			cmd.Env = append(os.Environ(), env...)
+		fmt.Fprintf(log, "SHARD %d/%d: go %s  [%d tests]\n", *k, *n, strings.Join(a[:len(a)-1], " ")+" '^(...)$'", len(names))
+		return test(a, prefix, log)
+	})
+	for i, pkg := range order {
+		for _, name := range sel[pkg] {
+			selected = append(selected, testID{pkg, name})
 		}
-		cmd.Stderr = os.Stderr
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			return err
-		}
-		if err := cmd.Start(); err != nil {
-			return err
-		}
-		var events io.Reader = stdout
-		var eventsFile *os.File
-		if prefix != "" {
-			if eventsFile, err = os.Create(prefix + ".events.json"); err != nil {
-				return err
-			}
-			events = io.TeeReader(stdout, eventsFile)
-		}
-		names, bad := relay(events, os.Stdout)
-		for _, name := range names {
+		for _, name := range results[i].ran {
 			executed = append(executed, testID{pkg, name})
 		}
-		for _, name := range bad {
+		for _, name := range results[i].failed {
 			failedTests = append(failedTests, testID{pkg, name})
 		}
-		if eventsFile != nil {
-			eventsFile.Close()
-		}
-		if err := cmd.Wait(); err != nil {
-			failed = append(failed, pkg)
-			if len(bad) == 0 {
+		if err := results[i].err; err != nil {
+			failed = append(failed, fmt.Sprintf("%s (%s)", pkg, strings.ReplaceAll(err.Error(), "\n", ", ")))
+			if len(results[i].failed) == 0 {
 				failedTests = append(failedTests, testID{pkg, packageFailure})
 			}
 		}
@@ -486,15 +473,18 @@ func runShard(args []string) error {
 			return err
 		}
 	}
-	fmt.Printf("SHARD %d/%d: %d of %d tests selected, %d reported a result, %d package(s) failed\n",
+	fmt.Fprintf(out, "SHARD %d/%d: %d of %d tests selected, %d reported a result, %d package(s) failed\n",
 		*k, *n, len(selected), len(all), len(executed), len(failed))
 	if len(selected) == 0 {
 		return fmt.Errorf("shard %d/%d selected no tests: a shard never passes empty", *k, *n)
 	}
 	if len(failed) > 0 {
+		if logErr != nil {
+			return fmt.Errorf("failing package(s): %s, writing shard log: %w", strings.Join(failed, ", "), logErr)
+		}
 		return fmt.Errorf("failing package(s): %s", strings.Join(failed, ", "))
 	}
-	return nil
+	return logErr
 }
 
 func runCensus(args []string) error {

@@ -36,9 +36,15 @@ git clone https://github.com/nmelo/initech.git
 cd initech
 
 make build        # Build the binary
-make test         # Run all tests
-make check        # Vet + test (what CI runs)
+make test         # Run the short suite
+make check        # Run the static checks and short suite
 ```
+
+### How CI runs the tests
+
+CI runs the full suite in six shards. Each shard runs `internal/tui` alongside the other packages, which run one at a time. Race and profile runs stay serial.
+
+The log streams TUI test output first, then prints the other packages together. The shard waits for both groups and records every result. If a package fails or the buffered log cannot be written, the shard reports the error and exits unsuccessfully. The census checks that each test ran exactly once.
 
 ### Hooks
 
