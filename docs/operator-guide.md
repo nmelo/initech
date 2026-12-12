@@ -696,7 +696,9 @@ Keep the `---` separator on its own line. To change only the watch limit, use `c
 
 Each rig reads the file at startup and once a minute. `watches.max_waiting_per_owner` takes a whole number above zero and defaults to 20 when omitted. Lowering the limit keeps existing watches. An agent at or above the limit must drop below it before setting another watch. With the example above, the 41st watch fails with `an agent holds at most 40 waiting watches (machine.yaml, watches.max_waiting_per_owner)` and exit code 1.
 
-A bad second document fails the whole read. The log names the file, key and line once, and both the ceiling and watch limit keep their last good values or their defaults on first load.
+Initech ignores empty or comments-only documents at the end of the file. A trailing `---` keeps the ceiling and any watch limit you set. To restore the default limit of 20, comment out the entire `watches` block, including the `watches:` line.
+
+An invalid second document or a setting in a later document fails the whole read. The log names the file, key and line once, and both the ceiling and watch limit keep their last good values or their defaults on first load.
 
 The default ceiling is 40 sessions, load 30 and free memory of the lower of 8 GB and 20% of total memory. Each omitted key keeps its default. The session count must be a whole number above zero. An unknown ceiling key or invalid number in the first document also fails the whole read. The log names the key once, such as `ceiling.sessions`, and the same fallback applies to both documents.
 

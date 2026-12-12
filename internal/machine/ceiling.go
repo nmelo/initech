@@ -116,6 +116,9 @@ func LoadSettings(dir string, totalGB float64) (Settings, error) {
 	if err := dec.Decode(&doc); err == io.EOF {
 		return defaults, nil
 	} else if err != nil {
+		if watchDocumentStarted(data, err) {
+			return defaults, watchLimitError(path, data, err)
+		}
 		return defaults, fmt.Errorf("%s: %w", path, err)
 	}
 	ceiling, err := parseCeiling(path, doc.Content[0], defaults.Ceiling)
@@ -124,12 +127,41 @@ func LoadSettings(dir string, totalGB float64) (Settings, error) {
 	}
 	limit, err := readWatchLimit(dec)
 	if err != nil {
-		if !strings.Contains(err.Error(), "line ") {
-			err = fmt.Errorf("line %d: %w", watchSettingLine(data), err)
-		}
-		return defaults, fmt.Errorf("%s: watches.max_waiting_per_owner: %w", path, err)
+		return defaults, watchLimitError(path, data, err)
 	}
 	return Settings{Ceiling: ceiling, MaxWaitingPerOwner: limit}, nil
+}
+
+// yaml.v3 can scan into the second document before returning the first.
+// On that error path, check how many documents started before the bad line.
+func watchDocumentStarted(data []byte, err error) bool {
+	var line int
+	if _, scanErr := fmt.Sscanf(err.Error(), "yaml: line %d:", &line); scanErr != nil || line < 2 {
+		return false
+	}
+	lines := bytes.SplitN(data, []byte("\n"), line)
+	if len(lines) < line {
+		return false
+	}
+	prefix := data[:len(data)-len(lines[line-1])]
+	dec := yaml.NewDecoder(bytes.NewReader(prefix))
+	var doc yaml.Node
+	return dec.Decode(&doc) == nil && dec.Decode(&doc) == nil
+}
+
+func watchLimitError(path string, data []byte, err error) error {
+	// yaml.v3 counts this parser error from zero. At EOF the mark is
+	// already past the last line of content, so keep that last line.
+	const missingNode = "yaml: line %d: did not find expected node content"
+	var line int
+	if _, scanErr := fmt.Sscanf(err.Error(), missingNode, &line); scanErr == nil &&
+		line <= bytes.Count(bytes.TrimRight(data, " \r\n\t"), []byte("\n")) {
+		err = fmt.Errorf(missingNode, line+1)
+	}
+	if !strings.Contains(err.Error(), "line ") {
+		err = fmt.Errorf("line %d: %w", watchSettingLine(data), err)
+	}
+	return fmt.Errorf("%s: watches.max_waiting_per_owner: %w", path, err)
 }
 
 // yaml.v3 omits the line for some errors, such as an undefined alias.
@@ -195,13 +227,33 @@ func parseCeiling(path string, top *yaml.Node, c Ceiling) (Ceiling, error) {
 }
 
 func readWatchLimit(dec *yaml.Decoder) (int, error) {
-	var doc yaml.Node
-	if err := dec.Decode(&doc); err == io.EOF {
-		return 0, nil
-	} else if err != nil {
-		return 0, err
+	var limit int
+	for number := 2; ; number++ {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if err == io.EOF {
+			return limit, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		node := doc.Content[0]
+		// yaml.v3 represents a separator followed by only comments or
+		// whitespace as an empty plain scalar. Keep checking for extra data.
+		if node.Kind == yaml.ScalarNode && node.Value == "" && node.Style == 0 && node.Anchor == "" {
+			continue
+		}
+		if number > 2 {
+			return 0, fmt.Errorf("line %d: unexpected document %d", node.Line, number)
+		}
+		limit, err = parseWatchLimit(node)
+		if err != nil {
+			return 0, err
+		}
 	}
-	node := doc.Content[0]
+}
+
+func parseWatchLimit(node *yaml.Node) (int, error) {
 	for _, key := range []string{"watches", "max_waiting_per_owner"} {
 		if node.Kind != yaml.MappingNode {
 			return 0, fmt.Errorf("line %d: expected a map containing %s", node.Line, key)
@@ -222,12 +274,6 @@ func readWatchLimit(dec *yaml.Decoder) (int, error) {
 	var n int
 	if node != nil && (node.ShortTag() != "!!int" || node.Decode(&n) != nil || n <= 0) {
 		return 0, fmt.Errorf("line %d: expected a whole number above 0", node.Line)
-	}
-	var extra yaml.Node
-	if err := dec.Decode(&extra); err == nil {
-		return 0, fmt.Errorf("line %d: unexpected third document", extra.Content[0].Line)
-	} else if err != io.EOF {
-		return 0, err
 	}
 	return n, nil
 }
