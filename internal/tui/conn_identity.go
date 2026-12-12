@@ -87,10 +87,13 @@ func identifyCommand(conn net.Conn, req IPCRequest, panes []*Pane, probe command
 		// Even a matching name or a copied key cannot make this a local pane.
 		return commandCaller{source: fromOtherRig}
 	}
-	// A detached child and an unreadable process (including Windows TCP)
-	// can both carry a valid key. Check it before the caller's own stamp.
-	if agent := paneKeyAgent(req.PaneKey, names, currentPaneKey()); agent != "" {
-		return commandCaller{agent: agent}
+	// A detached child or an unreadable process can still carry a pane
+	// key. A foreign pane can have the same name as a local one.
+	if req.PaneKey != "" {
+		if agent := paneKeyAgent(req.PaneKey, names, currentPaneKey()); agent != "" {
+			return commandCaller{agent: agent}
+		}
+		return commandCaller{source: fromOtherRig}
 	}
 	if validCommandName(req.From) {
 		return commandCaller{agent: req.From, stamped: true}

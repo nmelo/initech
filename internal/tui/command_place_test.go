@@ -21,26 +21,37 @@ func callerIs(name string) commandProbe {
 }
 
 func TestCommandsByPlace(t *testing.T) {
+	_, foreignKey := commandTestKeys(t)
 	for _, place := range []struct {
-		name                  string
-		end                   walkEnd
-		from, forName, source string
+		name                       string
+		end                        walkEnd
+		from, forName, source, key string
 	}{
-		{"own", walkPane, "eng1", "", ""},
-		{"terminal", walkOrphan, "", "eng1", "terminal"},
-		{"script", walkOrphan, "", "eng1", "terminal"},
-		{"another-rig", walkOtherInitech, "other", "eng1", "another rig"},
-		{"windows", walkLost, "eng1", "", ""},
-		{"failed-read", walkLost, "eng1", "", ""},
+		{"own", walkPane, "eng1", "", "", ""},
+		{"terminal", walkOrphan, "", "eng1", "terminal", ""},
+		{"script", walkOrphan, "", "eng1", "terminal", ""},
+		{"another-rig", walkOtherInitech, "other", "eng1", "another rig", ""},
+		{"windows", walkLost, "eng1", "", "", ""},
+		{"failed-read", walkLost, "eng1", "", "", ""},
+		{"foreign-orphan", walkOrphan, "eng1", "eng2", "another rig", foreignKey},
+		{"foreign-lost", walkLost, "eng1", "eng2", "another rig", foreignKey},
 	} {
 		for _, action := range []string{"watch_set", "watch_cancel", "watch_list", "cron_add", "cron_remove", "strip", "send"} {
 			t.Run(place.name+"/"+action, func(t *testing.T) {
 				stubAfter(t)
-				p := newEmuPane("eng1", 80, 24)
+				owner := place.forName
+				if owner == "" {
+					owner = place.from
+				}
+				p := newEmuPane(owner, 80, 24)
 				ui := watchTUI(t, p)
+				if owner != "eng1" {
+					// The foreign caller has a namesake in this rig.
+					ui.panes = append(ui.panes, newEmuPane("eng1", 80, 24))
+				}
 				ui.strips = loadStripBook(filepath.Join(t.TempDir(), stripFileWindowOne), opsT0)
 				ui.sched = newRigScheduler(t.TempDir(), ui, func() time.Time { return opsT0 })
-				ui.sched.isAgent = func(n string) bool { return n == "eng1" }
+				ui.sched.isAgent = func(n string) bool { return n == "eng1" || n == owner }
 				identify := func(net.Conn) (connIdentity, walkEnd) { return connIdentity{agent: "eng1"}, place.end }
 				if place.name == "windows" {
 					// net.Pipe has no Unix peer PID, like TCP on Windows.
@@ -53,7 +64,7 @@ func TestCommandsByPlace(t *testing.T) {
 				case "watch_set":
 					req = setIPC(place.from, beadReq("b1", "check"))
 				case "watch_cancel", "watch_list":
-					id, err := watchSet(ui.watches, (&validateLog{}).ok, "eng1", beadReq("b1", "check"), opsT0)
+					id, err := watchSet(ui.watches, (&validateLog{}).ok, owner, beadReq("b1", "check"), opsT0)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -63,8 +74,8 @@ func TestCommandsByPlace(t *testing.T) {
 				case "cron_add":
 					req = cronAddReq(place.from, job)
 				case "cron_remove":
-					ui.probeCommand = callerIs("eng1")
-					if r := stripCall(t, ui.handleIPCCron, cronAddReq("eng1", job)); !r.OK {
+					ui.probeCommand = callerIs(owner)
+					if r := stripCall(t, ui.handleIPCCron, cronAddReq(owner, job)); !r.OK {
 						t.Fatal(r.Error)
 					}
 					ui.probeCommand = identify
@@ -80,12 +91,20 @@ func TestCommandsByPlace(t *testing.T) {
 					if req.From == "" {
 						req.From = OutsideSender
 					}
+					req.PaneKey = place.key
 					r := sendVia(t, d, req)
 					got := mac.asked()
 					if !r.OK || len(got) != 1 || got[0].From != req.From || got[0].Text != req.Text {
 						t.Fatalf("send %+v, received %+v", r, got)
 					}
 					return
+				}
+				req.PaneKey = place.key
+				if place.key != "" && (action == "watch_set" || action == "cron_add") {
+					r := stripCall(t, func(c net.Conn, q IPCRequest) { dispatchIPC(ui, c, q, nil) }, req)
+					if r.OK || r.Error != NeedAgent || len(ui.watches.Snapshot(opsT0)) != 0 || len(ui.sched.snapshot()) != 0 {
+						t.Errorf("implicit owner: got %+v, want missing name and no write", r)
+					}
 				}
 				if action != "watch_list" && !(action == "cron_remove" && place.source == "terminal") {
 					req.For = place.forName
@@ -100,7 +119,7 @@ func TestCommandsByPlace(t *testing.T) {
 				switch action {
 				case "watch_set":
 					rows := ui.watches.Snapshot(opsT0)
-					if len(rows) != 1 || rows[0].Owner != "eng1" {
+					if len(rows) != 1 || rows[0].Owner != owner {
 						t.Fatalf("watches %+v", rows)
 					}
 					if rows[0].SetFrom != place.source {
@@ -108,16 +127,16 @@ func TestCommandsByPlace(t *testing.T) {
 					}
 				case "watch_list":
 					var rows []WatchListing
-					if json.Unmarshal([]byte(r.Data), &rows) != nil || len(rows) != 1 || rows[0].Owner != "eng1" {
+					if json.Unmarshal([]byte(r.Data), &rows) != nil || len(rows) != 1 || rows[0].Owner != owner {
 						t.Fatalf("list %s", r.Data)
 					}
 				case "watch_cancel":
-					if n := ui.watches.WaitingFor("eng1"); n != 0 {
+					if n := ui.watches.WaitingFor(owner); n != 0 {
 						t.Fatalf("%d waiting", n)
 					}
 				case "cron_add":
 					jobs := ui.sched.snapshot()
-					if len(jobs) != 1 || jobs[0].Owner != "eng1" {
+					if len(jobs) != 1 || jobs[0].Owner != owner {
 						t.Fatalf("jobs %+v", jobs)
 					}
 					if jobs[0].SetFrom != place.source {
@@ -203,29 +222,38 @@ func TestNamedOwnerDelivery(t *testing.T) {
 	})
 }
 
-// A copied name does not override a local process, and a failed read does
-// not override a valid key. A foreign process never inherits either.
-func TestCommandIdentityOrder(t *testing.T) {
+// Use the same agent name in two rigs with independent fixture keys.
+func commandTestKeys(t *testing.T) (local, foreign string) {
+	t.Helper()
 	k := &rigPaneKey{secret: []byte("fixture")}
+	other := &rigPaneKey{secret: []byte("other fixture")}
 	prev := currentPaneKey()
 	setProcessPaneKey(k)
 	t.Cleanup(func() { setProcessPaneKey(prev) })
+	return k.paneKeyFor("eng2"), other.paneKeyFor("eng1")
+}
+
+// A copied name does not override a local process, and a failed read does
+// not override a valid key. A foreign process never inherits either.
+func TestCommandIdentityOrder(t *testing.T) {
+	local, foreign := commandTestKeys(t)
 	for _, tc := range []struct {
 		end                       walkEnd
 		key, stamp, owner, source string
 	}{
-		{walkPane, "eng2", "eng2", "eng1", ""},
-		{walkLost, "eng2", "eng1", "eng2", ""},
-		{walkOrphan, "eng2", "eng1", "eng2", ""},
-		{walkOtherInitech, "eng2", "eng1", "", "another rig"},
+		{walkPane, local, "eng2", "eng1", ""},
+		{walkLost, local, "eng1", "eng2", ""},
+		{walkOrphan, local, "eng1", "eng2", ""},
+		{walkOtherInitech, local, "eng1", "", "another rig"},
+		{walkPane, foreign, "eng2", "eng1", ""},
+		{walkOrphan, foreign, "eng1", "", "another rig"},
+		{walkLost, foreign, "eng1", "", "another rig"},
+		{walkLost, foreign, "", "", "another rig"},
 		{walkLost, "", "eng1", "eng1", ""},
 		{walkLost, "", "@operator", "", "terminal"},
 		{walkLost, "", "", "", "terminal"},
 	} {
-		req := IPCRequest{From: tc.stamp}
-		if tc.key != "" {
-			req.PaneKey = k.paneKeyFor(tc.key)
-		}
+		req := IPCRequest{From: tc.stamp, PaneKey: tc.key}
 		c := identifyCommand(nil, req, []*Pane{{name: "eng1"}, {name: "eng2"}}, func(net.Conn) (connIdentity, walkEnd) {
 			return connIdentity{agent: "eng1"}, tc.end
 		})
