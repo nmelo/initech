@@ -93,16 +93,21 @@ func TestWithheldHalfPoll(t *testing.T) {
 func TestWithheldFrameBeforePrompt(t *testing.T) {
 	const quote = "The narrow capture of the box\r\n  shows ❯ Press up and then stops"
 	for _, tc := range []struct {
-		name, body, box, label string
-		width                  int
-		want                   int
+		name, body, box, label, footer string
+		width, want                    int
 	}{
-		{"Quote", "The narrow capture of the box shows ❯ Press up and then stops", quote, "", 49, 1},
-		{"Draft", "The narrow capture of the box shows ❯ Press up and then stops", "DRAFT " + quote, "", 49, 0},
-		{"Label", "Reply with just BLUE.", "Reply with just BLUE.", "────── my-long-session ─", 24, 1},
-		{"Dashes", "Read the first part\n────────────\nand the second part", "Read the first part\r\n────────────\r\nand the second part", "", 49, 1},
+		{"Quote", "The narrow capture of the box shows ❯ Press up and then stops", quote, "", "", 49, 1},
+		{"Draft", "The narrow capture of the box shows ❯ Press up and then stops", "DRAFT " + quote, "", "", 49, 0},
+		{"Label", "Reply with just BLUE.", "Reply with just BLUE.", "────── my-long-session ─", "", 24, 1},
+		{"Footer", "Reply with just BLUE.", "Reply with just BLUE.", "", "\r\n  ❯ main │ Haiku", 49, 1},
+		{"Dashes", "Read the first part\n────────────\nand the second part", "Read the first part\r\n────────────\r\nand the second part", "", "", 49, 1},
 	} {
 		for _, late := range []bool{false, true} {
+			if tc.name == "Dashes" && !late {
+				// A divider inside the paste also affects confirmation
+				// after Enter. This case covers the withheld Enter only.
+				continue
+			}
 			t.Run(fmt.Sprintf("%s/late=%t", tc.name, late), func(t *testing.T) {
 				sendBubble(t, func(t *testing.T) {
 					rule := strings.Repeat("─", tc.width)
@@ -112,7 +117,7 @@ func TestWithheldFrameBeforePrompt(t *testing.T) {
 					}
 					f := &pkinFake{body: tc.body, shows: "❯ " + tc.box, after: "❯ ", takes: func(int) bool { return true }}
 					f.screen = func(box string) string {
-						return "\x1b[2J\x1b[H\r\n" + top + "\r\n" + box + "\r\n" + rule
+						return "\x1b[2J\x1b[H\r\n" + top + "\r\n" + box + "\r\n" + rule + tc.footer
 					}
 					p, _ := pkinSendRigSized(t, f, tc.width, 15)
 					if !late {

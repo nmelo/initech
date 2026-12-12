@@ -101,7 +101,7 @@ func submitFrameRows(rows []string) (submitFrame, []string) {
 	// Anchor the input at the frame before looking for a loose prompt.
 	if top, bottom, ok := lowestComposerFrame(rows); ok {
 		for _, row := range rows[bottom+1:] {
-			if isBoxBorder(row) || isScrolledBoxRule(row) || isComposerPromptRow(row) {
+			if isBoxBorder(row) || isScrolledBoxRule(row) {
 				return partialBox, nil
 			}
 		}
