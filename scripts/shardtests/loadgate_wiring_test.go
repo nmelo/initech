@@ -32,7 +32,7 @@ func TestWorkflows_EveryMacJobThatStartsARunWaitsAtTheLoadGate(t *testing.T) {
 		return w
 	}
 	var waiting int
-	for _, name := range []string{"ci.yml", "rigs.yml", "bisect.yml"} {
+	for _, name := range []string{"ci.yml", "rigs.yml", "bisect.yml", "named-tests.yml"} {
 		for key, job := range read(name).Jobs {
 			var waits int
 			for _, s := range job.Steps {
@@ -50,9 +50,10 @@ func TestWorkflows_EveryMacJobThatStartsARunWaitsAtTheLoadGate(t *testing.T) {
 			waiting += want
 		}
 	}
-	// ci.yml's gate job, rigs.yml's race, four shards and darwin, and bisect.yml's job.
-	if waiting < 8 {
-		t.Errorf("only %d jobs start a run on the Mac, want at least 8: this test is not reading the workflows", waiting)
+	// ci.yml's gate job, rigs.yml's race, four shards and darwin, bisect.yml's
+	// job and named-tests.yml's job.
+	if waiting < 9 {
+		t.Errorf("only %d jobs start a run on the Mac, want at least 9: this test is not reading the workflows", waiting)
 	}
 	var gated int
 	for key, job := range read("app-tests.yml").Jobs {

@@ -92,3 +92,17 @@ func TestExpectedJobs_ReadsTheLiveCIYaml(t *testing.T) {
 		t.Fatalf("ci.yml job keys %v (%v)", got, err)
 	}
 }
+
+// AC4 of ini-58b3: a named-tests run (named-tests.yml, one job) is never a
+// full run, even passed and containing the change. cigreen lists ci.yml's
+// runs alone, and a run with that job set is not full anyway.
+func TestDecide_ANamedTestsRunIsNeverFull(t *testing.T) {
+	named := Run{ID: 3, Event: "workflow_dispatch", HeadSHA: "abcdef0123456789", Conclusion: "success", Contains: true,
+		Expected: set, Jobs: []Job{{Name: "named-tests", Conclusion: "success"}}}
+	if ok, why := full(named); ok || why == "" {
+		t.Fatalf("a named-tests run is full (%q)", why)
+	}
+	if v, lines := decide([]Run{named}); v != NotYet {
+		t.Fatalf("a passing named-tests run answered %v %v, want not yet", v, lines)
+	}
+}

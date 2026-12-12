@@ -30,7 +30,7 @@ const macRunnerSelector = "${{ github.event_name != 'pull_request' && vars.MAC_R
 func TestWorkflows_SelfHostedOnlyThroughTheGuardedSelector(t *testing.T) {
 	root := repoRoot(t)
 	total := 0
-	for _, name := range []string{"ci.yml", "rigs.yml", "release.yml", "bisect.yml"} {
+	for _, name := range []string{"ci.yml", "rigs.yml", "release.yml", "bisect.yml", "named-tests.yml"} {
 		raw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", name))
 		if err != nil {
 			t.Fatal(err)

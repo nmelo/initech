@@ -542,7 +542,7 @@ func runCensus(args []string) error {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: shardtests run|census|tip|timing|bisect ...")
+		fmt.Fprintln(os.Stderr, "usage: shardtests run|census|tip|timing|bisect|named ...")
 		os.Exit(2)
 	}
 	var err error
@@ -557,6 +557,8 @@ func main() {
 		err = runTiming(os.Args[2:])
 	case "bisect":
 		err = runBisect(os.Args[2:])
+	case "named":
+		err = runNamed(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown mode %q", os.Args[1])
 	}

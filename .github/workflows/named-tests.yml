@@ -1,0 +1,85 @@
+name: Named tests
+
+# NAMED TESTS ON THE SHARED MAC (ini-58b3): a seat runs a few named tests of
+# one package, with or without -short and -race, on any commit it has pushed
+# (its branch or main), on the runners built for it, without loading its own
+# Mac and without waiting for a full-suite run:
+#
+#   gh workflow run named-tests.yml --ref main -f sha=<sha> \
+#     -f package=./internal/tui -f tests='^(TestA|TestB)$' -f short=false -f race=false
+#   gh run list --workflow named-tests.yml -L 1    # then: gh run view <id>
+#
+# NEVER THE FULL-SUITE GREEN, for a change, a cut or a bisect: its run name
+# says "named tests", and scripts/cigreen and the release guard read ci.yml's
+# runs alone. Dispatch only, so a pull request never reaches these runners.
+#
+# The inputs reach the job only as environment variables and are checked
+# before any go command runs (scripts/named-tests.sh check): the sha must be
+# hex and name a commit in this repository, the package a ./path with Go files
+# at that commit; the -run value is passed to go test as one quoted argument.
+run-name: named tests ${{ inputs.package }} at ${{ inputs.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The commit to test (7 to 40 hex characters, pushed)
+        required: true
+      package:
+        description: The package, as a ./path (./internal/tui)
+        required: true
+      tests:
+        description: The -run value (^(TestA|TestB)$)
+        required: true
+      short:
+        description: Run with -short
+        type: boolean
+        default: false
+      race:
+        description: Run with -race
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  named-tests:
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-latest' }}
+    timeout-minutes: 45
+    env:
+      SHA: ${{ inputs.sha }}
+      PKG: ${{ inputs.package }}
+      TESTS: ${{ inputs.tests }}
+      SHORT: ${{ inputs.short }}
+      RACE: ${{ inputs.race }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # Before any go command: a bad input fails the job here, in one line.
+      - name: Check the inputs
+        id: check
+        run: bash scripts/named-tests.sh check
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Wait for the shared Mac host (load gate)
+        uses: ./.github/actions/load-gate
+
+      # The reporter and the script come from the dispatched ref, built and
+      # copied before the checkout moves the tree to the commit under test.
+      - name: Build the reporter
+        run: |
+          go build -o "$RUNNER_TEMP/shardtests" ./scripts/shardtests
+          cp scripts/named-tests.sh "$RUNNER_TEMP/named-tests.sh"
+
+      - name: Run the named tests
+        env:
+          FULL: ${{ steps.check.outputs.full }}
+          TOOL: ${{ runner.temp }}/shardtests
+        run: bash "$RUNNER_TEMP/named-tests.sh" run
