@@ -122,6 +122,49 @@ func TestDraftUnavailable(t *testing.T) {
 	}
 }
 
+// Paint real terminal cells. A second cell in a wide glyph takes up a
+// column in the status line but contributes no space to the message.
+func TestDraftWideCharacters(t *testing.T) {
+	const cols = 48
+	rule := strings.Repeat("─", cols)
+	for _, agent := range []struct{ name, kind, prompt, footer string }{
+		{"Claude", config.AgentTypeClaudeCode, "❯\u00a0", "  Haiku 5.5 │ 日A │ 19%"},
+		{"Codex", config.AgentTypeCodex, "› ", "  status"},
+		{"agy", config.AgentTypeGeneric, "> ", "? for shortcuts"},
+	} {
+		for _, tc := range []struct{ name, want string }{
+			{"mixed", "smile 🙂 and 日本 x"},
+			{"double", "smile 🙂  and 日本  x"},
+			{"wrapped", strings.Repeat("x", cols-4) + "日\nnext"},
+		} {
+			t.Run(agent.name+"/"+tc.name, func(t *testing.T) {
+				p := newEmuPane("one", cols, 12)
+				defer p.emu.Close()
+				p.agentType = agent.kind
+				if agent.kind == config.AgentTypeGeneric {
+					p.cfg.Command = []string{"agy"}
+				}
+				p.noteSessionUsage([]JournalEntry{{Version: "2.1.346"}})
+				box := agent.prompt + strings.ReplaceAll(tc.want, "\n", "\n  ")
+				rows := append([]string{"", rule}, strings.Split(box, "\n")...)
+				lvxwPaint(p, append(rows, rule, agent.footer))
+				got := draftList(t, newTestTUI(p), true)["one"]
+				want, _ := json.Marshal(tc.want)
+				if string(got["draft"]) != string(want) {
+					t.Errorf("draft = %s, want %s", got["draft"], want)
+				}
+				if agent.kind == config.AgentTypeClaudeCode {
+					var account PaneAccount
+					if err := json.Unmarshal(got["account"], &account); err != nil || account.User == nil ||
+						*account.User != "日 A" || string(got["context_percent"]) != "19" || string(got["banner"]) != `"none"` {
+						t.Errorf("column-based detail changed: %s", got)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestDraftClaude(t *testing.T) {
 	rule := strings.Repeat("─", 48)
 	box := func(text string) []string {

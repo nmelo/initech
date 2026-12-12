@@ -143,13 +143,24 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 	if emu == nil {
 		return
 	}
-	rows := emuRowsBlocking(emu)
 	p, _ := pv.(*Pane)
+	// Copy both views under one lock so a repaint cannot put the draft
+	// and its dialog check on different frames. The footer and banner
+	// keep a space for each blank column, including wide continuations.
+	emu.Lock()
+	e := emu.Emulator
+	width := e.Width()
+	rows := readScreenRows(e)
+	var draftRows []string
+	if p != nil {
+		draftRows = copyScreenRows(e, true)
+	}
+	emu.Unlock()
+
 	if p != nil && p.agentReader() == grokReader {
 		info.ContextPercent, info.Banner = grokStatus(rows, info.ModalLatched)
 		return
 	}
-	width := emu.Width()
 	f := parseFooter(rows, width)
 	ctx, user, model := paneContext(f, p)
 	info.ContextPercent = ctx
@@ -161,7 +172,7 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 	}
 	info.Banner = bannerKind(rows, info.ModalLatched)
 	if p != nil && info.Banner == bannerNone {
-		info.Draft = p.statusDraft(rows, width)
+		info.Draft = p.statusDraft(draftRows, width)
 	}
 }
 
