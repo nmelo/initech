@@ -101,6 +101,8 @@ func TestWithheldFrameBeforePrompt(t *testing.T) {
 		{"Label", "Reply with just BLUE.", "Reply with just BLUE.", "────── my-long-session ─", "", 24, 1},
 		{"Footer", "Reply with just BLUE.", "Reply with just BLUE.", "", "\r\n  ❯ main │ Haiku", 49, 1},
 		{"FooterDivider", "Reply with just BLUE.", "Reply with just BLUE.", "", "\r\n" + strings.Repeat("─", 49), 49, 1},
+		{"ShortDivider", "Reply with just BLUE.", "Reply with just BLUE.", "", "\r\n  ────────────────", 49, 1},
+		{"LabelledDivider", "Reply with just BLUE.", "Reply with just BLUE.", "", "\r\n  ──────────── usage ─", 49, 1},
 		{"Dashes", "Read the first part\n────────────\nand the second part", "Read the first part\r\n────────────\r\nand the second part", "", "", 49, 1},
 	} {
 		for _, late := range []bool{false, true} {

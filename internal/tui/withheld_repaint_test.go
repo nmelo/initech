@@ -327,6 +327,7 @@ func TestWithheldDialogRepaint(t *testing.T) {
 		{"Picker", "❯ /model\r\n  ⎿ Kept model as Haiku\r\n", s1kdRule},
 		{"PreviousMessage", "❯ " + body, s1kdRule},
 		{"NamedSession", "❯ " + body, label},
+		{"NamedPicker", "❯ /model\r\n  ⎿ Kept model as Haiku\r\n", "──────────── my-session ─"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sendBubble(t, func(t *testing.T) {
