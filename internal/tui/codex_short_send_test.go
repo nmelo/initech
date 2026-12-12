@@ -289,3 +289,22 @@ func TestCodexShortSendScrolledBroadcast(t *testing.T) {
 	turn := "› " + strings.TrimSpace(start) + "…\n" + shortCodexBusy[1:]
 	codexSubmission{50, 8, shortCodexBusy, draft, turn, "send", body, DeliverySteered, 1, nil}.check(t)
 }
+
+// A task ends during paste in a 29x7 pane. A five-row draft can cover
+// every activity cue. The saved screen only establishes the suffix, so
+// the Enter and the evidence of acceptance are separate assertions.
+func TestCodexShortSendTaskEndsDuringPaste(t *testing.T) {
+	const footer = "  ⎇ main │ Model │ 25%…\n  ← for agents"
+	const box = "› " + codexHint + "\n\n" + footer
+	const before = "• Working (42s • esc to int…\n\n\n" + box
+	const after = "• Working (0s • esc to inte…\n\n\n" + box
+	t.Run("idle visible", func(t *testing.T) {
+		const echo = "• Done.\n\n› Read the report and\n  check each item.\n\n" + footer
+		codexSubmission{29, 7, before, echo, after, "send", "Read the report and check each item.", DeliveryDelivered, 1, nil}.check(t)
+	})
+	t.Run("idle hidden by scrolled draft", func(t *testing.T) {
+		const echo = "\n› validate each item against↑\n  your final calculation\n  check the totals and list\n  items in each section now\n  mark these as closed\n"
+		const msg = "Read the report first and validate each item against your final calculation check the totals and list items in each section now mark these as closed"
+		codexSubmission{29, 7, before, echo, after, "send", msg, DeliveryUnconfirmed, 1, nil}.check(t)
+	})
+}
