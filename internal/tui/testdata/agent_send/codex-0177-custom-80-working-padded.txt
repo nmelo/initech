@@ -1,0 +1,7 @@
+◦ Working (3s • esc to interrupt) · 1 background terminal running · /ps to view…
+
+
+› Ask Codex to do anything
+
+  ⎇ main │ Astra 6.3 xhigh │ 0% │ 17% ┃▓░░░░░░░░
+  ← for agents · ? for shortcuts

@@ -475,6 +475,7 @@ type Pane struct {
 	readyWaiters map[string]func()
 	sendWaited   bool // a caller waits on the verdict of the send being typed (setSendWaited)
 	heldTyping   *QueuedMessage
+	codexBoxSeen atomic.Bool // A restart creates a new pane with no observed composer.
 	// boxWaitSince is when an agent pane's input box began to read neither
 	// empty, busy, nor at a dialog; zero while it does (emptyBoxHoldBound).
 	// Under mu.
@@ -493,6 +494,7 @@ type Pane struct {
 
 	// Typing hold (typing_hold.go): when the operator last typed here, the
 	// FIFO of messages waiting for a quiet gap, how many wait, and the clock.
+	operatorKeys    atomic.Uint64 // Distinguish even two keystrokes in the same clock tick.
 	lastOperatorKey atomic.Int64
 	hold            holdLine
 	heldCount       atomic.Int32
@@ -1327,6 +1329,9 @@ func (p *Pane) sendText(text string, enter, hold bool, o sendOrigin) SendVerdict
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: onlyControlsReason(removed), Removed: removed}
 	}
 	v := p.deliverClean(clean, enter, hold, o)
+	if v.Outcome == DeliveryNotDelivered && v.Reason == codexUnreadable {
+		v = p.waitForCodexComposer(clean, enter, o)
+	}
 	v.Removed = removed
 	return v
 }

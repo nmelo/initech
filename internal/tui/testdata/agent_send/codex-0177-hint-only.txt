@@ -1,0 +1,15 @@
+• Server is busy, reconnecting 1/5 (6…
+  └ Exceeded retry limit, last status:
+    request unavailable
+
+
+› check the results for case 0 again
+  check the results for case 1 again
+  check the results for case 2x
+  check the results for case 3 ag
+  check the results for case 4 agai
+  check the results for case 5 agai
+  check the results for case 6 againx
+  check the results for c
+
+  tab to queue message

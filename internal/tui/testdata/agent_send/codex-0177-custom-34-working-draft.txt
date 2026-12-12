@@ -1,0 +1,7 @@
+• Working (15s • esc to interrupt…
+
+──────────────────────────────────
+› a line typed while it works
+──────────────────────────────────
+  ⎇ main │ Astra 6.3 high │ 0% │…
+  tab to queue message

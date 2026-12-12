@@ -9,13 +9,56 @@ import (
 	"unicode/utf8"
 )
 
+const (
+	codexUnreadable     = "Codex composer unreadable"
+	codexReadBound      = 2 * time.Second
+	codexStartupExpired = "Codex showed no composer during its first minute"
+)
+
+// Remember a composer observed either by a send or by a regular screen read.
+func (p *Pane) agentFrameFrom(rows []string) agentFrame {
+	r := p.agentReader()
+	f := r.read(rows)
+	if r == codexReader && f.box {
+		p.codexBoxSeen.Store(true)
+	}
+	return f
+}
+
 func (p *Pane) readAgentFrame() agentFrame {
 	rows, _ := tryScreenRows(p)
-	frame := p.agentReader().read(rows)
+	frame := p.agentFrameFrom(rows)
 	if !frame.box && screenShowsModal(rows) {
 		frame.dialog = true
 	}
 	return frame
+}
+
+// A send with a waiting caller can observe a repaint without accepting
+// mail. The locked read refused before writing or queueing anything. Wait
+// outside both sendMu and the typing FIFO so an urgent send can proceed.
+func (p *Pane) waitForCodexComposer(text string, enter bool, o sendOrigin) SendVerdict {
+	clock := p.holdClockOrReal()
+	deadline := clock.Now().Add(codexReadBound)
+	for {
+		left := deadline.Sub(clock.Now())
+		if left <= 0 {
+			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("%s for %s", codexUnreadable, codexReadBound)}
+		}
+		select {
+		case <-p.closingC():
+			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "Codex pane closed"}
+		case <-clock.After(min(left, 50*time.Millisecond)):
+		}
+		f := p.readAgentFrame()
+		if f.box || f.dialog || p.dialogLatched() || p.IsSuspended() {
+			// A fresh read under the send lock decides whether to type.
+			v := p.deliverClean(text, enter, true, o)
+			if v.Outcome != DeliveryNotDelivered || v.Reason != codexUnreadable {
+				return v
+			}
+		}
+	}
 }
 
 // holdAgentMessage returns the receipt and queue position from the same lock
@@ -47,8 +90,17 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 	f := p.readAgentFrame()
 	p.mu.Lock()
 	from, backlog := p.sendFrom, len(p.messageQueue) > 0 && !p.dnd
+	waited, started := p.sendWaited, p.startedAt
 	p.mu.Unlock()
 	latched := p.dialogLatched()
+	if waited && !p.sendAfter && p.agentReader() == codexReader && !f.box && !f.dialog && !latched && !p.inputWedged() {
+		if p.codexBoxSeen.Load() {
+			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: codexUnreadable}
+		}
+		if !started.IsZero() && time.Since(started) >= startupGateWindow {
+			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: codexStartupExpired}
+		}
+	}
 	if f.busy && !p.sendAfter && !f.dialog && !latched && (!f.box || f.draft != "") {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "cannot read an empty composer in the running task; use --after to hold the message"}
 	}
@@ -92,6 +144,7 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	}
 	r := p.agentReader()
 	start := time.Now()
+	keys := p.operatorKeys.Load()
 	wrote := p.writeBody(bracketedBody(text), "agent-bracketed")
 	if wrote != childWritten {
 		if wrote == childNotReached {
@@ -104,11 +157,20 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	proofText := newMessageProof(want)
 	seenQueued := proofText.queueIndex(r, before.queued) != -1
 	seenAbove := seenQueued || proofText.userTurn(r, before.transcript)
+	// A scrolled Codex echo hides the start of the paste. Only rely on
+	// the visible suffix when this paste alone could have filled the box.
+	ours := func(f agentFrame) bool {
+		if !f.codexScrolled {
+			return f.matchesDraft(want)
+		}
+		return before.box && before.draft == "" && keys == p.operatorKeys.Load() &&
+			utf8.RuneCountInString(strings.Join(f.draftRows, "")) >= 12 && matchesDisplayTail(f.draftRows, want)
+	}
 	var beforeEnter agentFrame
 	deadline := time.Now().Add(submitConfirmWindow)
 	for {
 		frame := p.readAgentFrame()
-		if frame.box && frame.busy == before.busy && !frame.dialog && !p.dialogLatched() && frame.matchesDraft(want) {
+		if frame.box && frame.busy == before.busy && !frame.dialog && !p.dialogLatched() && ours(frame) {
 			beforeEnter = frame
 			seenQueued = seenQueued || proofText.queueIndex(r, frame.queued) != -1
 			seenAbove = seenAbove || seenQueued || proofText.userTurn(r, frame.transcript)
@@ -125,11 +187,14 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	if !enter {
 		return SendVerdict{Outcome: DeliveryDelivered}
 	}
-	pressEnter := func() bool {
+	pressEnter := func(f agentFrame) bool {
+		if f.codexScrolled && keys != p.operatorKeys.Load() {
+			return false
+		}
 		wrote, _ := p.writeInputWait([]byte("\r"))
 		return wrote == childWritten
 	}
-	if !pressEnter() {
+	if !pressEnter(beforeEnter) {
 		return p.unknownAgentSend(start)
 	}
 	retried := false
@@ -169,10 +234,10 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 		}
 		proofLastSample = proof
 		if !time.Now().Before(deadline) {
-			if f.box && f.busy == before.busy && !f.dialog && !p.dialogLatched() && f.matchesDraft(want) {
+			if f.box && f.busy == before.busy && !f.dialog && !p.dialogLatched() && ours(f) {
 				// Retry only a positive sighting of the unsubmitted draft.
 				if r == codexReader && !retried {
-					if !pressEnter() {
+					if !pressEnter(f) {
 						return p.unknownAgentSend(start)
 					}
 					retried = true
@@ -377,6 +442,9 @@ func (p *Pane) receiptReply(id, from string) IPCResponse {
 func (p *Pane) queueForWake(text string, enter bool, o sendOrigin) SendVerdict {
 	m := QueuedMessage{Text: text, Enter: enter, From: o.From, Time: time.Now(), Receipt: o.Receipt}
 	if p.agentReader() != noAgentReader {
+		if p.agentReader() == codexReader {
+			m.HeldForAgent, m.After = true, o.After
+		}
 		return p.holdAgentMessage(m, agentFrame{}, "waiting for the agent to wake")
 	}
 	why, receipt := p.enqueueReceipt(m, sendAgainWhenResumes)

@@ -1,0 +1,13 @@
+› Please also include BLUE in the reply
+  when the current step finishes. Leave
+  the terminal check running.
+
+
+◦ Working (34s • esc to interrupt) · 1 …
+  └ Tip: Use ⌃x p to open presets.
+
+
+› Ask Codex to do anything
+
+  ⎇ main │ Astra 6.3 xhigh │ 1% │ 18% …
+  ← for agents · ? for shortcuts

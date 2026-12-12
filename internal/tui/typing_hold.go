@@ -84,6 +84,7 @@ type holdLine struct {
 // noteOperatorKey records that a key the operator pressed reached this pane,
 // from this window or any other. Mouse input is not typing and never calls it.
 func (p *Pane) noteOperatorKey() {
+	p.operatorKeys.Add(1)
 	p.lastOperatorKey.Store(p.holdClockOrReal().Now().UnixNano())
 }
 

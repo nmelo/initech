@@ -1,0 +1,7 @@
+──────────────────────────────────
+› Run this shell command, then
+  reply with the single word
+  done: sleep 50
+──────────────────────────────────
+  ⎇ main │ Astra 6.3 high │ 0% │…
+         ⚠ 1 warning · f2 to view

@@ -1,0 +1,8 @@
+• Working (15s • esc to interrupt) · 1 background terminal …
+
+────────────────────────────────────────────────────────────
+› a line typed while it works
+────────────────────────────────────────────────────────────
+  main · GPT-6.3-Astra high · Context 0% used · weekly 83%
+  left
+  tab to queue message

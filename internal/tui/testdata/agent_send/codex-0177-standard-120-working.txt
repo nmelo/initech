@@ -1,0 +1,7 @@
+• Working (13s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  main · GPT-6.3-Astra high · Context 0% used · weekly 83% left
+  ← for agents · ? for shortcuts

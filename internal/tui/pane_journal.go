@@ -248,7 +248,7 @@ func (p *Pane) updateActivity() {
 	sigState, sigOK := StateRunning, false
 	if useSig {
 		if rows, ok := tryScreenRows(p); ok {
-			f := reader.read(rows)
+			f := p.agentFrameFrom(rows)
 			switch {
 			case f.dialog:
 				sigState, sigOK = StateWaitingInput, true

@@ -212,7 +212,7 @@ func (p *Pane) noteBoxWait(rows []string, now time.Time) {
 	r := p.agentReader()
 	waiting := false
 	if r != noAgentReader && p.IsAlive() && !p.IsSuspended() && !p.InDND() && !p.dialogLatched() && !p.inputWedged() && !screenShowsModal(rows) {
-		f := r.read(rows)
+		f := p.agentFrameFrom(rows)
 		waiting = !f.free() && !f.busy && !f.dialog
 	}
 	p.mu.Lock()
@@ -233,21 +233,26 @@ func (p *Pane) noteBoxWait(rows []string, now time.Time) {
 // is told once; one with no sender recorded is logged only.
 func (p *Pane) endEmptyBoxHolds(now time.Time) int {
 	p.mu.Lock()
-	since := p.boxWaitSince
+	since, started := p.boxWaitSince, p.startedAt
 	p.mu.Unlock()
 	if since.IsZero() {
 		return 0
+	}
+	why := "its input box never read empty"
+	startExpired := p.agentReader() == codexReader && !p.codexBoxSeen.Load() && !started.IsZero() && now.Sub(started) >= startupGateWindow
+	if startExpired {
+		why = codexStartupExpired
 	}
 	msgs := p.takeQueued(func(m QueuedMessage) bool {
 		if !m.HeldForAgent || m.HeldForDialog || m.DND || !m.Released.IsZero() || m.After {
 			return false
 		}
-		return now.Sub(later(m.Time, since)) >= emptyBoxHoldBound
+		return startExpired || now.Sub(later(m.Time, since)) >= emptyBoxHoldBound
 	})
 	for _, m := range msgs {
-		p.dropReceipt(m, "its input box never read empty")
-		line := fmt.Sprintf("the message to %s held since %s was not delivered: its input box never read empty; send it again", p.name, m.Time.Format("15:04"))
-		LogInfo("inject", "held message NOT DELIVERED", "pane", p.name, "reason", "input box never read empty",
+		p.dropReceipt(m, why)
+		line := fmt.Sprintf("the message to %s held since %s was not delivered: %s; send it again", p.name, m.Time.Format("15:04"), why)
+		LogInfo("inject", "held message NOT DELIVERED", "pane", p.name, "reason", why,
 			"waited", now.Sub(m.Time).Round(time.Second), "has_sender", m.From != "")
 		if m.From != "" {
 			p.reportEvent(AgentEvent{Type: EventMessageSent, Pane: p.name, Detail: line, From: m.From, ToSender: line, Time: now})

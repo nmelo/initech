@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nmelo/initech/internal/config"
 )
@@ -40,14 +41,15 @@ func (p *Pane) agentReader() agentReader {
 const agentFolderTrust = "folder trust"
 
 type agentFrame struct {
-	box          bool
-	draft        string
-	draftRows    []string
-	draftHidden  int // rows of the draft agy scrolled above its box ("↑ N more lines")
-	queued       []string
-	nextTool     bool // Codex will submit these items at its next tool call.
-	busy, dialog bool
-	dialogName   string
+	box           bool
+	draft         string
+	draftRows     []string
+	codexScrolled bool // ↑ at the right edge of Codex’s prompt row
+	draftHidden   int  // rows of the draft agy scrolled above its box ("↑ N more lines")
+	queued        []string
+	nextTool      bool // Codex will submit these items at its next tool call.
+	busy, dialog  bool
+	dialogName    string
 	// menuFilter is the text in agy's input box above its open slash menu,
 	// the text the menu filters on ("" when no menu is open).
 	menuFilter string
@@ -58,6 +60,7 @@ type agentFrame struct {
 func (f agentFrame) free() bool { return f.box && !f.busy && !f.dialog && f.draft == "" }
 
 func (r agentReader) read(rows []string) agentFrame {
+	height := len(rows)
 	for len(rows) > 0 && strings.TrimSpace(rows[len(rows)-1]) == "" {
 		rows = rows[:len(rows)-1]
 	}
@@ -68,7 +71,7 @@ func (r agentReader) read(rows []string) agentFrame {
 		return readAgyFrame(rows)
 	}
 	if r == codexReader {
-		return readCodexFrame(rows)
+		return readCodexFrame(rows, len(rows) < height)
 	}
 	return agentFrame{}
 }
@@ -118,59 +121,63 @@ func agyHintOnly(draft string) bool {
 	return ok && len(cut) >= minHintPrefix && strings.HasPrefix(agyHint, cut)
 }
 
-// codexFooterRow finds the first row of Codex's model and context footer in
-// the last seven rows, or -1. A wide pane draws it on one row ("main · model
-// · Context 0% used · ..."). A narrow pane clips it to one row ending in "…"
-// ("main · GPT-6.2-Sol high · Con…" at 32 columns), the composer's nearest
-// row below it after blanks. Or a narrow pane wraps it, and the context figure
-// starts a row of its own ("Context 0% used ·", or "· Context 0% used ·" at
-// 26 columns) below the model row. The footer then starts at the top of that
-// run of rows, so the composer search begins above it and the model row is
-// never read as composer text.
-func codexFooterRow(rows []string) int {
-	for i := len(rows) - 1; i >= 0 && i >= len(rows)-7; i-- {
-		line := strings.ToLower(strings.TrimSpace(stripBraille(rows[i])))
-		if strings.Contains(line, " · context") || codexClippedFooter(rows, i) {
-			return i
-		}
-		wrapped := strings.HasPrefix(line, "context ") || strings.HasPrefix(line, "· context ")
-		if !wrapped || !strings.Contains(line, "% used") {
-			continue
-		}
-		top := i
-		for top > 0 {
-			above := strings.TrimSpace(stripBraille(rows[top-1]))
-			if above == "" || strings.HasPrefix(above, "›") {
-				break
+// codexComposer returns the prompt and the exclusive end of its input.
+// Codex 0.177 draws either two horizontal rules or blank padding. The
+// status block below that boundary is configurable, and may be absent.
+// Never search past a malformed prompt for an older turn in the transcript.
+func codexComposer(rows []string, bottomBlank bool) (int, int) {
+	i := len(rows) - 1
+	for i >= 0 && !strings.HasPrefix(stripBraille(rows[i]), codexComposerPrefix) {
+		i--
+	}
+	if i < 0 || codexTrustOption.MatchString(rows[i]) || (i > 0 && codexTrustOption.MatchString(rows[i-1])) {
+		return -1, -1
+	}
+	ruled := i > 0 && agyRule(rows[i-1])
+	end := -1
+	for j := i + 1; j < len(rows); j++ {
+		line := stripBraille(rows[j])
+		if agyRule(line) {
+			if !ruled || strings.TrimSpace(line) != strings.TrimSpace(rows[i-1]) {
+				return -1, -1
 			}
-			top--
+			return i, j
 		}
-		if top == i {
-			return -1 // No model row above it: not a footer this reader knows.
-		}
-		return top
-	}
-	return -1
-}
-
-// codexClippedFooter reports Codex's footer clipped to one row: indented,
-// " · " segments, ending in "…", with only blank rows between it and a "›"
-// composer row above it. A transcript row cannot pass: the composer it would
-// need is below the transcript.
-func codexClippedFooter(rows []string, i int) bool {
-	row := stripBraille(rows[i])
-	line := strings.TrimSpace(row)
-	if !strings.HasPrefix(row, "  ") || !strings.HasSuffix(line, "…") || !strings.Contains(line, " · ") {
-		return false
-	}
-	for j := i - 1; j >= 0; j-- {
-		above := strings.TrimSpace(stripBraille(rows[j]))
-		if above == "" {
+		if strings.TrimSpace(line) == "" {
+			// Keep internal blank lines in a multi-paragraph draft.
+			if !ruled {
+				end = j
+			}
 			continue
 		}
-		return strings.HasPrefix(above, "›")
+		if strings.HasPrefix(line, "  ") {
+			continue
+		}
+		// Old animated panes draw an unindented status row. A hard
+		// wrap at the terminal edge also has no continuation indent.
+		if end >= 0 && (strings.HasPrefix(line, "• ") || strings.HasPrefix(line, "◦ ") || rows[i] == "›") {
+			return -1, -1
+		}
+		if end < 0 && (strings.HasSuffix(rows[j-1], " ") || utf8.RuneCountInString(rows[j-1]) != utf8.RuneCountInString(rows[j])) {
+			return -1, -1
+		}
 	}
-	return false
+	if ruled {
+		return -1, -1
+	}
+	if end >= 0 {
+		return i, end
+	}
+	// The compact working captures omit both padding rows. Only the two
+	// indented status rows immediately under the prompt remain.
+	if n := len(rows); i > 0 && n >= i+3 && strings.TrimSpace(rows[i-1]) != "" &&
+		strings.HasPrefix(rows[n-2], "  ") && strings.HasPrefix(rows[n-1], "  ") {
+		return i, n - 2
+	}
+	if strings.HasSuffix(rows[i], "↑") || (bottomBlank && i > 0 && strings.TrimSpace(rows[i-1]) == "") {
+		return i, len(rows)
+	}
+	return -1, -1
 }
 
 // codexTrustOption is the first option row of Codex's folder trust prompt,
@@ -185,18 +192,13 @@ const codexTrustHeader = "Folder access"
 // codexTrustQuestion is the prompt's question, compacted (it wraps).
 const codexTrustQuestion = "trustthisfolder?"
 
-// codexTrustShown reports Codex's folder trust prompt when its footer ("enter
-// continue · esc back") is cut off: its option row with no Codex footer below
-// it (above a composer and its footer the row is transcript), or, on a screen
-// with no Codex footer at all, its header as the top row or its question.
-// MEASURED (qa1, 18 sizes): the prompt is on the alternate screen and drawn
-// from the top, so a short or narrow pane loses its bottom (footer, options,
-// then the question's end) and keeps its header and question.
-func codexTrustShown(rows []string) bool {
-	if i := slices.IndexFunc(rows, codexTrustOption.MatchString); i >= 0 && codexFooterRow(rows[i:]) < 0 {
+// The trust prompt replaces the composer. Its header, question or options
+// can also be quoted in the transcript above a real composer.
+func codexTrustShown(rows []string, prompt int) bool {
+	if i := slices.IndexFunc(rows, codexTrustOption.MatchString); i >= 0 && i >= prompt {
 		return true
 	}
-	if codexFooterRow(rows) >= 0 {
+	if prompt >= 0 {
 		return false
 	}
 	top := slices.IndexFunc(rows, func(r string) bool { return strings.TrimSpace(r) != "" })
@@ -209,93 +211,99 @@ func codexTrustShown(rows []string) bool {
 	return strings.Contains(compactPromptText(strings.ToLower(strings.Join(rows, "\n"))), codexTrustQuestion)
 }
 
-func readCodexFrame(rows []string) agentFrame {
+func readCodexFrame(rows []string, bottomBlank bool) agentFrame {
 	last := strings.TrimSpace(rows[len(rows)-1])
 	switch last {
 	case "enter continue · esc skip":
 		return agentFrame{dialog: true, dialogName: "update picker"}
-	case "enter continue · esc back":
+	case "enter continue · esc back", "enter continue · esc back · ⌃c quit":
 		return agentFrame{dialog: true, dialogName: agentFolderTrust}
 	case "Press enter to confirm or esc to cancel":
 		return agentFrame{dialog: true, dialogName: "command approval"}
 	case "? / esc close":
 		return agentFrame{dialog: true, dialogName: "shortcuts"}
 	}
-	if codexTrustShown(rows) {
+	i, end := codexComposer(rows, bottomBlank)
+	if codexTrustShown(rows, i) {
 		return agentFrame{dialog: true, dialogName: agentFolderTrust}
 	}
-	// Find the model/context footer and the nearest prompt above it. The
-	// transcript also uses ›, so a glyph alone cannot open the input path.
-	footer := codexFooterRow(rows)
-	if footer < 0 {
+	if i < 0 {
 		return agentFrame{}
 	}
-	for i := footer - 1; i >= 0; i-- {
-		row := strings.TrimRight(stripBraille(rows[i]), " ")
-		if !strings.HasPrefix(row, "›") {
-			continue
-		}
-		box := []string{strings.TrimSpace(strings.TrimPrefix(row, "›"))}
-		for _, line := range rows[i+1 : footer] {
-			box = append(box, strings.TrimSpace(stripBraille(line)))
-		}
-		f := agentFrame{box: true, draftRows: box, draft: strings.TrimSpace(strings.Join(box, " ")), transcript: rows[:i]}
-		if codexHintOnly(box) {
-			f.draft = ""
-		}
-		// Inspect the tail adjacent to this composer. Earlier turns may
-		// quote exactly the same progress or queue text.
-		j := i - 1
-		for j >= 0 && (strings.TrimSpace(stripBraille(rows[j])) == "" || codexNoticeRow(rows[j])) {
-			j--
-		}
-		if header, items := codexNextToolItems(rows[:j+1]); len(items) > 0 {
-			f.busy, f.nextTool = true, true
-			f.queued, f.native = items, len(items)
-			f.transcript = rows[:header]
-			return f
-		}
-		if j >= 0 && (strings.Contains(rows[j], "edit last queued message") || strings.HasPrefix(strings.TrimSpace(rows[j]), "↳ ")) {
-			for ; j >= 0; j-- {
-				line := strings.TrimSpace(rows[j])
-				if line == "• Queued follow-up inputs" {
-					f.busy = true
-					f.transcript = rows[:j]
-					f.queued = rows[j+1 : i]
-					j--
-					break
-				}
-				if !strings.HasPrefix(rows[j], " ") && !strings.HasPrefix(line, "↳ ") {
-					break
-				}
-				if strings.HasPrefix(line, "↳ ") {
-					f.native++
-				}
-			}
-			// A clipped queue is still evidence of work.
-			f.busy = true
-		}
-		for j >= 0 && strings.TrimSpace(stripBraille(rows[j])) == "" {
-			j--
-		}
-		// A narrow pane wraps the active status across several rows.
-		for ; j >= 0; j-- {
-			line := strings.TrimSpace(rows[j])
-			if line == "" {
-				break
-			}
-			progress := strings.ToLower(line)
-			if codexWorkingRow(normalizeCodexRow(line)) || strings.Contains(progress, " • esc to interrupt)") {
-				f.busy = true
-				break
-			}
-			if !strings.HasPrefix(rows[j], " ") {
-				break
-			}
-		}
+	row := strings.TrimPrefix(stripBraille(rows[i]), codexComposerPrefix)
+	row, scrolled := strings.CutSuffix(row, "↑")
+	box := []string{strings.TrimSpace(row)}
+	for _, line := range rows[i+1 : end] {
+		box = append(box, strings.TrimSpace(stripBraille(line)))
+	}
+	f := agentFrame{box: true, draftRows: box, draft: strings.TrimSpace(strings.Join(box, " ")), transcript: rows[:i], codexScrolled: scrolled}
+	if !scrolled && codexHintOnly(box) {
+		f.draft = ""
+	}
+	if scrolled && f.draft == "" {
+		return agentFrame{}
+	}
+	// Inspect the tail adjacent to this composer. Earlier turns may
+	// quote exactly the same progress or queue text.
+	j := i - 1
+	if j >= 0 && agyRule(rows[j]) {
+		j--
+	}
+	for j >= 0 && (strings.TrimSpace(stripBraille(rows[j])) == "" || codexNoticeRow(rows[j])) {
+		j--
+	}
+	if header, items := codexNextToolItems(rows[:j+1]); len(items) > 0 {
+		f.busy, f.nextTool = true, true
+		f.queued, f.native = items, len(items)
+		f.transcript = rows[:header]
 		return f
 	}
-	return agentFrame{}
+	// A narrow shelf can end on an indented continuation of the
+	// last queue item, with the edit shortcut cut off entirely.
+	tail := j
+	for tail >= 0 && strings.HasPrefix(rows[tail], "    ") && strings.TrimSpace(rows[tail]) != "" && !strings.Contains(rows[tail], "edit last queued message") {
+		tail--
+	}
+	if tail >= 0 && (strings.Contains(rows[tail], "edit last queued message") || strings.HasPrefix(strings.TrimSpace(rows[tail]), "↳ ")) {
+		for ; j >= 0; j-- {
+			line := strings.TrimSpace(rows[j])
+			if line == "• Queued follow-up inputs" {
+				f.busy = true
+				f.transcript = rows[:j]
+				f.queued = rows[j+1 : i]
+				j--
+				break
+			}
+			if !strings.HasPrefix(rows[j], " ") && !strings.HasPrefix(line, "↳ ") {
+				break
+			}
+			if strings.HasPrefix(line, "↳ ") {
+				f.native++
+			}
+		}
+		// A clipped queue is still evidence of work.
+		f.busy = true
+	}
+	for j >= 0 && strings.TrimSpace(stripBraille(rows[j])) == "" {
+		j--
+	}
+	// A narrow pane wraps the active status across several rows.
+	for ; j >= 0; j-- {
+		line := strings.TrimSpace(rows[j])
+		if line == "" {
+			break
+		}
+		progress := strings.ToLower(line)
+		if codexWorkingRow(normalizeCodexRow(line)) || strings.Contains(progress, " • esc to interrupt)") ||
+			strings.HasPrefix(progress, "• server is busy, reconnecting ") || strings.HasPrefix(progress, "◦ server is busy, reconnecting ") {
+			f.busy = true
+			break
+		}
+		if !strings.HasPrefix(rows[j], " ") {
+			break
+		}
+	}
+	return f
 }
 
 // codexNextToolItems reads only the shelf immediately above the composer.

@@ -1,0 +1,13 @@
+• Working (1m 58s • esc to interrupt)
+
+
+› check the results for case 0 ag
+  check the results for case 1
+  check the results for case 2 aga
+  check the results for case 3 again
+  check the results for case 4 aga
+  check the results for case 5 ag
+  check the results for c
+
+  main · GPT-6.3-Astra xhigh · Conte…
+  tab to queue message

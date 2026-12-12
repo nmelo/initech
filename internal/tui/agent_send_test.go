@@ -232,6 +232,23 @@ func TestAgentSendCapturedStates(t *testing.T) {
 		// to exit"), a state pm ruled not read; the bound ends what it holds.
 		"unreadable": {"north-agy2-0946", "north-agy3-0946", "north-agy4-0946", "north-agy1-w33-ctrlc"},
 	}
+	// Codex 0.177.3 draws rules or blank padding around its composer.
+	for _, shape := range []string{"standard-120", "standard-60", "custom-120", "custom-60", "custom-34"} {
+		base := "codex-0177-" + shape
+		expected["idle"] = append(expected["idle"], base+"-idle")
+		expected["draft"] = append(expected["draft"], base+"-idle-draft")
+		expected["busy"] = append(expected["busy"], base+"-working", base+"-working-draft")
+	}
+	for _, width := range []string{"120", "80", "40"} {
+		base := "codex-0177-custom-" + width
+		expected["idle"] = append(expected["idle"], base+"-idle-padded")
+		expected["busy"] = append(expected["busy"], base+"-working-padded")
+	}
+	expected["busy"] = append(expected["busy"], "codex-0177-custom-40-draft", "codex-0177-custom-40-after")
+	expected["busy"] = append(expected["busy"], "codex-0177-clipped", "codex-0177-hint-only",
+		"codex-0177-scroll-1", "codex-0177-scroll-2", "codex-0177-scroll-3", "codex-0177-scroll-4",
+		"codex-0177-scroll-6", "codex-0177-scroll-7")
+	expected["draft"] = append(expected["draft"], "codex-0177-scroll-5")
 	files, err := filepath.Glob("testdata/agent_send/*.txt")
 	if err != nil {
 		t.Fatal(err)
