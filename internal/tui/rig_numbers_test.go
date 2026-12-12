@@ -213,6 +213,12 @@ func TestRigNumbers_TheBoardCarriesTheLineAsItsLastRow(t *testing.T) {
 		f := &fakeRig{red: 1}
 		useFakeRig(t, f)
 		tui, s := effortTUI(t)
+		defer s.Fini()
+		// The fixture drains one emulator per pane. Closing the writers
+		// lets all four readers exit before the synctest bubble ends.
+		for _, pane := range tui.panes {
+			defer pane.(*Pane).emu.Close()
+		}
 		tui.windowID = WindowOne
 		tui.project = rigProject(t, "")
 		now := time.Now()
