@@ -14,13 +14,25 @@ func BackgroundSessionNotice(agentType string, command []string) string {
 // sendStartupNotice covers both immediate and staggered starts. A pane
 // that stays parked has no launch command running on this start.
 func (t *TUI) sendStartupNotice(agents []PaneConfig, plan []spawnMode) {
+	// Super can follow the first qualifying launch in the plan. Sending
+	// even an advisory would wake a pane that should stay parked.
+	var note string
+	superParked := false
 	for i, agent := range agents {
 		if plan[i] == spawnParked {
-			continue
-		}
-		if note := BackgroundSessionNotice(agent.AgentType, agent.Command); note != "" {
-			t.sendInitechLine(note)
-			return
+			if agent.Name == superPaneName {
+				superParked = true
+			}
+		} else if note == "" {
+			note = BackgroundSessionNotice(agent.AgentType, agent.Command)
 		}
 	}
+	if note == "" {
+		return
+	}
+	if superParked {
+		LogInfo("initech-line", "super parked at startup", "line", note)
+		return
+	}
+	t.sendInitechLine(note)
 }

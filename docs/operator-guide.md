@@ -30,7 +30,7 @@ Run `initech` (no subcommand) from your project root. The TUI starts agents in b
 
 If you move a Claude session to the background, it can keep running through `initech down`. Claude's `--continue` skips sessions still running there, so the pane can open empty. Initech leaves Claude's background service alone by design and cannot tell which sessions are running there.
 
-When the rig starts at least one Claude Code pane with `--continue`, Initech sends the local `super` one message through the usual send path.
+When the rig starts at least one Claude Code pane with `--continue`, Initech sends the local `super` one message through the usual send path. If `super` is set to stay parked at startup, Initech records the note once in `.initech/initech.log` and leaves `super` parked.
 
 > [from initech] note: a Claude pane whose session was moved to the background starts empty; its work stays in that background session
 
