@@ -43,13 +43,18 @@ import (
 // release notes promised to respect.
 const notifChannelSettingKey = "preferredNotifChannel"
 
-// notifChannelSettings is the JSON blob injected via --settings. The channel
-// is pinnedTermProgram, not a second "ghostty" literal: the channel and the
-// pinned terminal identity are the same claim about the PTY initech hands the
-// agent, and a literal here could drift from pane_env.go without anything
-// failing.
+// The probe uses the channel alone. A Claude pane can also carry the
+// operator's explicit fullscreen choice in this one --settings argument.
 func notifChannelSettings() string {
-	blob, err := json.Marshal(map[string]string{notifChannelSettingKey: pinnedTermProgram})
+	return claudeLaunchSettings(false)
+}
+
+func claudeLaunchSettings(fullscreen bool) string {
+	settings := map[string]string{notifChannelSettingKey: pinnedTermProgram}
+	if fullscreen {
+		settings["tui"] = "fullscreen"
+	}
+	blob, err := json.Marshal(settings)
 	if err != nil {
 		return ""
 	}
@@ -81,10 +86,18 @@ func NotifChannelArgs(workDir string, existingArgs []string) []string {
 	if hasSettingsFlag(existingArgs) {
 		return nil
 	}
-	if operatorSetNotifChannel(workDir) {
+	set, fullscreen := operatorClaudeSettings(workDir)
+	if set {
 		return nil
 	}
-	blob := notifChannelSettings()
+	// A launch that limits its settings sources may exclude the user file.
+	for _, arg := range existingArgs {
+		if arg == "--bare" || arg == "--setting-sources" || strings.HasPrefix(arg, "--setting-sources=") {
+			fullscreen = false
+			break
+		}
+	}
+	blob := claudeLaunchSettings(fullscreen)
 	if blob == "" {
 		return nil
 	}
@@ -102,8 +115,8 @@ func hasSettingsFlag(args []string) bool {
 	return false
 }
 
-// operatorSetNotifChannel reports whether an explicit preferredNotifChannel
-// exists anywhere in the operator's own Claude settings resolution.
+// operatorClaudeSettings checks for a notification channel and collects
+// explicit display modes during the same read.
 //
 // It checks every tier Claude resolves, not one file: the managed/policy
 // files, the user file, the server-managed cache, and every project and local
@@ -118,23 +131,28 @@ func hasSettingsFlag(args []string) bool {
 // probably dead anyway -- the status quo. Wrongly believing none exists
 // overrides a deliberate user preference, which is the one outcome the
 // operator decision forbids.
-func operatorSetNotifChannel(workDir string) bool {
+func operatorClaudeSettings(workDir string) (channelSet, fullscreen bool) {
 	paths, ok := notifSettingsPaths(workDir, runtime.GOOS)
 	if !ok {
-		// The user tier could not be located at all, so absence cannot be
-		// verified. Same asymmetry as an unreadable file: decline to inject.
-		return true
+		return true, false
 	}
+	dir, _ := userConfigDir(runtime.GOOS)
+	userFile := filepath.Join(dir, "settings.json")
+	var conflict bool
 	for _, p := range paths {
-		set, err := settingsFileSetsNotifChannel(p)
-		if err != nil {
-			return true // fail closed
+		set, mode, err := readClaudeSettings(p)
+		if err != nil || set {
+			return true, false
 		}
-		if set {
-			return true
+		// Only carry a user preference. Never promote a project setting
+		// to the command line or override a different mode at another tier.
+		if p == userFile {
+			fullscreen = mode == "fullscreen"
+		} else if mode != "" && mode != "fullscreen" {
+			conflict = true
 		}
 	}
-	return false
+	return false, fullscreen && !conflict
 }
 
 // homeEnvVar is the environment variable that names the home directory on the
@@ -245,26 +263,20 @@ func notifSettingsPaths(workDir, goos string) ([]string, bool) {
 	return paths, true
 }
 
-// settingsFileSetsNotifChannel reports whether one settings file sets a
-// non-empty preferredNotifChannel. A missing file is not an error and is not
-// a value; anything present but unreadable or unparseable IS an error, so the
-// caller can fail closed rather than treat a broken file as consent.
-func settingsFileSetsNotifChannel(path string) (bool, error) {
+// Missing files contribute no settings. Other errors stop the injection.
+func readClaudeSettings(path string) (channelSet bool, mode string, err error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return false, nil
+			return false, "", nil
 		}
-		return false, err
+		return false, "", err
 	}
 	var parsed map[string]any
 	if err := json.Unmarshal(data, &parsed); err != nil {
-		return false, err
+		return false, "", err
 	}
-	v, ok := parsed[notifChannelSettingKey]
-	if !ok {
-		return false, nil
-	}
-	s, ok := v.(string)
-	return ok && strings.TrimSpace(s) != "", nil
+	channel, _ := parsed[notifChannelSettingKey].(string)
+	mode, _ = parsed["tui"].(string)
+	return strings.TrimSpace(channel) != "", mode, nil
 }
