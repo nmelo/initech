@@ -1156,6 +1156,12 @@ func (p *Pane) ForwardWheel(lx, ly int, up bool, mods tcell.ModMask) {
 	p.ForwardMouse(uv.MouseWheelEvent{X: emuX, Y: emuY, Button: button, Mod: uvKeyMods(mods)})
 }
 
+// viewportRows is the number of agent rows visible above the list strip.
+func (p *Pane) viewportRows() int {
+	cols, rows := p.region.TerminalSize()
+	return p.stripRows(rows, cols)
+}
+
 // maxScrollOffset returns the largest meaningful scrollOffset. Beyond this
 // value the view window would extend past the top of the virtual buffer
 // (scrollback + screen). The formula is scrollbackLen + emuHeight - termRows.
@@ -1172,7 +1178,7 @@ func (p *Pane) maxScrollOffset() int {
 func (p *Pane) maxScrollOffsetOn(e *vt.Emulator) int {
 	termRows := e.Height()
 	if p.region.H > 0 {
-		_, termRows = p.region.TerminalSize()
+		termRows = p.viewportRows()
 	}
 	max := maxScrollOffsetFor(e, termRows)
 	p.lastMaxScroll = max
@@ -1207,17 +1213,18 @@ func (p *Pane) applyScrollAnchorOn(e *vt.Emulator) {
 //
 // Usage: emuRow = startRow + (screenRow - renderOffset)
 func (p *Pane) contentOffset() (startRow, renderOffset int) {
-	if p.withScreen(func(e *vt.Emulator) { startRow, renderOffset = p.contentOffsetOn(e) }) {
+	termRows := p.viewportRows()
+	if p.withScreen(func(e *vt.Emulator) { startRow, renderOffset = p.contentOffsetOn(e, termRows) }) {
 		return startRow, renderOffset
 	}
 	return p.lastStartRow, p.lastRenderOffset
 }
 
 // contentOffsetOn is contentOffset inside a withScreen region (ini-psjt).
-// Remembers its answer for the non-blocking wrapper's fallback.
-func (p *Pane) contentOffsetOn(e *vt.Emulator) (startRow, renderOffset int) {
+// Anchor to the rows the renderer can draw above the strip. Using the full
+// tile here clips the bottom of a scrolling terminal, including the prompt.
+func (p *Pane) contentOffsetOn(e *vt.Emulator, termRows int) (startRow, renderOffset int) {
 	defer func() { p.lastStartRow, p.lastRenderOffset = startRow, renderOffset }()
-	_, termRows := p.region.TerminalSize()
 	if p.scrollOffset > 0 {
 		return scrollbackViewTop(e, termRows, p.scrollOffset), 0
 	}
