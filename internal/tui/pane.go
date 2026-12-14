@@ -530,12 +530,17 @@ func (r Region) TerminalSize() (cols, rows int) {
 	return
 }
 
-// shortTileTerminalRows gives a child enough room to draw its composer
-// even when its entire tile fits in a single row.
-const shortTileTerminalRows = 40
+// At 49 columns a 600-character paste left Claude's box cut off at nine
+// rows and submitted at ten. Keep sizing separate from the send guard:
+// shortPaneRows is about reading a terminal that is already small.
+const (
+	minTileRows           = 10
+	shortTileTerminalRows = 40
+	offscreenCols         = 80
+)
 
 func exactTerminalRows(rows int) int {
-	if rows < shortPaneRows {
+	if rows < minTileRows {
 		return shortTileTerminalRows
 	}
 	return rows
@@ -946,7 +951,7 @@ func (p *Pane) ResizeExact(rows, cols int) {
 // that needs to react to a mode that just changed (see
 // checkAltScreenTransition).
 //
-// Below six visible rows both modes use the same 40-row terminal. Otherwise:
+// Below minTileRows both modes use the same 40-row terminal. Otherwise:
 //
 //   - Normal (non-alt-screen) child: inflate to effectiveEmuRows(rows) -- a
 //     TALLER virtual screen so a live region (an AskUserQuestion modal, an
@@ -984,9 +989,14 @@ func (p *Pane) resizeUnder(e *vt.Emulator, rows, cols int) {
 	// window asked (D8), so the agent never draws under it.
 	rows = p.stripRows(rows, cols)
 	emuRows := exactTerminalRows(rows)
-	if rows >= shortPaneRows && !e.IsAltScreen() {
+	if rows >= minTileRows && !e.IsAltScreen() {
 		emuRows = effectiveEmuRows(rows)
 	}
+	p.resizeTerminal(e, emuRows, cols)
+}
+
+// resizeTerminal applies the final dimensions under both resize locks.
+func (p *Pane) resizeTerminal(e *vt.Emulator, emuRows, cols int) {
 	if ptmx := p.ptyHandle(); ptmx != nil {
 		ptmx.Resize(cols, emuRows)
 	}
@@ -1004,7 +1014,17 @@ func (p *Pane) resizeUnder(e *vt.Emulator, rows, cols int) {
 // then the pane keeps drawing its last frame; a wedged pane would not have
 // repainted into the new size anyway.
 func (p *Pane) resizeFromMainLoop(rows, cols int) {
-	if p.withScreenWrite(func(e *vt.Emulator) { p.resizeUnder(e, rows, cols) }) {
+	// A zero viewport means this window owns the pane but has no tile
+	// for it. No strip or buffer-mode transition can consume its rows.
+	if p.withScreenWrite(func(e *vt.Emulator) {
+		if rows == 0 && cols == 0 {
+			p.modeRows.Store(0)
+			p.noteRequest(0, 0, true)
+			p.resizeTerminal(e, shortTileTerminalRows, offscreenCols)
+			return
+		}
+		p.resizeUnder(e, rows, cols)
+	}) {
 		p.pendingResize = nil
 		return
 	}

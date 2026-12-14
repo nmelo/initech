@@ -23,9 +23,8 @@ const stripMinText = 10
 // item line.
 const stripPad = 1
 
-// stripAgentFloor is the rows the agent always keeps, the height a send needs
-// (D4). It matches shortPaneRows, so a strip never pushes a pane into the
-// short-tile terminal.
+// stripAgentFloor is the number of visible rows the strip leaves the
+// agent (D4). The terminal behind those rows can be taller.
 const stripAgentFloor = 6
 
 // stripLine is one row of the strip: mark says it starts an item (or the

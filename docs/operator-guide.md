@@ -147,7 +147,7 @@ PM sets an evidence tier on each bead when grooming it. It decides how much of t
 
 Keys always go to the highlighted pane, in every layout: whatever you type, paste or press Enter on lands in the pane drawn as focused, never in one you cannot see. A grid smaller than the fleet shows the first panes, and the focus moves to one of them; Option+arrows step through the panes on screen. When live mode moves the focused agent off screen, the focus moves to a pane that is drawn. Scrolling over a pane focuses it and highlights it at once.
 
-An agent tile with fewer than six content rows shows the last rows of a 40-row terminal at the tile’s width. The agent, sends and `initech peek` use that full terminal, including while the tile is hidden. Scrolling and text selection use the rows visible in the tile.
+When fewer than ten content rows remain after the list strip, the tile shows the bottom of a 40-row terminal at the tile’s width. Scrolling and text selection follow those visible rows. An agent with no tile runs at 80 columns by 40 rows, including when a message wakes it. Showing it again restores its tile width. Sends and `initech peek` read the full terminal in either case.
 
 `initech add <name>` reports a short tile in one line, for example `Added eng12: a 1-row tile; its terminal is 40 rows.` If the layout has no visible slot for the new seat, the line says `no visible tile` and gives its terminal height.
 
@@ -889,7 +889,7 @@ Recovery: `initech send <agent> "You were working on <bead-id>. Run bd show <bea
   could not be read, for example after Enter. Check the pane before sending again.
 - `not delivered to <agent>: <agent> is <n> rows tall, too short to confirm a long message; widen or raise
   it, or send at most <w> characters on one line (a longer text: write it to a file and send its path)`
-  (exit 1): short tiles accept long sends because the agent runs in a 40-row terminal. This refusal applies if the terminal itself is under 6 rows. At that height Claude Code draws
+  (exit 1) applies if the terminal itself is under 6 rows. A tile with fewer than ten content rows normally has a 40-row terminal. At that height Claude Code draws
   no row of a box that holds a long text, so a message longer than one box row (the pane's width less 4
   characters, on one line) is refused before anything is typed; a message nobody waits on, such as held
   mail, tells its sender the same. A message that fits one box row types as before. The notice never goes into the agent that did

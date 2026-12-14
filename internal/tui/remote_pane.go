@@ -756,7 +756,8 @@ func (rp *RemotePane) viewTop(e *vt.Emulator, rows int) int {
 	if rp.scroll.offset > 0 {
 		return scrollbackViewTop(e, rows, rp.scroll.offset)
 	}
-	if _, tileRows := rp.region.TerminalSize(); tileRows < shortPaneRows {
+	// The viewer draws one more row than TerminalSize (no activity bar).
+	if rows <= minTileRows {
 		return max(0, liveViewEnd(e, rows)-rows)
 	}
 	return e.Height() - rows

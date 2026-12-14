@@ -436,21 +436,11 @@ func (t *TUI) addPaneWithDetail(name string) (string, error) {
 	// Inject runtime env vars the TUI manages.
 	cfg.Env = append(cfg.Env, agentIdentityEnv(name, t.sockPath)...)
 
-	// A live/focus layout can omit the new seat entirely. Give it a
-	// usable terminal from its first instruction, even without a viewport.
-	cols := 80
-	if t.screen != nil {
-		w, _ := t.screen.Size()
-		if w/2 >= 10 {
-			cols = w / 2
-		}
-	}
-
 	if err := t.admitAgent(nil, name, "add"); err != nil {
 		return "", err
 	}
 	// Create the pane off-main (may fork/exec).
-	p, err := t.spawnPane(cfg, shortTileTerminalRows, cols)
+	p, err := t.spawnPane(cfg, shortTileTerminalRows, offscreenCols)
 	if err != nil {
 		LogError("pane", "hot-add launch failed", "name", name, "err", err)
 		return "", fmt.Errorf("create pane %q: %w", name, err)
@@ -510,7 +500,7 @@ func (t *TUI) insertPane(p PaneView) {
 // successful. With no assigned tile the child keeps its initial full size.
 func (p *Pane) addTileDetail() (string, error) {
 	cols, rows := p.region.TerminalSize()
-	if rows >= shortPaneRows {
+	if p.stripRows(rows, cols) >= minTileRows {
 		return "", nil
 	}
 	terminal := p.ptyHandle()
@@ -522,7 +512,11 @@ func (p *Pane) addTileDetail() (string, error) {
 		return "", fmt.Errorf("read terminal size for %s: %w", p.name, err)
 	}
 	placed := p.region.W > 0 && p.region.H > 0
-	if height != shortTileTerminalRows || width < 1 || (placed && width != effectiveEmuCols(cols)) {
+	wantWidth := offscreenCols
+	if placed {
+		wantWidth = effectiveEmuCols(cols)
+	}
+	if height != shortTileTerminalRows || width != wantWidth {
 		return "", fmt.Errorf("could not size the terminal for %s: got %dx%d", p.name, width, height)
 	}
 	if !placed {

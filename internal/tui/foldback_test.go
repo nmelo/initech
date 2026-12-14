@@ -400,9 +400,14 @@ func TestApplyLayout_ExcludesPanesOwnedByAConnectedWindow(t *testing.T) {
 	tui.liveness = newWindowLivenessTracker()
 	tui.layoutState.GroupOf = map[string]string{"super": "core", "eng1": "eng"}
 
-	// window-2 attached: window 1 must not render eng1.
+	// Window 2 owns this terminal even though window 1 has no tile for it.
 	tui.windowSrv = fakeWindowServerWith("window-2")
+	p := tui.findPaneByName("eng1").(*Pane)
+	p.ResizeExact(24, 73)
 	tui.applyLayout()
+	if c, r := p.emuSize(); c != 73 || r != 24 {
+		t.Fatalf("window 1 changed the viewer's terminal to %dx%d", c, r)
+	}
 	if planHasPane(tui, "eng1") {
 		t.Error("applyLayout included a pane owned by a CONNECTED window-2; the real render path is not consulting the assignment predicate")
 	}

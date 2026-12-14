@@ -700,7 +700,8 @@ func (t *TUI) applyLayout() {
 	t.noticeWindowTransitions()
 	t.broadcastAgentStatusChanges()
 
-	t.plan = shiftPlan(computeLayout(t.layoutState, t.visiblePanesForWindow(), w, paneH), top)
+	owned := t.visiblePanesForWindow()
+	t.plan = shiftPlan(computeLayout(t.layoutState, owned, w, paneH), top)
 	t.planTop = top
 	LogInfo("applyLayout", "layout applied", "panes", len(t.plan.Panes), "w", w, "h", paneH)
 
@@ -733,6 +734,21 @@ func (t *TUI) applyLayout() {
 	// Resize panes whose regions changed (skip if no screen, e.g. in tests).
 	if t.screen == nil {
 		return
+	}
+	// Only this window's seats can lose a tile here. An attached viewer
+	// owns its own sizes. Clearing the region also forces a resize if the
+	// seat later returns to exactly its former rectangle.
+	drawn := make(map[*Pane]bool, len(t.plan.Panes))
+	for _, pr := range t.plan.Panes {
+		if p, ok := pr.Pane.(*Pane); ok {
+			drawn[p] = true
+		}
+	}
+	for _, pane := range owned {
+		if p, ok := pane.(*Pane); ok && !drawn[p] && (p.region != (Region{}) || p.reqRows.Load() != 0) {
+			p.region = Region{}
+			p.resizeFromMainLoop(0, 0)
+		}
 	}
 	for i, pr := range t.plan.Panes {
 		old := pr.Pane.GetRegion()
@@ -1232,16 +1248,6 @@ func Run(cfg Config) error {
 		LogInfo("ipc", "secondary window: not serving project IPC")
 	}
 
-	// Compute initial regions for pane creation. Reserve 2 rows below panes
-	// (spacer + tip line), matching what applyLayout will compute.
-	paneInitH := initH - 2
-	if paneInitH < 1 {
-		paneInitH = 1
-	}
-	ls := t.layoutState
-	regions := gridRegions(ls.GridCols, ls.GridRows, len(cfg.Agents),
-		initW, paneInitH, ls.ColWeights, ls.RowWeights)
-
 	// The rig's pane key loads before the first pane's environment is built,
 	// so every pane gets its INITECH_PANE_KEY (ini-x8qm). A viewer owns no
 	// panes and keeps none.
@@ -1308,8 +1314,9 @@ func Run(cfg Config) error {
 	}
 	var staggered []*Pane
 	for i, acfg := range cfg.Agents {
-		r := regions[i%len(regions)]
-		cols, rows := r.TerminalSize()
+		// Until the first real plan, no agent has a tile. A provisional
+		// grid cell can otherwise survive indefinitely on a parked pane.
+		cols, rows := offscreenCols, shortTileTerminalRows
 		var p *Pane
 		refused := ""
 		if plan[i] == spawnLive {
@@ -1333,8 +1340,6 @@ func Run(cfg Config) error {
 		if refused != "" {
 			p.setCeilingNote(refused)
 		}
-		p.region = r
-		p.modeRows.Store(int32(rows))
 		p.eventCh = t.agentEvents
 		t.wireSuspendResume(p)
 		p.safeGo = t.safeGo

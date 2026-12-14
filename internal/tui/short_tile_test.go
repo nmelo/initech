@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -34,12 +35,18 @@ func TestShortTilePTYAtSpawnAndResize(t *testing.T) {
 	p.Resize(5, 54)
 	check("resize", 54, 40)
 	p.Resize(6, 55)
-	check("six rows, normal buffer", 55, 18)
+	check("six rows, normal buffer", 55, 40)
 	p.emu.Write([]byte("\x1b[?1049h"))
 	p.Resize(1, 56)
 	check("fullscreen", 56, 40)
 	p.Resize(6, 57)
-	check("six rows, fullscreen", 57, 6)
+	check("six rows, fullscreen", 57, 40)
+	p.Resize(9, 53)
+	check("crowded fullscreen", 53, 40)
+	p.Resize(10, 54)
+	check("regular fullscreen", 54, 10)
+	p.ResizeExact(7, 21)
+	check("crowded headless owner", 21, 40)
 	p.ResizeExact(1, 58)
 	check("headless owner", 58, 40)
 }
@@ -63,7 +70,7 @@ func TestShortTileHiddenWakeKeepsTerminalWidthAndHeight(t *testing.T) {
 }
 
 func TestShortTileShowsAndCopiesTheLastDrawnRow(t *testing.T) {
-	for _, outer := range []int{1, 2, 3} {
+	for _, outer := range []int{1, 2, 3, 8, 9} {
 		for _, fullscreen := range []bool{false, true} {
 			p := newAltScreenTestPane(47, 40)
 			p.visible = true
@@ -72,11 +79,11 @@ func TestShortTileShowsAndCopiesTheLastDrawnRow(t *testing.T) {
 				p.emu.Write([]byte("\x1b[?1049h"))
 			}
 			p.emu.Write([]byte("history\x1b[39;1Hprompt\x1b[40;1Hstatus"))
-			ui, screen := simTUI(t, 47, 8, p)
+			ui, screen := simTUI(t, 47, 12, p)
 			p.Render(screen, false, false, 1, Selection{})
 			y := 0
-			if outer == 3 {
-				y++
+			if outer >= 3 {
+				y = outer - 2
 			}
 			screen.Show()
 			if got := screenRows(t, screen)[y]; got != "status" {
@@ -138,7 +145,7 @@ func TestShortTileAddReportsPlacedAndUnplacedSeats(t *testing.T) {
 			t.Errorf("%v add: %+v", mode, resp)
 		}
 		c, r := ptySize(t, p.(*Pane))
-		if r != 40 || c <= 1 {
+		if r != 40 || c <= 1 || (mode == LayoutFocus && c != 80) {
 			t.Errorf("%v added PTY: %dx%d", mode, c, r)
 		}
 	}
@@ -331,5 +338,145 @@ func TestShortTileViewerReassertsItsSizeOnWake(t *testing.T) {
 	}
 	if rp.emu.Width() != 53 || rp.emu.Height() != 40 || rp.pendingRows != 1 || rp.pendingCols != 53 {
 		t.Fatalf("viewer draws %dx%d and requests %dx%d", rp.emu.Width(), rp.emu.Height(), rp.pendingCols, rp.pendingRows)
+	}
+}
+
+func TestShortTileOffscreenAndBack(t *testing.T) {
+	p := NewParkedPane(PaneConfig{Name: "seat"}, 6, 49)
+	ui, _ := simTUI(t, 49, 10, p)
+	check := func(stage string, w int) {
+		t.Helper()
+		if c, r := p.emuSize(); c != w || r != 40 {
+			t.Errorf("%s: got %dx%d, want %dx40", stage, c, r, w)
+		}
+	}
+	ui.applyLayout()
+	check("drawn", 49)
+	ui.layoutState.Hidden = map[string]bool{"seat": true}
+	p.setStrip([]string{"one item"})
+	ui.applyLayout()
+	if len(ui.plan.Panes) != 0 {
+		t.Fatal("a hidden pane took a grid slot")
+	}
+	check("hidden", 80)
+	p.emu.Write([]byte("\x1b[?1049h"))
+	p.checkAltScreenTransition()
+	check("hidden fullscreen", 80)
+	p.emu.Write([]byte("\x1b[?1049l"))
+	p.checkAltScreenTransition()
+	check("hidden inline", 80)
+	if rows, _, _ := p.stripRequest(); rows != 0 {
+		t.Errorf("hidden pane still reserves a strip in %d rows", rows)
+	}
+	delete(ui.layoutState.Hidden, "seat")
+	ui.applyLayout()
+	check("same tile after showing", 49)
+}
+
+func TestShortTileCrowdedSend(t *testing.T) {
+	for _, rows := range []int{6, 7} {
+		t.Run("claude", func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				body := strings.Repeat("work item ", 60)
+				f := &pkinFake{body: body, after: "❯ ", takes: func(int) bool { return true }}
+				p, _ := pkinSendRigSized(t, f, 49, 40)
+				p.ResizeExact(rows, 49)
+				f.paint("❯ ")
+				app := &TUI{panes: []PaneView{p}}
+				v := v69Send(t, app, p.name, body, true)
+				if v.Delivery != DeliveryDelivered || f.enters.Load() != 1 {
+					t.Fatalf("%d visible rows: %+v, %d Enters", rows, v, f.enters.Load())
+				}
+			})
+		})
+		for _, tc := range []struct {
+			family, prefix, glyph string
+			cols                  int
+		}{
+			{"codex", "local-codex-0170-w40-", "› ", 40},
+			{"generic", "local-agy-1512-w33-", "> ", 33},
+			{"opencode", "local-opencode-w47-", "", 47},
+		} {
+			t.Run(tc.family, func(t *testing.T) {
+				sendBubble(t, func(t *testing.T) {
+					idle := agentCapture(t, tc.prefix+"idle")
+					app, p, f, _ := narrowRig(t, tc.family, idle, tc.cols)
+					p.ResizeExact(rows, tc.cols)
+					f.paint(idle)
+					body := "fix tests"
+					if tc.family == "opencode" {
+						body = "[from agent] a short test line, typed and not sent"
+						f.shows = agentCapture(t, tc.prefix+"short")
+						f.after = agentCapture(t, tc.prefix+"working")
+						f.key = func(key string) {
+							if key == body {
+								f.paint(f.shows)
+							}
+						}
+					} else {
+						f.shows = agentCapture(t, tc.prefix+"draft")
+						f.after = tc.glyph + body + "\n\n" + idle
+					}
+					v := v69Send(t, app, p.name, body, true)
+					if c, r := p.emuSize(); c != tc.cols || r != 40 || v.Delivery != DeliveryDelivered || f.enters.Load() != 1 {
+						t.Fatalf("%d visible rows, %dx%d: %+v, %d Enters", rows, c, r, v, f.enters.Load())
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestShortTileEnter(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		const body = "one withheld message"
+		for _, draft := range []string{"", body + " edited", body} {
+			p, child, _, _ := withheldKeyRig(t, body)
+			p.ResizeExact(6, 80)
+			rule := strings.Repeat("─", 80)
+			// A fullscreen program clips at the bottom instead of scrolling
+			// its own lower border into view.
+			rows := []string{"✻ Done.", "", "", "", rule, "❯ " + draft, rule, "  ⏵⏵ bypass permissions on", ""}
+			_, h := p.emuSize()
+			lvxwPaint(p, rows[:min(len(rows), h)])
+			v := keystrokePane(p, "enter", lzbuSuper)
+			synctest.Wait()
+			want, enters := DeliveryNotDelivered, int32(0)
+			if draft == body {
+				want, enters = DeliveryDelivered, 1
+			}
+			if v.Outcome != want || child.enters.Load() != enters {
+				t.Fatalf("draft %q: %+v, %d Enters", draft, v, child.enters.Load())
+			}
+		}
+	})
+}
+
+// A pane that cannot take its resize on hide will never reach Pane.Render.
+func TestShortTileHiddenResizeRetriesWithoutDrawing(t *testing.T) {
+	p := NewParkedPane(PaneConfig{Name: "seat"}, 7, 21)
+	ui, _ := simTUI(t, 49, 10, p)
+	ui.layoutState.Hidden = map[string]bool{"seat": true}
+	// Start with an unchanged outer screen so only the frame retry runs.
+	ui.lastW, ui.lastH = ui.screen.Size()
+	p.pendingResize = &[2]int{}
+	ui.renderFrame()
+	if c, r := p.emuSize(); p.pendingResize != nil || c != 80 || r != 40 {
+		t.Fatalf("pending hidden resize at %dx%d, pending=%v", c, r, p.pendingResize)
+	}
+}
+
+func TestShortTileViewerShowsLastInlineRow(t *testing.T) {
+	rp := NewRemotePane("seat", "peer", nil, nil, 49, 9)
+	rp.region = Region{W: 49, H: 11}
+	if _, h := rp.region.TerminalSize(); h != 9 || rp.emu.Height() != 40 {
+		t.Fatalf("viewer tile %d, terminal %d", h, rp.emu.Height())
+	}
+	rp.emu.Write([]byte(strings.Repeat("older\r\n", 12) + "prompt"))
+	_, s := simTUI(t, 49, 11)
+	rp.Render(s, false, false, 1, Selection{})
+	s.Show()
+	if got := screenRows(t, s)[9]; got != "prompt" {
+		t.Fatalf("last visible row %q, want prompt", got)
 	}
 }
