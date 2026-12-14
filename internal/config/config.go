@@ -280,9 +280,8 @@ type RoleOverride struct {
 
 var envAssignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
-// IsGrokCommand identifies Grok Build by its executable, also when launched
-// through env with leading assignments. Arguments never select a reader.
-func IsGrokCommand(argv []string) bool {
+// commandBase skips env and leading assignments. Arguments never select a reader.
+func commandBase(argv []string) string {
 	if len(argv) > 0 && filepath.Base(argv[0]) == "env" {
 		argv = argv[1:]
 	}
@@ -290,10 +289,21 @@ func IsGrokCommand(argv []string) bool {
 		argv = argv[1:]
 	}
 	if len(argv) == 0 {
-		return false
+		return ""
 	}
-	base := filepath.Base(argv[0])
+	return filepath.Base(argv[0])
+}
+
+// IsGrokCommand identifies Grok Build by its executable, including env launches.
+func IsGrokCommand(argv []string) bool {
+	base := commandBase(argv)
 	return base == "grok" || base == "grok.exe"
+}
+
+// IsOpenCodeCommand identifies OpenCode by its executable, including env launches.
+func IsOpenCodeCommand(argv []string) bool {
+	base := commandBase(argv)
+	return base == "opencode" || base == "opencode.exe"
 }
 
 // NormalizeAgentType returns the effective agent type, defaulting to

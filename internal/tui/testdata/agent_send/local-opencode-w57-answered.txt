@@ -1,0 +1,14 @@
+  ┃
+  ┃  Reply with only BLUE.
+  ┃
+
+     BLUE
+
+     Build · Demo One (US) · 12.3 · tokens/sec
+
+  ┃
+  ┃
+  ┃
+  ┃  Build auto · Demo One (US) Sample Service
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  …xxxxxx…xxxxxxxxxxxxxxxxxxxxxx:xxxx  18.7K (9%) · $0.00
