@@ -39,10 +39,11 @@ func (p *Pane) watchJSONL() {
 // journalTail is where watchJSONL is in the session directory: the file it
 // reads, how far, and whether that file's first read is still to come.
 type journalTail struct {
-	turn    claudeTurn
-	file    string
-	offset  int64
-	started bool // The current file has been read once (its history loaded).
+	beforeCommand claudeTurn // Until the next record, possibly in the next poll.
+	turn          claudeTurn
+	file          string
+	offset        int64
+	started       bool // The current file has been read once (its history loaded).
 }
 
 // journalTick is one poll of watchJSONL: it reads what the newest transcript
@@ -68,7 +69,7 @@ func (p *Pane) journalTick(t *journalTail) {
 		// A fresh conversation can have no file until its first turn.
 		// Losing a file we were reading is not evidence of a fresh start.
 		if p.usesClaudeTurns() && lastFile == "" {
-			t.turn = turnNone
+			t.turn, t.beforeCommand = turnNone, turnUnknown
 			complete = true
 		}
 		return
@@ -80,7 +81,7 @@ func (p *Pane) journalTick(t *journalTail) {
 	if file != lastFile {
 		lastFile = file
 		lastOffset = 0
-		t.turn = turnNone
+		t.turn, t.beforeCommand = turnNone, turnUnknown
 		initialRead = true
 		p.resetSessionUsage() // a new file (/clear, a new session) starts empty
 	}
@@ -93,7 +94,7 @@ func (p *Pane) journalTick(t *journalTail) {
 	size := info.Size()
 	if size < lastOffset {
 		lastOffset = 0
-		t.turn = turnNone
+		t.turn, t.beforeCommand = turnNone, turnUnknown
 		p.resetSessionUsage()
 	}
 	if size == lastOffset {
@@ -107,7 +108,7 @@ func (p *Pane) journalTick(t *journalTail) {
 	complete = newOffset >= size
 	lastOffset = newOffset
 	if p.usesClaudeTurns() {
-		t.turn = t.turn.observe(entries, p.startedAt)
+		t.observeTurn(entries, p.startedAt)
 	}
 
 	if len(entries) > 0 {
@@ -624,12 +625,15 @@ func recentJSONLEntries(path string, sinceOffset int64) ([]JournalEntry, int64) 
 // Extracts type, content, tool name, and exit code from the nested structure.
 func parseJSONLEntry(line string) JournalEntry {
 	var raw struct {
-		Type            string `json:"type"`
-		Subtype         string `json:"subtype"`
-		Timestamp       string `json:"timestamp"`
-		SessionID       string `json:"sessionId"`
-		IsSidechain     bool   `json:"isSidechain"`
-		CompactSummary  bool   `json:"isCompactSummary"`
+		Content         json.RawMessage `json:"content"`
+		IsMeta          bool            `json:"isMeta"`
+		RowSource       string          `json:"rowSource"`
+		Type            string          `json:"type"`
+		Subtype         string          `json:"subtype"`
+		Timestamp       string          `json:"timestamp"`
+		SessionID       string          `json:"sessionId"`
+		IsSidechain     bool            `json:"isSidechain"`
+		CompactSummary  bool            `json:"isCompactSummary"`
 		CompactMetadata struct {
 			Trigger string `json:"trigger"`
 		} `json:"compactMetadata"`
@@ -652,6 +656,14 @@ func parseJSONLEntry(line string) JournalEntry {
 	entry := JournalEntry{Type: raw.Type, SessionID: raw.SessionID, Subtype: raw.Subtype,
 		CompactSummary: raw.CompactSummary, CompactTrigger: raw.CompactMetadata.Trigger,
 		Sidechain: raw.IsSidechain, Model: raw.Message.Model, Version: raw.Version, StopReason: raw.Message.StopReason}
+	if entry.Type == "system" && entry.Subtype == "local_command" {
+		// System records store the text at the top level. Only the
+		// output tag is needed, never the command result itself.
+		var text string
+		if json.Unmarshal(raw.Content, &text) == nil && localCommandOutput(text) {
+			entry.localOutput = true
+		}
+	}
 	if u := raw.Message.Usage; u != nil {
 		entry.HasUsage = true
 		entry.ContextTokens = u.Input + u.CacheCreate + u.CacheRead
@@ -705,6 +717,11 @@ func parseJSONLEntry(line string) JournalEntry {
 		}
 	}
 
+	// Claude also copies /context output into a local metadata row.
+	// Stop hook feedback can have the same flags but starts a new turn.
+	if entry.Type == "user" && raw.IsMeta && raw.RowSource == "local" && strings.HasPrefix(entry.Content, "## Context Usage\n") {
+		entry.localOutput = true
+	}
 	return entry
 }
 

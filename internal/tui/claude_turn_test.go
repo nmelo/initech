@@ -156,3 +156,100 @@ func TestClaudeTurn_OnlyAnEstablishedEmptyRestCanStandInForHistory(t *testing.T)
 		}
 	})
 }
+
+// A slash command could start a skill. Its immediate local result is
+// what distinguishes it, even across two polls of the same journal.
+func TestClaudeTurn_LocalResultRestoresPreviousTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name, previous, result string
+		want                   ActivityState
+	}{
+		{"mcp", "end_turn", "stdout", StateIdle},
+		{"login", "end_turn", "stderr", StateIdle},
+		{"plugin", "end_turn", "stdout", StateIdle},
+		{"model", "end_turn", "system", StateIdle},
+		{"context", "end_turn", "context", StateIdle},
+		{"open", "tool_use", "stdout", StateRunning},
+		{"skill", "end_turn", "feedback", StateRunning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := turnPane(t, "seat")
+			p.startedAt = time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
+			turnRows(t, p, "", "")
+			var tail journalTail
+			var lines []string
+			appendRow := func(body string) {
+				lines = append(lines, fmt.Sprintf(`{"timestamp":"2026-10-15T12:00:0%dZ",%s}`, len(lines)+1, body))
+				s484Transcript(t, p.jsonlDir, "local.jsonl", lines...)
+				p.journalTick(&tail)
+				p.updateActivity()
+			}
+			appendRow(fmt.Sprintf(`"type":"assistant","message":{"stop_reason":%q}`, tc.previous))
+			command := tc.name
+			if command == "open" {
+				command = "mcp"
+			}
+			appendRow(fmt.Sprintf(`"type":"user","message":{"content":"<command-name>/%s</command-name>"}`, command))
+			if p.Activity() != StateRunning {
+				t.Fatal("command without a local result could still be a skill")
+			}
+			switch tc.result {
+			case "system":
+				appendRow(`"type":"system","subtype":"local_command","content":"<local-command-stdout>ok</local-command-stdout>"`)
+			case "context":
+				appendRow(`"type":"system","subtype":"local_command","content":"<local-command-stdout>ok</local-command-stdout>"`)
+				appendRow(`"type":"user","isMeta":true,"rowSource":"local","message":{"content":"## Context Usage\n\nModel"}`)
+			case "feedback":
+				appendRow(`"type":"user","isMeta":true,"rowSource":"local","message":{"content":"Stop hook feedback: work remains"}`)
+				appendRow(`"type":"user","message":{"content":"<local-command-stdout>late result"}`)
+			default:
+				appendRow(fmt.Sprintf(`"type":"user","message":{"content":"<local-command-%s>ok"}`, tc.result))
+			}
+			if got := p.Activity(); got != tc.want {
+				t.Fatalf("after %s: got %v want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestClaudeTurn_SuggestionAndQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cols  int
+		hint  string
+		ended bool
+		want  ActivityState
+	}{
+		{"fresh", 80, `Try "review changes"`, false, StateIdle},
+		{"clipped", 32, `Try "explain this function in…`, false, StateIdle},
+		{"real text", 80, `Try "review changes" first`, false, StateRunning},
+		{"queue", 80, queuedMessagesHint, true, StateRunning},
+		{"cut queue", 32, "Press up to edit queued messa…", true, StateRunning},
+		{"wrapped queue", 32, "Press up to edit queued\n  messages", true, StateRunning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := turnPane(t, "seat")
+				p.ResizeExact(20, tc.cols)
+				if tc.ended {
+					turnLog(t, p, nextQuestion, finishedReply)
+				} else {
+					p.journalTick(&journalTail{})
+				}
+				rule := strings.Repeat("─", tc.cols)
+				paintRows(t, p, append(append([]string{rule}, strings.Split("❯ "+tc.hint, "\n")...), rule))
+				p.lastOutputTime = time.Now()
+				p.markFrameChanged()
+				p.updateActivity()
+				if p.Activity() != StateRunning {
+					t.Fatal("work or unsettled prompt read idle")
+				}
+				<-time.After(3 * time.Second)
+				p.updateActivity()
+				if got := p.Activity(); got != tc.want {
+					t.Fatalf("hint %q: got %v want %v", tc.hint, got, tc.want)
+				}
+			})
+		})
+	}
+}

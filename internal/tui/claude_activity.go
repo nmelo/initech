@@ -26,12 +26,30 @@ const (
 	turnEnded
 )
 
+func localCommandOutput(text string) bool {
+	return strings.HasPrefix(text, "<local-command-stdout>") || strings.HasPrefix(text, "<local-command-stderr>")
+}
+
 // Fold in file order. Claude can write local command records after a
 // compact boundary with timestamps from before it. A previous process
 // can leave a completed turn, but cannot still have work in flight.
-func (turn claudeTurn) observe(entries []JournalEntry, started time.Time) claudeTurn {
+func (t *journalTail) observeTurn(entries []JournalEntry, started time.Time) {
+	turn := t.turn
 	for _, e := range entries {
-		if e.Sidechain || e.CompactSummary {
+		if e.Sidechain {
+			continue
+		}
+		// A slash command starts potential work just like a skill. Only
+		// its own immediate local result restores the preceding turn.
+		prior := t.beforeCommand
+		t.beforeCommand = turnUnknown
+		if e.CompactSummary {
+			continue
+		}
+		if e.localOutput || (e.Type == "user" && localCommandOutput(strings.TrimSpace(e.Content))) {
+			if prior != turnUnknown {
+				turn = prior
+			}
 			continue
 		}
 		switch e.Type {
@@ -47,13 +65,11 @@ func (turn claudeTurn) observe(entries []JournalEntry, started time.Time) claude
 				turn = turnEnded
 				continue
 			case strings.HasPrefix(text, "<local-command-caveat>"),
-				strings.HasPrefix(text, "<local-command-stdout>"),
-				strings.HasPrefix(text, "<local-command-stderr>"),
 				strings.HasPrefix(text, "<command-name>/clear</command-name>"),
 				strings.HasPrefix(text, "<command-name>/compact</command-name>"):
-				// Other command names can be skills. Stop hook feedback can
-				// also be a user message, even when marked as metadata.
 				continue
+			case strings.HasPrefix(text, "<command-name>"):
+				t.beforeCommand = turn
 			}
 		case "assistant":
 			if e.StopReason != "" && e.StopReason != "tool_use" {
@@ -69,7 +85,7 @@ func (turn claudeTurn) observe(entries []JournalEntry, started time.Time) claude
 			turn = turnNone
 		}
 	}
-	return turn
+	t.turn = turn
 }
 
 type claudeFrameState uint8
@@ -124,6 +140,17 @@ func readClaudeActivity(rows []string) claudeFrameState {
 	}
 	if bottom == top+2 && strings.TrimSpace(rows[top+1]) == "❯" {
 		return screenEmpty
+	}
+	// Use the same whole-box and clipping rules as pending input.
+	// Neither hint is a draft, but queued messages are work.
+	if !submitHasDraft(rows, utf8.RuneCountInString(rows[bottom])) {
+		text := stripSpace(submitInputText(rows[top+1 : bottom]))
+		if strings.HasPrefix(text, `Try"`) {
+			return screenEmpty
+		}
+		if text != "" && strings.HasPrefix(stripSpace(queuedMessagesHint), strings.TrimSuffix(text, "…")) {
+			return screenWorking
+		}
 	}
 	return screenResting
 }

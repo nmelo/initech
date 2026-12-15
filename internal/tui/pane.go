@@ -80,6 +80,8 @@ func (s ActivityState) String() string {
 
 // JournalEntry represents a parsed JSONL entry from a Claude Code session.
 type JournalEntry struct {
+	localOutput bool // A local result in a system or metadata record.
+
 	Type      string    // "user", "assistant", "progress", "system", "last-prompt", etc.
 	Content   string    // Text content (assistant message, tool output). Capped at 4KB.
 	ToolName  string    // For tool_use/tool_result: which tool was called.
