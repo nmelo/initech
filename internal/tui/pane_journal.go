@@ -53,7 +53,7 @@ func (p *Pane) journalTick(t *journalTail) {
 	var complete bool
 	defer func() {
 		t.file, t.offset, t.started = lastFile, lastOffset, !initialRead
-		if p.agentType == config.AgentTypeClaudeCode {
+		if p.usesClaudeTurns() {
 			p.mu.Lock()
 			p.turn = t.turn
 			if !complete {
@@ -65,8 +65,11 @@ func (p *Pane) journalTick(t *journalTail) {
 	// Find the most recently modified .jsonl file in the session dir.
 	file := p.newestTranscript()
 	if file == "" {
-		if p.agentType == config.AgentTypeClaudeCode {
-			lastFile = ""
+		// A fresh conversation can have no file until its first turn.
+		// Losing a file we were reading is not evidence of a fresh start.
+		if p.usesClaudeTurns() && lastFile == "" {
+			t.turn = turnNone
+			complete = true
 		}
 		return
 	}
@@ -77,7 +80,7 @@ func (p *Pane) journalTick(t *journalTail) {
 	if file != lastFile {
 		lastFile = file
 		lastOffset = 0
-		t.turn = turnUnknown
+		t.turn = turnNone
 		initialRead = true
 		p.resetSessionUsage() // a new file (/clear, a new session) starts empty
 	}
@@ -90,7 +93,7 @@ func (p *Pane) journalTick(t *journalTail) {
 	size := info.Size()
 	if size < lastOffset {
 		lastOffset = 0
-		t.turn = turnUnknown
+		t.turn = turnNone
 		p.resetSessionUsage()
 	}
 	if size == lastOffset {
@@ -103,7 +106,7 @@ func (p *Pane) journalTick(t *journalTail) {
 	entries, newOffset := recentJSONLEntries(file, lastOffset)
 	complete = newOffset >= size
 	lastOffset = newOffset
-	if p.agentType == config.AgentTypeClaudeCode {
+	if p.usesClaudeTurns() {
 		t.turn = t.turn.observe(entries, p.startedAt)
 	}
 
@@ -255,8 +258,8 @@ func (p *Pane) effectiveIdleTimeout() time.Duration {
 // the other signature readers have their own screen rules. Remaining
 // panes use byte recency. Raw PTY timing stays available to delivery.
 func (p *Pane) updateActivity() {
-	claude := p.agentType == config.AgentTypeClaudeCode
-	var screen claudeScreenStateKind
+	claude := p.usesClaudeTurns()
+	var screen claudeFrameState
 	if claude {
 		screen = p.claudeScreenState()
 	}
@@ -285,6 +288,7 @@ func (p *Pane) updateActivity() {
 
 	prev := p.activity
 	if claude && (!p.alive || !p.waitingSince.IsZero()) {
+		p.emptySince = time.Time{}
 		p.evidenceMissingSince = time.Time{}
 		p.sigIdleSince = time.Time{}
 	}
@@ -620,13 +624,17 @@ func recentJSONLEntries(path string, sinceOffset int64) ([]JournalEntry, int64) 
 // Extracts type, content, tool name, and exit code from the nested structure.
 func parseJSONLEntry(line string) JournalEntry {
 	var raw struct {
-		Type        string `json:"type"`
-		Subtype     string `json:"subtype"`
-		Timestamp   string `json:"timestamp"`
-		SessionID   string `json:"sessionId"`
-		IsSidechain bool   `json:"isSidechain"`
-		Version     string `json:"version"`
-		Message     struct {
+		Type            string `json:"type"`
+		Subtype         string `json:"subtype"`
+		Timestamp       string `json:"timestamp"`
+		SessionID       string `json:"sessionId"`
+		IsSidechain     bool   `json:"isSidechain"`
+		CompactSummary  bool   `json:"isCompactSummary"`
+		CompactMetadata struct {
+			Trigger string `json:"trigger"`
+		} `json:"compactMetadata"`
+		Version string `json:"version"`
+		Message struct {
 			StopReason string          `json:"stop_reason"`
 			Content    json.RawMessage `json:"content"`
 			Model      string          `json:"model"`
@@ -642,6 +650,7 @@ func parseJSONLEntry(line string) JournalEntry {
 	}
 
 	entry := JournalEntry{Type: raw.Type, SessionID: raw.SessionID, Subtype: raw.Subtype,
+		CompactSummary: raw.CompactSummary, CompactTrigger: raw.CompactMetadata.Trigger,
 		Sidechain: raw.IsSidechain, Model: raw.Message.Model, Version: raw.Version, StopReason: raw.Message.StopReason}
 	if u := raw.Message.Usage; u != nil {
 		entry.HasUsage = true

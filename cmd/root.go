@@ -372,6 +372,7 @@ func buildAgentPaneConfig(roleName string, proj *config.Project) (tui.PaneConfig
 		Dir:              dir,
 		Env:              env,
 		AgentType:        agentType,
+		OutputActivity:   ov.AgentType == "" && agentType == config.AgentTypeClaudeCode && !config.IsClaudeCommand(argv),
 		NoBracketedPaste: noBracketedPaste,
 		SubmitKey:        submitKey,
 		BeadsEnabled:     proj.Beads.IsEnabled(),

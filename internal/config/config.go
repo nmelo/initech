@@ -294,6 +294,12 @@ func commandBase(argv []string) string {
 	return filepath.Base(argv[0])
 }
 
+// IsClaudeCommand recognises Claude Code, including env launches.
+func IsClaudeCommand(argv []string) bool {
+	base := commandBase(argv)
+	return base == "claude" || base == "claude.exe"
+}
+
 // IsGrokCommand identifies Grok Build by its executable, including env launches.
 func IsGrokCommand(argv []string) bool {
 	base := commandBase(argv)

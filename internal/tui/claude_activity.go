@@ -4,9 +4,15 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/nmelo/initech/internal/config"
 )
 
 const activityByClaudeTurn = "claude-turn"
+
+func (p *Pane) usesClaudeTurns() bool {
+	return p.agentType == config.AgentTypeClaudeCode && !p.cfg.OutputActivity
+}
 
 // The journal worker owns the turn. A tool result, an assistant chunk
 // without a stop reason or a fresh user message keeps the turn open.
@@ -14,45 +20,71 @@ const activityByClaudeTurn = "claude-turn"
 type claudeTurn uint8
 
 const (
-	turnUnknown claudeTurn = iota
+	turnUnknown claudeTurn = iota // not checked, incomplete or lost
+	turnNone                      // checked, no current turn
 	turnWorking
 	turnEnded
 )
 
+// Fold in file order. Claude can write local command records after a
+// compact boundary with timestamps from before it. A previous process
+// can leave a completed turn, but cannot still have work in flight.
 func (turn claudeTurn) observe(entries []JournalEntry, started time.Time) claudeTurn {
 	for _, e := range entries {
-		if e.Sidechain || (!e.Timestamp.IsZero() && e.Timestamp.Before(started)) {
+		if e.Sidechain || e.CompactSummary {
 			continue
 		}
 		switch e.Type {
-		case "user", "tool_use", "tool_result":
-			turn = turnWorking
-		case "assistant":
-			turn = turnWorking
-			if e.StopReason == "end_turn" && !e.Timestamp.Before(started) {
+		case "system":
+			if e.Subtype == "compact_boundary" && e.CompactTrigger == "manual" {
 				turn = turnEnded
 			}
-		case "system":
-			if e.Subtype == "compact_boundary" {
-				turn = turnUnknown
+			continue
+		case "user":
+			text := strings.TrimSpace(e.Content)
+			switch {
+			case text == "[Request interrupted by user]" || text == "[Request interrupted by user for tool use]":
+				turn = turnEnded
+				continue
+			case strings.HasPrefix(text, "<local-command-caveat>"),
+				strings.HasPrefix(text, "<local-command-stdout>"),
+				strings.HasPrefix(text, "<local-command-stderr>"),
+				strings.HasPrefix(text, "<command-name>/clear</command-name>"),
+				strings.HasPrefix(text, "<command-name>/compact</command-name>"):
+				// Other command names can be skills. Stop hook feedback can
+				// also be a user message, even when marked as metadata.
+				continue
 			}
+		case "assistant":
+			if e.StopReason != "" && e.StopReason != "tool_use" {
+				turn = turnEnded
+				continue
+			}
+		case "tool_use", "tool_result":
+		default:
+			continue
+		}
+		turn = turnWorking
+		if !e.Timestamp.IsZero() && e.Timestamp.Before(started) {
+			turn = turnNone
 		}
 	}
 	return turn
 }
 
-type claudeScreenStateKind uint8
+type claudeFrameState uint8
 
 const (
-	screenUnknown claudeScreenStateKind = iota
+	screenUnknown claudeFrameState = iota
 	screenWorking
 	screenResting
+	screenEmpty
 )
 
 // A prompt also appears during work. Check the controls below it and
 // the spinner immediately above it. Earlier turns and the draft can
 // themselves quote both. Claude keeps a star on its finished summary.
-func readClaudeActivity(rows []string) claudeScreenStateKind {
+func readClaudeActivity(rows []string) claudeFrameState {
 	top, bottom, ok := lowestComposerFrame(rows)
 	if !ok {
 		return screenUnknown
@@ -70,16 +102,28 @@ func readClaudeActivity(rows []string) claudeScreenStateKind {
 			return screenWorking
 		}
 	}
+	// The status block can have blank padding and an effort selector
+	// below the spinner. Stop at the gap before the previous message.
+	inBlock := false
 	for i := top - 1; i >= 0; i-- {
 		line := strings.TrimSpace(rows[i])
 		if line == "" {
+			if inBlock {
+				break
+			}
 			continue
 		}
+		if strings.Contains(line, "· /effort") {
+			continue
+		}
+		inBlock = true
 		first, _ := utf8.DecodeRuneInString(line)
 		if interrupt(line) || (strings.ContainsRune("·✢✳✶✻✽", first) && strings.Contains(line, "…") && !strings.Contains(line, " · done ")) {
 			return screenWorking
 		}
-		break
+	}
+	if bottom == top+2 && strings.TrimSpace(rows[top+1]) == "❯" {
+		return screenEmpty
 	}
 	return screenResting
 }
@@ -89,11 +133,11 @@ func readClaudeActivity(rows []string) claudeScreenStateKind {
 // stored as the reading of a frame we did not see.
 type claudeFrameCache struct {
 	writes uint64
-	state  claudeScreenStateKind
+	state  claudeFrameState
 	valid  bool
 }
 
-func (p *Pane) claudeScreenState() claudeScreenStateKind {
+func (p *Pane) claudeScreenState() claudeFrameState {
 	gen := p.writes.Load()
 	if p.claudeFrame.valid && p.claudeFrame.writes == gen {
 		return p.claudeFrame.state
@@ -109,14 +153,24 @@ func (p *Pane) claudeScreenState() claudeScreenStateKind {
 
 // Called under mu. Receipt or typing can precede both the spinner and
 // the next 500ms journal poll. Neither can turn a working pane idle.
-func (p *Pane) claudeActivity(screen claudeScreenStateKind, now time.Time) ActivityState {
-	missing := p.turn == turnUnknown || screen == screenUnknown
+func (p *Pane) claudeActivity(screen claudeFrameState, now time.Time) ActivityState {
+	// An unconfigured journal has no transcript. A configured one
+	// must first report the absence positively, off the render thread.
+	turn := p.turn
+	if p.jsonlDir == "" && turn == turnUnknown {
+		turn = turnNone
+	}
+	empty := screen == screenEmpty && turn == turnNone
+	if !empty {
+		p.emptySince = time.Time{}
+	}
+	missing := turn == turnUnknown || screen == screenUnknown || (turn == turnNone && screen == screenResting)
 	if !missing {
 		p.evidenceMissingSince = time.Time{}
 	} else if p.evidenceMissingSince.IsZero() {
 		p.evidenceMissingSince = now
 	}
-	if p.turn != turnEnded || screen != screenResting {
+	if missing || screen == screenWorking || turn == turnWorking {
 		return StateRunning
 	}
 	if now.Sub(p.lastMessageReceived) < ptyIdleTimeout {
@@ -124,6 +178,14 @@ func (p *Pane) claudeActivity(screen claudeScreenStateKind, now time.Time) Activ
 	}
 	if age, ok := p.sinceOperatorKey(now); ok && age < ptyIdleTimeout {
 		return StateRunning
+	}
+	if empty {
+		if p.emptySince.IsZero() {
+			p.emptySince = p.lastOutputTime
+		}
+		if now.Sub(p.emptySince) < ptyIdleTimeout {
+			return StateRunning
+		}
 	}
 	return StateIdle
 }

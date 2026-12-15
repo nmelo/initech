@@ -89,13 +89,15 @@ type JournalEntry struct {
 
 	// Context reading (ini-484): the reply's model and the tokens it was
 	// sent (input + cache creation + cache read), when it carries usage.
-	Model         string
-	ContextTokens int64
-	HasUsage      bool
-	Sidechain     bool   // A subagent's entry, not the pane's own conversation.
-	Subtype       string // A system entry's kind: "compact_boundary" after a compaction.
-	StopReason    string // Assistant turn boundary reported in the transcript.
-	Version       string // The Claude Code version that wrote the entry, as the transcript names it.
+	Model          string
+	ContextTokens  int64
+	HasUsage       bool
+	Sidechain      bool   // A subagent's entry, not the pane's own conversation.
+	Subtype        string // A system entry's kind: "compact_boundary" after a compaction.
+	CompactSummary bool   // Claude places a conversation summary in a synthetic user record.
+	CompactTrigger string // Manual or automatic compaction, on a boundary.
+	StopReason     string // Assistant turn boundary reported in the transcript.
+	Version        string // The Claude Code version that wrote the entry, as the transcript names it.
 }
 
 const (
@@ -320,6 +322,7 @@ type Pane struct {
 	safeGo                func(func())      // Launches a goroutine with panic recovery. Set by TUI after creation.
 	goWg                  sync.WaitGroup    // Tracks goroutines launched by Start(). Wait in Close().
 	turn                  claudeTurn        // Latest main turn published by the journal worker, under mu.
+	emptySince            time.Time         // A steady empty composer before the first turn, under mu.
 	evidenceMissingSince  time.Time         // First consecutive uncertain activity tick, under mu.
 	claudeFrame           claudeFrameCache  // Maintenance goroutine only.
 	sessionDesc           string            // Session description extracted from cursor row.
@@ -572,6 +575,7 @@ func (p *Pane) inheritViewport(old *Pane) {
 
 // PaneConfig describes how to launch a pane's process.
 type PaneConfig struct {
+	OutputActivity   bool     // Unrecognised, untyped command. Keep delivery settings and use PTY recency for activity.
 	Name             string   // Display name (role name).
 	Command          []string // Command + args. Empty means use $SHELL.
 	Dir              string   // Working directory. Empty means inherit.
