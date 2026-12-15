@@ -94,6 +94,7 @@ type JournalEntry struct {
 	HasUsage      bool
 	Sidechain     bool   // A subagent's entry, not the pane's own conversation.
 	Subtype       string // A system entry's kind: "compact_boundary" after a compaction.
+	StopReason    string // Assistant turn boundary reported in the transcript.
 	Version       string // The Claude Code version that wrote the entry, as the transcript names it.
 }
 
@@ -318,6 +319,9 @@ type Pane struct {
 	eventQuit             <-chan struct{}   // Ends a sender report waiting for room in the TUI.
 	safeGo                func(func())      // Launches a goroutine with panic recovery. Set by TUI after creation.
 	goWg                  sync.WaitGroup    // Tracks goroutines launched by Start(). Wait in Close().
+	turn                  claudeTurn        // Latest main turn published by the journal worker, under mu.
+	evidenceMissingSince  time.Time         // First consecutive uncertain activity tick, under mu.
+	claudeFrame           claudeFrameCache  // Maintenance goroutine only.
 	sessionDesc           string            // Session description extracted from cursor row.
 	beadIDs               []string          // The OVERRIDE's bead IDs (initech bead, assign, deliver); non-empty means an override is in force. First is primary.
 	beadTitle             string            // The override's bead title.

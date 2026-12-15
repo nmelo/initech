@@ -97,6 +97,8 @@ type PaneInfo struct {
 	// list cannot be told from an unsent one). initech status --json and
 	// GET /v1/status carry it as they get it.
 	Strip *[]string `json:"strip"`
+
+	ActivityWarning string `json:"activity_warning,omitempty"`
 }
 
 // PaneBusy is a pane's background work as the maintenance tick last read it

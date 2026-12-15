@@ -39,6 +39,7 @@ func (p *Pane) watchJSONL() {
 // journalTail is where watchJSONL is in the session directory: the file it
 // reads, how far, and whether that file's first read is still to come.
 type journalTail struct {
+	turn    claudeTurn
 	file    string
 	offset  int64
 	started bool // The current file has been read once (its history loaded).
@@ -49,10 +50,24 @@ type journalTail struct {
 // reading and the detectors.
 func (p *Pane) journalTick(t *journalTail) {
 	lastFile, lastOffset, initialRead := t.file, t.offset, !t.started
-	defer func() { t.file, t.offset, t.started = lastFile, lastOffset, !initialRead }()
+	var complete bool
+	defer func() {
+		t.file, t.offset, t.started = lastFile, lastOffset, !initialRead
+		if p.agentType == config.AgentTypeClaudeCode {
+			p.mu.Lock()
+			p.turn = t.turn
+			if !complete {
+				p.turn = turnUnknown
+			}
+			p.mu.Unlock()
+		}
+	}()
 	// Find the most recently modified .jsonl file in the session dir.
 	file := p.newestTranscript()
 	if file == "" {
+		if p.agentType == config.AgentTypeClaudeCode {
+			lastFile = ""
+		}
 		return
 	}
 
@@ -62,6 +77,7 @@ func (p *Pane) journalTick(t *journalTail) {
 	if file != lastFile {
 		lastFile = file
 		lastOffset = 0
+		t.turn = turnUnknown
 		initialRead = true
 		p.resetSessionUsage() // a new file (/clear, a new session) starts empty
 	}
@@ -74,16 +90,22 @@ func (p *Pane) journalTick(t *journalTail) {
 	size := info.Size()
 	if size < lastOffset {
 		lastOffset = 0
+		t.turn = turnUnknown
 		p.resetSessionUsage()
 	}
 	if size == lastOffset {
+		complete = true
 		p.runDetectors(nil) // stall/stuck checks run every tick
 		return
 	}
 
 	// Read new entries from offset.
 	entries, newOffset := recentJSONLEntries(file, lastOffset)
+	complete = newOffset >= size
 	lastOffset = newOffset
+	if p.agentType == config.AgentTypeClaudeCode {
+		t.turn = t.turn.observe(entries, p.startedAt)
+	}
 
 	if len(entries) > 0 {
 		p.noteSessionID(entries)
@@ -189,10 +211,8 @@ func clearTargetBeadID(entries []JournalEntry) string {
 	return target
 }
 
-// ptyIdleTimeout is how long to wait after the last PTY byte before declaring
-// an agent idle. Claude Code's spinner runs at 10-30fps during all active
-// states (thinking, tool execution, generation). A 2-second gap in output
-// means the agent is genuinely idle at the prompt.
+// ptyIdleTimeout is the short byte-silence threshold. Claude uses
+// the same interval to bridge input to the first sign of its next turn.
 const ptyIdleTimeout = 2 * time.Second
 
 // ptyIdleTimeoutCodex is the idle threshold for Codex and OpenCode agents.
@@ -230,19 +250,16 @@ func (p *Pane) effectiveIdleTimeout() time.Duration {
 	return ptyIdleTimeout
 }
 
-// updateActivity derives activity state. Called per pane on every render
-// tick. claude-code and generic panes use PTY output recency (ptyIdleTimeout
-// for the responsive UI indicators); Codex panes use the rendered frame
-// (readCodexFrame), because Codex's idle prompt animates and byte
-// recency reads it as running forever (ini-lnnk). The idle-with-bead
-// notification uses a separate, longer threshold (default 60s) measured over
-// byte silence for byte-recency panes and over signature-idle time for Codex.
-//
-// The Codex screen is read with tryScreenRows BEFORE p.mu is taken: it takes
-// only the emulator's lock and never blocks (ini-psjt: the main loop must not
-// park behind a pane whose writer stalled). A busy lock reads as "no
-// signature", which holds the last state for one tick.
+// updateActivity runs once per maintenance tick. Read screens before
+// taking mu. Claude uses the latest turn and its input frame. Codex and
+// the other signature readers have their own screen rules. Remaining
+// panes use byte recency. Raw PTY timing stays available to delivery.
 func (p *Pane) updateActivity() {
+	claude := p.agentType == config.AgentTypeClaudeCode
+	var screen claudeScreenStateKind
+	if claude {
+		screen = p.claudeScreenState()
+	}
 	reader := p.agentReader()
 	useSig := reader != noAgentReader
 	sigState, sigOK := StateRunning, false
@@ -267,6 +284,10 @@ func (p *Pane) updateActivity() {
 	now := time.Now()
 
 	prev := p.activity
+	if claude && (!p.alive || !p.waitingSince.IsZero()) {
+		p.evidenceMissingSince = time.Time{}
+		p.sigIdleSince = time.Time{}
+	}
 	if !p.alive {
 		if p.suspended {
 			p.activity = StateSuspended
@@ -291,6 +312,18 @@ func (p *Pane) updateActivity() {
 		// nothing derived from byte flow may overwrite it.
 		p.activity = StateWaitingInput
 		decidedBy = activityByWaitingInput
+	case claude:
+		decidedBy = activityByClaudeTurn
+		p.activity = p.claudeActivity(screen, now)
+		if p.activity == StateIdle {
+			if p.sigIdleSince.IsZero() {
+				p.sigIdleSince = now
+			}
+			silenceDur = now.Sub(p.sigIdleSince)
+		} else {
+			p.sigIdleSince = time.Time{}
+			silenceDur = 0
+		}
 	case useSig:
 		decidedBy = activityByCodexScreen
 		switch {
@@ -594,9 +627,10 @@ func parseJSONLEntry(line string) JournalEntry {
 		IsSidechain bool   `json:"isSidechain"`
 		Version     string `json:"version"`
 		Message     struct {
-			Content json.RawMessage `json:"content"`
-			Model   string          `json:"model"`
-			Usage   *struct {
+			StopReason string          `json:"stop_reason"`
+			Content    json.RawMessage `json:"content"`
+			Model      string          `json:"model"`
+			Usage      *struct {
 				Input       int64 `json:"input_tokens"`
 				CacheCreate int64 `json:"cache_creation_input_tokens"`
 				CacheRead   int64 `json:"cache_read_input_tokens"`
@@ -608,7 +642,7 @@ func parseJSONLEntry(line string) JournalEntry {
 	}
 
 	entry := JournalEntry{Type: raw.Type, SessionID: raw.SessionID, Subtype: raw.Subtype,
-		Sidechain: raw.IsSidechain, Model: raw.Message.Model, Version: raw.Version}
+		Sidechain: raw.IsSidechain, Model: raw.Message.Model, Version: raw.Version, StopReason: raw.Message.StopReason}
 	if u := raw.Message.Usage; u != nil {
 		entry.HasUsage = true
 		entry.ContextTokens = u.Input + u.CacheCreate + u.CacheRead

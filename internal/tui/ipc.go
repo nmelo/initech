@@ -231,6 +231,7 @@ func (t *TUI) allPanesWithViews() ([]PaneInfo, []PaneView, bool) {
 			}
 			if lp, ok := p.(*Pane); ok {
 				panes[i].AgentType = config.NormalizeAgentType(lp.AgentType())
+				panes[i].ActivityWarning = lp.activityWarning(time.Now())
 				if !lp.IsAlive() || lp.IsSuspended() {
 					panes[i].Ceiling = lp.ceilingNoteText()
 				}

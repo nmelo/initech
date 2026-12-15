@@ -107,6 +107,8 @@ type paneInfo struct {
 	// SessionFile is the pane's newest transcript (detail only), which
 	// initech app-serve reads; status does not print it.
 	SessionFile string `json:"session_file"`
+
+	ActivityWarning string `json:"activity_warning,omitempty"`
 }
 
 // busyText is background work as status and patrol print it after the state
@@ -144,8 +146,8 @@ func busyText(b *tui.PaneBusy) string {
 }
 
 // agentJSON is one agent in initech status --json. Its field names are a
-// public contract: every key is always printed, and a value initech did not
-// read is null, never a guess.
+// public contract: the standard keys are always printed. A value initech did not
+// read is null. The optional activity warning is absent when clear.
 type agentJSON struct {
 	Role           string         `json:"role"`
 	Host           string         `json:"host"`
@@ -174,6 +176,8 @@ type agentJSON struct {
 	Strip *[]string `json:"strip"`
 	// Draft is the displayed input, "" for an empty box, nil if unread.
 	Draft *string `json:"draft"`
+
+	ActivityWarning string `json:"activity_warning,omitempty"`
 }
 
 type backgroundJSON struct {
@@ -251,6 +255,8 @@ func toAgentJSON(pi paneInfo, fromBD map[string][]beadInfo) agentJSON {
 		DNDAgeSec:      pi.DNDAgeSec, // the TUI sends it only while on
 		Strip:          pi.Strip,
 		Draft:          pi.Draft,
+
+		ActivityWarning: pi.ActivityWarning,
 	}
 	if fromBD != nil {
 		ids := []string{}
@@ -479,6 +485,9 @@ func runStatus(cmd *cobra.Command, args []string) error {
 			work = ", " + color.Yellow(t)
 		}
 		status := statusColor(stateWord(pi.Activity)) + work
+		if pi.ActivityWarning != "" {
+			status += " " + color.Yellow("["+pi.ActivityWarning+"]")
+		}
 		// A suspended agent is not alive either, but it is parked, not
 		// stopped: calling it stopped invites a second suspend or a restart.
 		if !pi.Alive && pi.Activity != "suspended" {

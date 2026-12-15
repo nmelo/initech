@@ -145,7 +145,7 @@ func TestUpdateActivity_TransitionRecordedOncePerChange(t *testing.T) {
 	c := codexPaneShowing(t, config.AgentTypeClaudeCode, "idle-frame.txt")
 	c.activity = StateIdle
 	c.updateActivity()
-	if c.activityDecidedBy != activityByByteRecency {
-		t.Errorf("claude-code decided by %q, want %q", c.activityDecidedBy, activityByByteRecency)
+	if c.activityDecidedBy != activityByClaudeTurn {
+		t.Errorf("claude-code decided by %q, want %q", c.activityDecidedBy, activityByClaudeTurn)
 	}
 }
