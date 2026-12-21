@@ -83,7 +83,7 @@ func TestPendingInput_StrongerStatesWin(t *testing.T) {
 
 // Text stuck in the box outranks background work: it needs the operator.
 func TestPendingInput_OutranksBackground(t *testing.T) {
-	p := &Pane{activity: StateIdle, pendingInput: "half a line", bgWork: backgroundWork{shells: 1, since: time.Now()}}
+	p := &Pane{alive: true, activity: StateIdle, pendingInput: "half a line", bgWork: backgroundWork{shells: 1, since: time.Now()}}
 	if got := p.Activity(); got != StatePendingInput {
 		t.Errorf("pending with a background shell reads %v, want pending", got)
 	}
