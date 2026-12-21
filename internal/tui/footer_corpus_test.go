@@ -134,6 +134,7 @@ func TestFooterCorpus_EveryCapturedShapeReadsWhatItShows(t *testing.T) {
 		rows, width := corpusFooter(t, c.name)
 		l6omSame(t, c.name, parseFooter(rows, width), c.want)
 		checkDraftFooter(t, c.name, rows, width)
+		checkJobFooter(t, c.name, rows, width, c.want)
 	}
 }
 
@@ -172,6 +173,7 @@ func TestFooterCorpus_TheEarlierScreensStillRead(t *testing.T) {
 		rows := lvxwFixture(t, c.file)
 		l6omSame(t, c.file, parseFooter(rows, c.width), c.want)
 		checkDraftFooter(t, c.file, rows, c.width)
+		checkJobFooter(t, c.file, rows, c.width, c.want)
 	}
 }
 

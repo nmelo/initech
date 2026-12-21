@@ -77,6 +77,7 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		// than silently unmaintained.
 		rows, ok := tryScreenRows(p)
 		if !ok {
+			p.observeJobDisagreement(now, Footer{}, "", 0)
 			p.noteScreenSkipped(now, "modal")
 			continue
 		}
@@ -87,12 +88,13 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		cols := p.lastEmuCols
 		p.mu.Unlock()
 		var foot Footer
+		var mode string
 		var ctx *int
 		var banner string
 		if p.agentReader() == grokReader {
 			ctx, banner = grokStatus(rows, false)
 		} else {
-			foot = parseFooter(rows, cols)
+			foot, mode = parseFooterAndMode(rows, cols)
 			ctx = contextFigure(foot, p)
 			banner = bannerKind(rows, false)
 		}
@@ -104,7 +106,12 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		// A dialog or banner on screen lists the agent in the Agents overlay
 		// even while its state reads idle (ini-7w4); the overlay reads this
 		// note, never the screen.
-		p.noteAttentionScreen(screenShowsModal(rows) || banner != bannerNone)
+		obscured := screenShowsModal(rows) || banner != bannerNone
+		p.noteAttentionScreen(obscured)
+		if obscured {
+			mode = ""
+		}
+		p.observeJobDisagreement(now, foot, mode, cols)
 		// A prompt the agent cannot pass alone, for super (ini-6if).
 		p.observeBlockingPrompt(rows, now)
 		if screenShowsModal(rows) {

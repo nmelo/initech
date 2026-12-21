@@ -44,10 +44,17 @@ func (f Footer) fullyReadable() bool {
 // transcript never parses; no frame (a dialog, a shell, an empty pane) reads
 // nothing.
 func parseFooter(rows []string, width int) Footer {
+	f, _ := parseFooterAndMode(rows, width)
+	return f
+}
+
+// parseFooterAndMode also returns the exact row that supplied the counts,
+// so the disagreement check can reject clipping without another screen read.
+func parseFooterAndMode(rows []string, width int) (Footer, string) {
 	var f Footer
 	bottom, ok := footerFrameBottom(rows, width)
 	if !ok {
-		return f
+		return f, ""
 	}
 	below := rows[bottom+1:]
 	i := 0
@@ -55,7 +62,7 @@ func parseFooter(rows []string, width int) Footer {
 		i++
 	}
 	if i == len(below) {
-		return f
+		return f, ""
 	}
 	if readStatusLine(below[i], &f) {
 		i++
@@ -63,10 +70,10 @@ func parseFooter(rows []string, width int) Footer {
 	for ; i < len(below); i++ {
 		if readModeLine(below[i], width, &f) {
 			f.Tasks = backgroundAgents(below[i+1:])
-			break
+			return f, below[i]
 		}
 	}
-	return f
+	return f, ""
 }
 
 // footerFrameBottom finds the bottom rule of the lowest input-box frame, as

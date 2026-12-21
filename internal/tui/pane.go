@@ -326,6 +326,7 @@ type Pane struct {
 	goWg                  sync.WaitGroup    // Tracks goroutines launched by Start(). Wait in Close().
 	turn                  claudeTurn        // Latest main turn published by the journal worker, under mu.
 	emptySince            time.Time         // A steady empty composer before the first turn, under mu.
+	jobDisagreement       jobDisagreement   // A status warning only. Guarded by mu.
 	evidenceMissingSince  time.Time         // First consecutive uncertain activity tick, under mu.
 	claudeFrame           claudeFrameCache  // Maintenance goroutine only.
 	sessionDesc           string            // Session description extracted from cursor row.
