@@ -45,11 +45,11 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 	sweepWithheldSubmitsIn(panes, now)
 
 	// The process tree, read off this goroutine and only while some pane's
-	// footer shows background work, says which jobs run and since when
+	// conversation has an open shell or monitor, says which jobs run and since when
 	// (ini-d2sx). nil when there is no fresh sample.
 	wantTree := false
 	for _, pv := range panes {
-		if p, ok := pv.(*Pane); ok && p.footerBusy() {
+		if p, ok := pv.(*Pane); ok && p.needsJobTree() {
 			wantTree = true
 			break
 		}
@@ -65,6 +65,8 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		p.endDNDIfDue(now)
 		// Working time with no bead, for the "no bead" marker (ini-wra.3).
 		p.noteNoBeadWork(now)
+		starts, treeOK := tree.runningShells(p.pid)
+		p.checkJobShells(tree, starts, treeOK)
 		// ONE NON-BLOCKING READ PER PANE PER TICK (ini-psjt). Everything below
 		// that looks at the screen looks at this snapshot. Through the blocking
 		// accessors, a single pane whose emulator lock was held by a stalled
@@ -84,7 +86,6 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		p.mu.Lock()
 		cols := p.lastEmuCols
 		p.mu.Unlock()
-		starts, treeOK := tree.runningShells(p.pid)
 		var foot Footer
 		var ctx *int
 		var banner string

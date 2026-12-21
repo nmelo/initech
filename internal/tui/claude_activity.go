@@ -220,8 +220,12 @@ func (p *Pane) claudeActivity(screen claudeFrameState, now time.Time) ActivitySt
 func (p *Pane) activityWarning(now time.Time) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	var warnings []string
 	if p.activity == StateRunning && !p.evidenceMissingSince.IsZero() && now.Sub(p.evidenceMissingSince) >= time.Minute {
-		return "activity evidence missing for 1m"
+		warnings = append(warnings, "activity evidence missing for 1m")
 	}
-	return ""
+	if len(p.jobs.missing) > 0 {
+		warnings = append(warnings, "background end notice missing, no job shell for 30s")
+	}
+	return strings.Join(warnings, " · ")
 }

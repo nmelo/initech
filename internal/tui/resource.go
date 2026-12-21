@@ -156,13 +156,49 @@ func parkPaneSuspended(pane *Pane) {
 // suspend` — go through here, preserving the one-mechanism guarantee.
 //
 // Caller must be on the main goroutine (same contract as the primitive).
-func (t *TUI) parkPaneRecorded(pane *Pane) {
+func (t *TUI) parkPaneRecorded(pane *Pane) error {
+	// Read the current footer before taking mu. A maintenance tick can
+	// precede a new job. Either witness alone must protect the process.
+	var footerJob bool
+	if pane.usesClaudeTurns() && pane.IsAlive() {
+		rows, ok := tryScreenRows(pane)
+		if !ok {
+			return &ErrNotSuspendable{Agent: pane.name, State: "cannot check background jobs"}
+		}
+		pane.mu.Lock()
+		cols := pane.lastEmuCols
+		pane.mu.Unlock()
+		f := parseFooter(rows, cols)
+		footerJob = f.Shells != nil && *f.Shells > 0 || f.Monitors != nil && *f.Monitors > 0 || f.Tasks != nil && *f.Tasks > 0
+	}
+	pane.mu.Lock()
+	activity := pane.activityLocked()
+	var reason string
+	switch {
+	case pane.suspended:
+		reason = "already suspended"
+	case !pane.alive:
+		reason = "stopped"
+	case activity != StateIdle:
+		reason = describeActivity(activity)
+	case footerJob:
+		reason = describeActivity(StateBackground)
+	default:
+		// Commit to closing under the same lock as journal publication.
+		// closeOffMain finishes teardown after we release the lock.
+		pane.alive = false
+	}
+	pane.mu.Unlock()
+	if reason != "" {
+		return &ErrNotSuspendable{Agent: pane.name, State: reason}
+	}
 	parkPaneSuspended(pane)
 	if err := t.fleetState().SetSuspended(agentKey(pane), true); err != nil {
 		// The pane IS parked; only the restart memory failed. Loud, not fatal.
 		LogWarn("resource", "suspension not persisted; agent will boot on next launch",
 			"agent", pane.name, "err", err)
 	}
+	return nil
 }
 
 // ── Launch planning ─────────────────────────────────────────────────
@@ -304,12 +340,7 @@ func (t *TUI) checkSuspendPolicy() {
 				}
 				p.mu.Lock()
 				alive := p.alive
-				activity := p.activity
-				if activity == StateIdle && p.pendingInput != "" {
-					// Unsent text in the box would go with the process
-					// (ini-b5w): a pending pane is not idle here either.
-					activity = StatePendingInput
-				}
+				activity := p.activityLocked()
 				bead := p.primaryBeadLocked()
 				pinned := p.protected
 				name := p.name
@@ -340,18 +371,25 @@ func (t *TUI) checkSuspendPolicy() {
 			return candidates[i].lastOutputTime.Before(candidates[j].lastOutputTime)
 		})
 
-		victim := candidates[0]
+		// The candidate can start work or be replaced before this main-loop
+		// turn. Skip a refusal without crediting memory or logging a park.
+		var victim suspendCandidate
+		if !t.runOnMain(func() {
+			for _, candidate := range candidates {
+				p := candidate.pane
+				if current, ok := t.findLocalPane(p.name); !ok || current != p {
+					continue
+				}
+				if t.parkPaneRecorded(p) == nil {
+					victim = candidate
+					return
+				}
+			}
+		}) || victim.pane == nil {
+			return
+		}
 		freedKB := victim.rssKB
 		victimName := victim.pane.name
-
-		// Suspend: close the pane process and mark as suspended.
-		// Must happen on the main goroutine since Close() touches TUI state.
-		// Both suspended and activity must be set: suspended is the persistent
-		// flag that handleIPCSend checks for message queueing, and activity
-		// drives the overlay/ribbon display. Without setting suspended=true,
-		// updateActivity would see alive=false + suspended=false and derive
-		// StateDead instead of StateSuspended.
-		t.runOnMain(func() { t.parkPaneRecorded(victim.pane) })
 
 		// Update available memory estimate (actual poll happens next cycle).
 		avail += freedKB

@@ -408,19 +408,32 @@ func (p *Pane) observeBackgroundTree(now time.Time, alive bool, f Footer, starts
 	p.bgWork = w
 }
 
-// footerBusy reports whether the pane's footer last showed background work,
-// which is when its process tree is worth reading.
-func (p *Pane) footerBusy() bool {
+// Only shell-backed jobs need a process check. Keep the existing
+// footer-based sampling for readers without a conversation.
+func (p *Pane) needsJobTree() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if !p.alive {
+		return false
+	}
+	if p.jobs.known {
+		return p.jobs.counts.shells+p.jobs.counts.monitors > 0
+	}
 	return p.bgFooter.busy()
 }
 
 // currentWorkLocked is the record used by activity, other windows and
 // patrol. Preserve the footer fallback until a conversation is available.
 func (p *Pane) currentWorkLocked() backgroundWork {
+	if !p.alive {
+		return backgroundWork{}
+	}
 	if p.jobs.known {
-		return p.jobs.counts
+		w := p.jobs.counts
+		if !p.jobs.processSince.IsZero() {
+			w.since = p.jobs.processSince
+		}
+		return w
 	}
 	return p.bgWork
 }

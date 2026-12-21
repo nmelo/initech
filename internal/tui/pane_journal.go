@@ -762,7 +762,7 @@ func parseJSONLEntry(line string) JournalEntry {
 		}
 	}
 
-	if entry.Type == "user" && entry.job == nil && raw.RowSource == "recorded" {
+	if entry.Type == "user" && entry.job == nil && raw.RowSource == "recorded" && len(raw.Message.Content) > 0 && raw.Message.Content[0] == '"' {
 		entry.job = claudeJobEnd(entry.Content)
 	}
 

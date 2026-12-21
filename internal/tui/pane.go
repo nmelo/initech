@@ -2143,6 +2143,10 @@ func (p *Pane) RecentEntries() []JournalEntry {
 func (p *Pane) Activity() ActivityState {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.activityLocked()
+}
+
+func (p *Pane) activityLocked() ActivityState {
 	// A quiet pane with text left in its input box is pending input
 	// (ini-b5w); one with background work is background (ini-pi8p). Only an
 	// idle pane: running, waiting, suspended and dead are stronger. Pending
