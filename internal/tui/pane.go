@@ -42,7 +42,7 @@ const (
 	// no work happening. Appended rather than inserted so the existing constants
 	// keep their values (ini-2x8.1).
 	StateWaitingInput
-	// StateBackground: the pane is quiet but Claude Code's footer shows a
+	// StateBackground: the pane is quiet but has an open
 	// background shell, monitor or background agent (ini-pi8p). Never stored:
 	// Activity derives it from a stored StateIdle and the maintenance tick's
 	// background record, so no detector's transitions change. Appended so
@@ -80,6 +80,7 @@ func (s ActivityState) String() string {
 
 // JournalEntry represents a parsed JSONL entry from a Claude Code session.
 type JournalEntry struct {
+	job         *claudeJobEvent
 	localOutput bool // A local result in a system or metadata record.
 
 	Type      string    // "user", "assistant", "progress", "system", "last-prompt", etc.
@@ -373,6 +374,7 @@ type Pane struct {
 	screenSkipSince              time.Time       // When the main loop first found this pane's emulator lock held (ini-psjt).
 	screenSkipLogged             time.Time       // Last time that skip was logged; rate-limits the record.
 	lastEmuCols, lastEmuRows     int             // Emulator size last seen under its lock (ini-psjt); emuSize's fallback.
+	jobs                         claudeJobs      // Background jobs since this process started. Guarded by mu.
 	bgWork                       backgroundWork  // Background work shown: the footer's, checked against the process tree (ini-b4l0, ini-d2sx).
 	pendingInput                 string          // First line of text left unsent in the input box at the last tick, "" when none (ini-b5w).
 	bgFooter                     backgroundWork  // The footer's own counts, and since when it has shown work (ini-d2sx).
@@ -2149,7 +2151,7 @@ func (p *Pane) Activity() ActivityState {
 		if p.pendingInput != "" {
 			return StatePendingInput
 		}
-		if p.bgWork.busy() {
+		if p.currentWorkLocked().busy() {
 			return StateBackground
 		}
 	}

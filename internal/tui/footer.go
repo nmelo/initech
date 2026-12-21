@@ -34,6 +34,11 @@ type Footer struct {
 	User           *string
 }
 
+// fullyReadable reports whether all three job counts are known.
+func (f Footer) fullyReadable() bool {
+	return f.Shells != nil && f.Monitors != nil && f.Tasks != nil
+}
+
 // parseFooter reads the footer rows of a screen width columns wide. Only rows
 // below the lowest input-box frame are read, so a footer quoted in the
 // transcript never parses; no frame (a dialog, a shell, an empty pane) reads
@@ -199,6 +204,11 @@ func readModeLine(row string, width int, f *Footer) bool {
 		for _, item := range strings.Split(seg, ", ") {
 			m := backgroundCount.FindStringSubmatch(item)
 			if m == nil {
+				// Claude can drop the unit and leave spare columns.
+				// A bare number is not evidence of zero jobs.
+				if item != "" && item[0] >= '0' && item[0] <= '9' {
+					cut = true
+				}
 				continue
 			}
 			n, err := strconv.Atoi(m[1])
@@ -406,12 +416,22 @@ func (p *Pane) footerBusy() bool {
 	return p.bgFooter.busy()
 }
 
+// currentWorkLocked is the record used by activity, other windows and
+// patrol. Preserve the footer fallback until a conversation is available.
+func (p *Pane) currentWorkLocked() backgroundWork {
+	if p.jobs.known {
+		return p.jobs.counts
+	}
+	return p.bgWork
+}
+
 // backgroundWorkNow returns the recorded background work and whether there is
 // any.
 func (p *Pane) backgroundWorkNow() (backgroundWork, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.bgWork, p.bgWork.busy()
+	w := p.currentWorkLocked()
+	return w, w.busy()
 }
 
 // backgroundAge is how long a pane's background work has been seen, for the

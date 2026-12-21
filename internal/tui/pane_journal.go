@@ -39,7 +39,8 @@ func (p *Pane) watchJSONL() {
 // journalTail is where watchJSONL is in the session directory: the file it
 // reads, how far, and whether that file's first read is still to come.
 type journalTail struct {
-	beforeCommand claudeTurn // Until the next record, possibly in the next poll.
+	jobOffsets    map[string]int64 // Complete lines already read, including earlier conversations.
+	beforeCommand claudeTurn       // Until the next record, possibly in the next poll.
 	turn          claudeTurn
 	file          string
 	offset        int64
@@ -52,10 +53,13 @@ type journalTail struct {
 func (p *Pane) journalTick(t *journalTail) {
 	lastFile, lastOffset, initialRead := t.file, t.offset, !t.started
 	var complete bool
+	var jobs jobPoll
 	defer func() {
 		t.file, t.offset, t.started = lastFile, lastOffset, !initialRead
 		if p.usesClaudeTurns() {
 			p.mu.Lock()
+			p.jobs.known = p.jobs.known || jobs.known
+			p.jobs.observe(jobs.events)
 			p.turn = t.turn
 			if !complete {
 				p.turn = turnUnknown
@@ -64,7 +68,7 @@ func (p *Pane) journalTick(t *journalTail) {
 		}
 	}()
 	// Find the most recently modified .jsonl file in the session dir.
-	file := p.newestTranscript()
+	file := p.pollTranscripts(t, &jobs)
 	if file == "" {
 		// A fresh conversation can have no file until its first turn.
 		// Losing a file we were reading is not evidence of a fresh start.
@@ -108,6 +112,8 @@ func (p *Pane) journalTick(t *journalTail) {
 	complete = newOffset >= size
 	lastOffset = newOffset
 	if p.usesClaudeTurns() {
+		jobs.collect(entries, p.startedAt)
+		t.jobOffsets[file] = newOffset
 		t.observeTurn(entries, p.startedAt)
 	}
 
@@ -523,52 +529,75 @@ func (p *Pane) runDetectors(newEntries []JournalEntry) {
 // none; an empty dir is skipped. A transcript folder under both spellings of a
 // symlinked path takes the newest file of the two.
 func newestJSONLIn(dirs ...string) string {
-	var newest string
-	var newestTime time.Time
-	for _, dir := range dirs {
-		if dir == "" {
-			continue
-		}
-		file := newestJSONL(dir)
-		if file == "" {
-			continue
-		}
-		info, err := os.Stat(file)
-		if err != nil {
-			continue
-		}
-		if newest == "" || info.ModTime().After(newestTime) {
-			newest, newestTime = file, info.ModTime()
-		}
-	}
-	return newest
+	return scanTranscripts(nil, dirs...)
 }
 
 // newestTranscript is the file this pane's journal reads: the newest session
 // transcript under either spelling of its folder.
 func (p *Pane) newestTranscript() string { return newestJSONLIn(p.jsonlDir, p.jsonlRealDir) }
 
-// newestJSONL finds the most recently modified .jsonl file in dir (non-recursive,
-// excludes subdirectories like subagents/).
-func newestJSONL(dir string) string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
+func newestJSONL(dir string) string { return newestJSONLIn(dir) }
+
+// scanTranscripts walks only the main conversations, never subagent folders.
+func scanTranscripts(visit func(string, os.FileInfo), dirs ...string) string {
 	var newest string
 	var newestTime time.Time
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+	for _, dir := range dirs {
+		if dir == "" {
 			continue
 		}
-		info, err := e.Info()
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			continue
 		}
-		if info.ModTime().After(newestTime) {
-			newestTime = info.ModTime()
-			newest = filepath.Join(dir, e.Name())
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			file := filepath.Join(dir, e.Name())
+			if visit != nil {
+				visit(file, info)
+			}
+			if info.ModTime().After(newestTime) {
+				newest, newestTime = file, info.ModTime()
+			}
 		}
+	}
+	return newest
+}
+
+// Reuse the journal's directory scan and newest-file read. Older files
+// get independent offsets so a later append can close a job across /clear.
+func (p *Pane) pollTranscripts(t *journalTail, jobs *jobPoll) string {
+	if !p.usesClaudeTurns() {
+		return p.newestTranscript()
+	}
+	if t.jobOffsets == nil {
+		t.jobOffsets = make(map[string]int64)
+	}
+	var changed []string
+	newest := scanTranscripts(func(file string, info os.FileInfo) {
+		if info.ModTime().Before(p.startedAt) {
+			return
+		}
+		if info.Size() < t.jobOffsets[file] {
+			delete(t.jobOffsets, file)
+		}
+		if info.Size() > t.jobOffsets[file] {
+			changed = append(changed, file)
+		}
+	}, p.jsonlDir, p.jsonlRealDir)
+	for _, file := range changed {
+		if file == newest {
+			continue
+		}
+		entries, offset := recentJSONLEntries(file, t.jobOffsets[file])
+		t.jobOffsets[file] = offset
+		jobs.collect(entries, p.startedAt)
 	}
 	return newest
 }
@@ -626,6 +655,8 @@ func recentJSONLEntries(path string, sinceOffset int64) ([]JournalEntry, int64) 
 func parseJSONLEntry(line string) JournalEntry {
 	var raw struct {
 		Content         json.RawMessage `json:"content"`
+		Operation       string          `json:"operation"`
+		ToolResult      json.RawMessage `json:"toolUseResult"`
 		IsMeta          bool            `json:"isMeta"`
 		RowSource       string          `json:"rowSource"`
 		Type            string          `json:"type"`
@@ -656,6 +687,15 @@ func parseJSONLEntry(line string) JournalEntry {
 	entry := JournalEntry{Type: raw.Type, SessionID: raw.SessionID, Subtype: raw.Subtype,
 		CompactSummary: raw.CompactSummary, CompactTrigger: raw.CompactMetadata.Trigger,
 		Sidechain: raw.IsSidechain, Model: raw.Message.Model, Version: raw.Version, StopReason: raw.Message.StopReason}
+	switch entry.Type {
+	case "user":
+		entry.job = claudeJobStart(raw.ToolResult)
+	case "queue-operation":
+		var text string
+		if raw.Operation == "enqueue" && json.Unmarshal(raw.Content, &text) == nil {
+			entry.job = claudeJobEnd(text)
+		}
+	}
 	if entry.Type == "system" && entry.Subtype == "local_command" {
 		// System records store the text at the top level. Only the
 		// output tag is needed, never the command result itself.
@@ -720,6 +760,10 @@ func parseJSONLEntry(line string) JournalEntry {
 					strings.HasSuffix(text, "\". This may indicate the session's focus or intent.\n</system-reminder>")
 			}
 		}
+	}
+
+	if entry.Type == "user" && entry.job == nil && raw.RowSource == "recorded" {
+		entry.job = claudeJobEnd(entry.Content)
 	}
 
 	// Claude also copies /context output into a local metadata row.

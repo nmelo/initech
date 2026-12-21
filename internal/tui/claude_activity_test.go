@@ -229,7 +229,7 @@ func TestClaudeActivity_FifteenFinishedThreeWorking(t *testing.T) {
 func TestClaudeActivity_BackgroundAndIdleAlarmSurviveRepaint(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := turnPane(t, "seat")
-		turnLog(t, p, nextQuestion, finishedReply)
+		turnLog(t, p, nextQuestion, jobBash, jobResult, finishedReply)
 		turnRows(t, p, "✻ Baked for 6s · done 7:40 PM", "  ⏸ manual mode on · 1 shell")
 		p.updateActivity()
 		one := 1
@@ -237,6 +237,7 @@ func TestClaudeActivity_BackgroundAndIdleAlarmSurviveRepaint(t *testing.T) {
 		if p.Activity() != StateBackground {
 			t.Fatalf("finished with live jobs: %v", p.Activity())
 		}
+		turnLog(t, p, nextQuestion, jobBash, jobResult, finishedReply, jobDone)
 		zero := 0
 		p.observeBackground(time.Now(), true, Footer{Shells: &zero, Monitors: &zero})
 		events := makeEventCh()
