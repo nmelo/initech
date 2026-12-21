@@ -212,6 +212,72 @@ func TestClaudeTurn_LocalResultRestoresPreviousTurn(t *testing.T) {
 	}
 }
 
+// Claude Code 2.1.353 writes two system records and then a user-shaped
+// reminder for /rename. Only the session name has been replaced in the text.
+func TestClaudeTurn_RenameDoesNotStartATurn(t *testing.T) {
+	const (
+		command = `{"type":"system","subtype":"local_command","content":"<command-name>/rename</command-name>\n            <command-message>rename</command-message>\n            <command-args>Delta</command-args>"}`
+		output  = `{"type":"system","subtype":"local_command","content":"<local-command-stdout>Session renamed to: Delta</local-command-stdout>"}`
+		text    = `"<system-reminder>\nThe user named this session \"Delta\". This may indicate the session's focus or intent.\n</system-reminder>"`
+		note    = `{"type":"user","isMeta":true,"rowSource":"local","message":{"content":` + text + `}}`
+		tool    = `{"type":"assistant","message":{"stop_reason":"tool_use"}}`
+	)
+	for _, tc := range []struct {
+		name, previous, last string
+		want                 ActivityState
+	}{
+		{"finished", finishedReply, note, StateIdle},
+		{"open tool", tool, note, StateRunning},
+		{"user quotes note", finishedReply, strings.Replace(note, `"isMeta":true`, `"isMeta":false`, 1), StateRunning},
+		{"other source", finishedReply, strings.Replace(note, `"local"`, `"hook"`, 1), StateRunning},
+		{"assistant continues", finishedReply, strings.Replace(note, `"user"`, `"assistant"`, 1), StateRunning},
+		{"other reminder", finishedReply, strings.Replace(note, "named", "opened", 1), StateRunning},
+		{"text block after work", finishedReply, strings.Replace(note, text, `[{"type":"text","text":"Continue."},{"type":"text","text":`+text+`}]`, 1), StateRunning},
+		{"extra work", finishedReply, strings.Replace(note, "</system-reminder>", "</system-reminder> Continue.", 1), StateRunning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := turnPane(t, "seat")
+			turnRows(t, p, "", "")
+			var tail journalTail
+			lines := []string{nextQuestion, tc.previous, command, output}
+			check := func(row string, want ActivityState) {
+				t.Helper()
+				lines = append(lines, row)
+				s484Transcript(t, p.jsonlDir, "local.jsonl", lines...)
+				p.journalTick(&tail)
+				p.updateActivity()
+				if got := p.Activity(); got != want {
+					t.Fatalf("after %s: got %v, want %v", row, got, want)
+				}
+			}
+			check(tc.last, tc.want)
+			check(nextQuestion, StateRunning)
+			check(finishedReply, StateIdle)
+		})
+	}
+}
+
+func TestClaudeTurn_EmptyFileAndMissingTopRule(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := turnPane(t, "seat")
+		turnLog(t, p)
+		turnRows(t, p, "", "")
+		p.updateActivity()
+		<-time.After(3 * time.Second)
+		p.updateActivity()
+		if p.Activity() != StateIdle {
+			t.Fatal("empty file with a steady empty box did not settle")
+		}
+		turnLog(t, p, nextQuestion, finishedReply)
+		paintRows(t, p, []string{"❯", strings.Repeat("─", p.emu.Width()), "  ⏵⏵ auto mode on"})
+		p.markFrameChanged()
+		p.updateActivity()
+		if p.Activity() != StateRunning {
+			t.Fatal("missing top rule counted as a resting box")
+		}
+	})
+}
+
 func TestClaudeTurn_SuggestionAndQueue(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

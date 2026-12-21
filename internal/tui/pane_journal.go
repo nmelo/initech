@@ -672,6 +672,7 @@ func parseJSONLEntry(line string) JournalEntry {
 		entry.Timestamp, _ = time.Parse(time.RFC3339Nano, raw.Timestamp)
 	}
 
+	var renameNote bool
 	// Parse content array for assistant messages (text blocks, tool_use).
 	if len(raw.Message.Content) > 0 {
 		var blocks []struct {
@@ -713,13 +714,18 @@ func parseJSONLEntry(line string) JournalEntry {
 			var text string
 			if json.Unmarshal(raw.Message.Content, &text) == nil {
 				entry.Content = truncateContent(text)
+				// /rename appends a standalone reminder after its local
+				// result. A matching block in a longer message is not enough.
+				renameNote = strings.HasPrefix(text, "<system-reminder>\nThe user named this session \"") &&
+					strings.HasSuffix(text, "\". This may indicate the session's focus or intent.\n</system-reminder>")
 			}
 		}
 	}
 
 	// Claude also copies /context output into a local metadata row.
 	// Stop hook feedback can have the same flags but starts a new turn.
-	if entry.Type == "user" && raw.IsMeta && raw.RowSource == "local" && strings.HasPrefix(entry.Content, "## Context Usage\n") {
+	if entry.Type == "user" && raw.IsMeta && raw.RowSource == "local" &&
+		(renameNote || strings.HasPrefix(entry.Content, "## Context Usage\n")) {
 		entry.localOutput = true
 	}
 	return entry
