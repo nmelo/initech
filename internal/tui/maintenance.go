@@ -66,7 +66,7 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		// Working time with no bead, for the "no bead" marker (ini-wra.3).
 		p.noteNoBeadWork(now)
 		starts, treeOK := tree.runningShells(p.pid)
-		p.checkJobShells(tree, starts, treeOK)
+		p.checkJobShells(now, tree, starts, treeOK)
 		// ONE NON-BLOCKING READ PER PANE PER TICK (ini-psjt). Everything below
 		// that looks at the screen looks at this snapshot. Through the blocking
 		// accessors, a single pane whose emulator lock was held by a stalled

@@ -80,6 +80,8 @@ func (s ActivityState) String() string {
 
 // JournalEntry represents a parsed JSONL entry from a Claude Code session.
 type JournalEntry struct {
+	calls       []jobCall
+	results     []claudeJobEvent
 	job         *claudeJobEvent
 	localOutput bool // A local result in a system or metadata record.
 

@@ -39,6 +39,7 @@ func (p *Pane) watchJSONL() {
 // journalTail is where watchJSONL is in the session directory: the file it
 // reads, how far, and whether that file's first read is still to come.
 type journalTail struct {
+	jobs          jobHistory
 	jobOffsets    map[string]int64 // Complete lines already read, including earlier conversations.
 	beforeCommand claudeTurn       // Until the next record, possibly in the next poll.
 	turn          claudeTurn
@@ -112,7 +113,10 @@ func (p *Pane) journalTick(t *journalTail) {
 	complete = newOffset >= size
 	lastOffset = newOffset
 	if p.usesClaudeTurns() {
-		jobs.collect(entries, p.startedAt)
+		if lastOffset == 0 {
+			delete(t.jobs.position, file)
+		}
+		jobs.collect(&t.jobs, file, entries, p.startedAt)
 		t.jobOffsets[file] = newOffset
 		t.observeTurn(entries, p.startedAt)
 	}
@@ -586,6 +590,7 @@ func (p *Pane) pollTranscripts(t *journalTail, jobs *jobPoll) string {
 		}
 		if info.Size() < t.jobOffsets[file] {
 			delete(t.jobOffsets, file)
+			delete(t.jobs.position, file)
 		}
 		if info.Size() > t.jobOffsets[file] {
 			changed = append(changed, file)
@@ -597,7 +602,7 @@ func (p *Pane) pollTranscripts(t *journalTail, jobs *jobPoll) string {
 		}
 		entries, offset := recentJSONLEntries(file, t.jobOffsets[file])
 		t.jobOffsets[file] = offset
-		jobs.collect(entries, p.startedAt)
+		jobs.collect(&t.jobs, file, entries, p.startedAt)
 	}
 	return newest
 }
@@ -659,6 +664,7 @@ func parseJSONLEntry(line string) JournalEntry {
 		ToolResult      json.RawMessage `json:"toolUseResult"`
 		IsMeta          bool            `json:"isMeta"`
 		RowSource       string          `json:"rowSource"`
+		TurnOrigin      string          `json:"turnOrigin"`
 		Type            string          `json:"type"`
 		Subtype         string          `json:"subtype"`
 		Timestamp       string          `json:"timestamp"`
@@ -716,17 +722,17 @@ func parseJSONLEntry(line string) JournalEntry {
 	// Parse content array for assistant messages (text blocks, tool_use).
 	if len(raw.Message.Content) > 0 {
 		var blocks []struct {
-			Type  string `json:"type"`
-			Text  string `json:"text"`
-			Name  string `json:"name"`
-			Input struct {
-				Command string `json:"command"`
+			ID      string `json:"id"`
+			UseID   string `json:"tool_use_id"`
+			IsError bool   `json:"is_error"`
+			Type    string `json:"type"`
+			Text    string `json:"text"`
+			Name    string `json:"name"`
+			Input   struct {
+				Command string          `json:"command"`
+				Timeout json.RawMessage `json:"timeout_ms"`
 			} `json:"input"`
-			Content []struct {
-				Type     string `json:"type"`
-				Text     string `json:"text"`
-				ExitCode *int   `json:"exit_code"`
-			} `json:"content"`
+			Content json.RawMessage `json:"content"`
 		}
 		if json.Unmarshal(raw.Message.Content, &blocks) == nil {
 			for _, b := range blocks {
@@ -735,16 +741,47 @@ func parseJSONLEntry(line string) JournalEntry {
 					entry.Content = truncateContent(b.Text)
 				case "tool_use":
 					entry.ToolName = b.Name
+					if b.ID != "" && (entry.Type == "assistant" || entry.Type == "api-request-blob") {
+						switch b.Name {
+						case "Bash", "Monitor", "Agent", "TaskStop":
+							entry.calls = append(entry.calls, jobCall{id: b.ID, kind: b.Name, timeout: monitorTimeout(b.Input.Timeout)})
+						}
+					}
 					if b.Input.Command != "" {
 						entry.Content = truncateContent(b.Input.Command)
 					}
 				case "tool_result":
-					for _, c := range b.Content {
-						if c.Type == "text" {
-							entry.Content = truncateContent(c.Text)
+					var content []struct {
+						Type     string `json:"type"`
+						Text     string `json:"text"`
+						ExitCode *int   `json:"exit_code"`
+					}
+					var resultText string
+					if len(b.Content) > 0 && b.Content[0] == '"' {
+						_ = json.Unmarshal(b.Content, &resultText)
+					} else if json.Unmarshal(b.Content, &content) == nil {
+						for _, c := range content {
+							if c.Type == "text" {
+								entry.Content = truncateContent(c.Text)
+								if resultText == "" {
+									resultText = c.Text
+								}
+							}
+							if c.ExitCode != nil {
+								entry.ExitCode = *c.ExitCode
+							}
 						}
-						if c.ExitCode != nil {
-							entry.ExitCode = *c.ExitCode
+					}
+					if b.IsError {
+						entry.job = nil
+						continue
+					}
+					if entry.job != nil {
+						entry.job.call = b.UseID
+					} else if (entry.Type == "api-request-blob" || entry.Type == "user") && b.UseID != "" {
+						if job := resultJob(resultText); job != nil {
+							job.call = b.UseID
+							entry.results = append(entry.results, *job)
 						}
 					}
 				}
@@ -762,7 +799,7 @@ func parseJSONLEntry(line string) JournalEntry {
 		}
 	}
 
-	if entry.Type == "user" && entry.job == nil && raw.RowSource == "recorded" && len(raw.Message.Content) > 0 && raw.Message.Content[0] == '"' {
+	if entry.Type == "user" && entry.job == nil && (raw.RowSource == "recorded" || raw.TurnOrigin == "task_notification") && len(raw.Message.Content) > 0 && raw.Message.Content[0] == '"' {
 		entry.job = claudeJobEnd(entry.Content)
 	}
 

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -9,28 +10,85 @@ import (
 // A tool call requests a job. Its result confirms the launch and supplies
 // the ID that Claude uses in notifications, even after a conversation change.
 type claudeJobEvent struct {
-	id    string
-	kind  string // Bash, Monitor, Agent or empty for a terminal notification
-	start time.Time
+	id      string
+	kind    string // Bash, Monitor, Agent or empty for a terminal notification
+	start   time.Time
+	call    string
+	timeout time.Duration
+}
+
+// Claude returns timeoutMs=300000 for a Monitor without timeout_ms.
+const monitorDefaultTimeout = 5 * time.Minute
+
+// A compact result has no timestamp. Keep the first location of the
+// corresponding tool call even if Claude later replays the same history.
+type jobCall struct {
+	id, kind string
+	at       time.Time
+	timeout  time.Duration
+}
+
+func monitorTimeout(raw json.RawMessage) time.Duration {
+	if len(raw) == 0 {
+		return 0
+	}
+	ms, err := strconv.ParseInt(strings.Trim(string(raw), `"`), 10, 64)
+	if err != nil || ms <= 0 || ms > int64((1<<63-1)/time.Millisecond) {
+		return 0
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+// Only match Claude's launch envelope in a successful tool_result.
+// A filename, description or command that happens to mention an ID
+// is never an instruction to open or close a job.
+func resultJob(text string) *claudeJobEvent {
+	var kind, rest string
+	switch {
+	case strings.HasPrefix(text, "Command running in background with ID: "):
+		kind, rest = "Bash", strings.TrimPrefix(text, "Command running in background with ID: ")
+	case strings.HasPrefix(text, "Monitor started (task "):
+		kind, rest = "Monitor", strings.TrimPrefix(text, "Monitor started (task ")
+	case strings.HasPrefix(text, "Async agent launched"):
+		_, rest, _ = strings.Cut(text, "agentId: ")
+		kind = "Agent"
+	case strings.HasPrefix(text, `{"message":"Successfully stopped task: `):
+		return claudeJobStart(json.RawMessage(text))
+	default:
+		return nil
+	}
+	id, _, _ := strings.Cut(rest, " ")
+	if n := strings.IndexAny(id, ",.\n\r\t)"); n >= 0 {
+		id = id[:n]
+	}
+	if id == "" {
+		return nil
+	}
+	return &claudeJobEvent{id: id, kind: kind}
 }
 
 func claudeJobStart(raw json.RawMessage) *claudeJobEvent {
 	var result struct {
-		Shell      string `json:"backgroundTaskId"`
-		Task       string `json:"taskId"`
-		Persistent *bool  `json:"persistent"`
-		Agent      string `json:"agentId"`
-		Async      bool   `json:"isAsync"`
-		Status     string `json:"status"`
+		Shell      string          `json:"backgroundTaskId"`
+		Task       string          `json:"taskId"`
+		Persistent *bool           `json:"persistent"`
+		Agent      string          `json:"agentId"`
+		Async      bool            `json:"isAsync"`
+		Status     string          `json:"status"`
+		Timeout    json.RawMessage `json:"timeoutMs"`
+		Stopped    string          `json:"task_id"`
+		Message    string          `json:"message"`
 	}
 	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &result) != nil {
 		return nil
 	}
 	switch {
+	case result.Stopped != "" && strings.HasPrefix(result.Message, "Successfully stopped task: "):
+		return &claudeJobEvent{id: result.Stopped}
 	case result.Shell != "":
 		return &claudeJobEvent{id: result.Shell, kind: "Bash"}
 	case result.Task != "" && result.Persistent != nil:
-		return &claudeJobEvent{id: result.Task, kind: "Monitor"}
+		return &claudeJobEvent{id: result.Task, kind: "Monitor", timeout: monitorTimeout(result.Timeout)}
 	case result.Agent != "" && (result.Async || result.Status == "async_launched"):
 		return &claudeJobEvent{id: result.Agent, kind: "Agent"}
 	}
@@ -155,19 +213,80 @@ type jobPoll struct {
 	known  bool
 }
 
-func (poll *jobPoll) collect(entries []JournalEntry, started time.Time) {
+// jobHistory belongs to the journal worker. Position is per file, since
+// another conversation's last timestamp cannot date the start of this one.
+type jobHistory struct {
+	position map[string]time.Time
+	calls    map[string]jobCall
+}
+
+func (poll *jobPoll) collect(h *jobHistory, file string, entries []JournalEntry, started time.Time) {
+	if h.position == nil {
+		h.position = make(map[string]time.Time)
+		h.calls = make(map[string]jobCall)
+	}
+	at := h.position[file]
 	for _, e := range entries {
 		if e.Sidechain {
 			continue
 		}
 		poll.known = true
-		if e.job == nil || e.Timestamp.IsZero() || e.Timestamp.Before(started) {
-			continue
+		if !e.Timestamp.IsZero() {
+			at = e.Timestamp
 		}
-		job := *e.job
-		job.start = e.Timestamp
-		poll.events = append(poll.events, job)
+		for _, call := range e.calls {
+			if _, known := h.calls[call.id]; !known {
+				call.at = at
+				h.calls[call.id] = call
+			}
+		}
+		if e.job != nil {
+			poll.record(h, *e.job, e.Timestamp, started)
+		}
+		for _, job := range e.results {
+			poll.record(h, job, e.Timestamp, started)
+		}
 	}
+	h.position[file] = at
+}
+
+func (poll *jobPoll) record(h *jobHistory, job claudeJobEvent, at, started time.Time) {
+	call := h.calls[job.call]
+	if at.IsZero() {
+		// An undated result by itself may be an old API replay. A
+		// matching earlier call must establish its place in this process.
+		if call.at.IsZero() || (call.kind != job.kind && !(call.kind == "TaskStop" && job.kind == "")) {
+			return
+		}
+		at = call.at
+	}
+	if at.Before(started) || (!call.at.IsZero() && call.at.Before(started)) {
+		// Remember the ID as closed, even when another file delivered
+		// a compact copy before we reached the original record.
+		poll.events = append(poll.events, claudeJobEvent{id: job.id})
+		return
+	}
+	job.start = at
+	if job.kind == "Monitor" && job.timeout == 0 {
+		job.timeout = call.timeout
+		if job.timeout == 0 {
+			job.timeout = monitorDefaultTimeout
+		}
+	}
+	poll.events = append(poll.events, job)
+}
+
+func (j *claudeJobs) expireMonitors(now time.Time) {
+	if j.counts.monitors == 0 {
+		return
+	}
+	var ends []claudeJobEvent
+	for id, job := range j.open {
+		if job.kind == "Monitor" && !now.Before(job.start.Add(job.timeout)) {
+			ends = append(ends, claudeJobEvent{id: id})
+		}
+	}
+	j.observe(ends)
 }
 
 const missingJobTimeout = 30 * time.Second
@@ -175,10 +294,11 @@ const missingJobTimeout = 30 * time.Second
 // checkJobShells is independent of the screen read. Only a fresh sample
 // containing Claude can establish absence. Repeated polls of one sample
 // do not advance the timer. An agent lives inside Claude and has no shell.
-func (p *Pane) checkJobShells(tree *procTree, starts []time.Time, ok bool) {
+func (p *Pane) checkJobShells(now time.Time, tree *procTree, starts []time.Time, ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	j := &p.jobs
+	j.expireMonitors(now)
 	n := j.counts.shells + j.counts.monitors
 	j.processSince = time.Time{}
 	if !p.alive || !ok || n == 0 || tree.taken.Before(j.newestLaunch) {
