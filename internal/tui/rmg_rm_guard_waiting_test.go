@@ -111,6 +111,15 @@ func TestRmGuard_ItClearsWhenTheCountdownBlocksIt(t *testing.T) {
 		t.Fatal("precondition: waiting")
 	}
 	lvxwPaint(p, dmiScreen(t, "haiku312_rm_guard_autodenied_w80.txt"))
+	// The auto-denial capture still shows a spinner above /effort.
+	// Waiting clears before the follow-up finishes and the box rests.
+	p.markFrameChanged()
+	rmgTick(p)
+	if p.Activity() != StateRunning {
+		t.Fatalf("after denial while still thinking: %s", p.Activity())
+	}
+	lvxwPaint(p, dmiScreen(t, "haiku312_state_idle_w80.txt"))
+	p.markFrameChanged()
 	p.mu.Lock()
 	p.lastOutputTime = time.Now().Add(-time.Minute)
 	p.mu.Unlock()

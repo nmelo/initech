@@ -40,7 +40,7 @@ func drawnRows(e *vt.Emulator) int {
 // can leave unused terminal rows below their prompt. Fullscreen programs
 // address the entire terminal.
 func liveViewEnd(e *vt.Emulator, visibleRows int) int {
-	if e.Height() == shortTileTerminalRows && visibleRows <= shortPaneRows && !e.IsAltScreen() {
+	if e.Height() == shortTileTerminalRows && visibleRows <= minTileRows && !e.IsAltScreen() {
 		return drawnRows(e)
 	}
 	return e.Height()

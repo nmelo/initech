@@ -158,9 +158,8 @@ func TestUpdateActivity_OpenCodeAgent_StaysRunningDuringPause(t *testing.T) {
 	}
 }
 
-// TestUpdateActivity_ClaudeCodeAgent_IdleAt2s verifies the original 2s threshold
-// still applies to claude-code agents for the activity bar (regression guard).
-func TestUpdateActivity_ClaudeCodeAgent_IdleAt2s(t *testing.T) {
+// A silent Claude pane without turn evidence must never trip an idle alarm.
+func TestUpdateActivity_ClaudeCodeAgent_SilenceWithoutEvidence(t *testing.T) {
 	ch := makeEventCh()
 	p := &Pane{
 		name:                  "eng1",
@@ -171,19 +170,18 @@ func TestUpdateActivity_ClaudeCodeAgent_IdleAt2s(t *testing.T) {
 		agentType:             "claude-code",
 		eventCh:               ch,
 		idleWithBeadThreshold: defaultIdleWithBeadThreshold,
-		lastOutputTime:        time.Now().Add(-3 * time.Second), // past 2s CC threshold
+		lastOutputTime:        time.Now().Add(-2 * time.Minute),
 	}
 
 	p.updateActivity()
 
-	if p.activity != StateIdle {
-		t.Errorf("Claude Code agent with 3s gap: activity = %v, want StateIdle", p.activity)
+	if p.activity != StateRunning {
+		t.Errorf("Claude Code without evidence: activity = %v, want StateRunning", p.activity)
 	}
-	// Should NOT fire bead notification (only 3s, not 60s).
 	evs := drainEvents(ch)
 	for _, ev := range evs {
 		if ev.Type == EventAgentIdleWithBead {
-			t.Error("unexpected bead notification at 3s — should wait for 60s threshold")
+			t.Error("missing evidence fired an idle notification")
 		}
 	}
 }

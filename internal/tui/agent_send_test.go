@@ -293,7 +293,7 @@ func TestAgentSendCapturedStates(t *testing.T) {
 			expected["draft"] = append(expected["draft"], base+"draft", base+"fold")
 		}
 	}
-	expected["idle"] = append(expected["idle"], "local-opencode-w47-answered")
+	expected["idle"] = append(expected["idle"], "local-opencode-w47-answered", "local-opencode-w57-answered", "local-opencode-w63-idle")
 	expected["draft"] = append(expected["draft"], "local-opencode-w47-short", "local-opencode-w47-long", "local-opencode-w32-rewrap")
 	files, err := filepath.Glob("testdata/agent_send/*.txt")
 	if err != nil {

@@ -50,3 +50,33 @@ func TestCommandOnlyAgentUsesItsExecutable(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenCodeLaunch(t *testing.T) {
+	t.Setenv("INITECH_MOCK_AGENT", "")
+	root := t.TempDir()
+	for _, tc := range []struct {
+		command        []string
+		explicit, want string
+	}{
+		{[]string{"env", "LANG=C", "opencode", "--standalone", "--auto"}, "", "opencode"},
+		{[]string{filepath.Join("bin", "env"), "A=1", "B=", "C=a b", "D=x=y", "E=5", filepath.Join("bin", "opencode.exe")}, "", "opencode"},
+		{[]string{"A_1=x", "opencode"}, "", "opencode"},
+		{[]string{"env", "A=x", "opencode"}, "claude-code", "claude-code"},
+		{[]string{"env", "A=x", "opencode"}, "generic", "generic"},
+		{[]string{"env", "A=x", "my-opencode"}, "", "claude-code"},
+		{[]string{"env", "A=x", "node", "opencode"}, "", "claude-code"},
+		{[]string{"env", "bad-name=x", "opencode"}, "", "claude-code"},
+		{[]string{"A=/bin/opencode"}, "", "claude-code"},
+		{nil, "", "claude-code"},
+	} {
+		ov := config.RoleOverride{Dir: root, Command: tc.command, AgentType: tc.explicit}
+		project := &config.Project{Root: root, RoleOverrides: map[string]config.RoleOverride{"seat": ov}}
+		cfg, err := buildAgentPaneConfig("seat", project)
+		if err != nil || cfg.AgentType != tc.want || len(tc.command) > 0 && !slices.Equal(cfg.Command, tc.command) {
+			t.Errorf("command %q explicit %q: got %q, %v, want %q with original command", tc.command, tc.explicit, cfg.AgentType, err, tc.want)
+		}
+		if tc.want == "opencode" && (!cfg.NoBracketedPaste || cfg.SubmitKey != "enter") {
+			t.Errorf("command %q did not select raw input and Enter", tc.command)
+		}
+	}
+}

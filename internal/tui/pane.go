@@ -42,7 +42,7 @@ const (
 	// no work happening. Appended rather than inserted so the existing constants
 	// keep their values (ini-2x8.1).
 	StateWaitingInput
-	// StateBackground: the pane is quiet but Claude Code's footer shows a
+	// StateBackground: the pane is quiet but has an open
 	// background shell, monitor or background agent (ini-pi8p). Never stored:
 	// Activity derives it from a stored StateIdle and the maintenance tick's
 	// background record, so no detector's transitions change. Appended so
@@ -80,6 +80,11 @@ func (s ActivityState) String() string {
 
 // JournalEntry represents a parsed JSONL entry from a Claude Code session.
 type JournalEntry struct {
+	calls       []jobCall
+	results     []claudeJobEvent
+	job         *claudeJobEvent
+	localOutput bool // A local result in a system or metadata record.
+
 	Type      string    // "user", "assistant", "progress", "system", "last-prompt", etc.
 	Content   string    // Text content (assistant message, tool output). Capped at 4KB.
 	ToolName  string    // For tool_use/tool_result: which tool was called.
@@ -89,12 +94,15 @@ type JournalEntry struct {
 
 	// Context reading (ini-484): the reply's model and the tokens it was
 	// sent (input + cache creation + cache read), when it carries usage.
-	Model         string
-	ContextTokens int64
-	HasUsage      bool
-	Sidechain     bool   // A subagent's entry, not the pane's own conversation.
-	Subtype       string // A system entry's kind: "compact_boundary" after a compaction.
-	Version       string // The Claude Code version that wrote the entry, as the transcript names it.
+	Model          string
+	ContextTokens  int64
+	HasUsage       bool
+	Sidechain      bool   // A subagent's entry, not the pane's own conversation.
+	Subtype        string // A system entry's kind: "compact_boundary" after a compaction.
+	CompactSummary bool   // Claude places a conversation summary in a synthetic user record.
+	CompactTrigger string // Manual or automatic compaction, on a boundary.
+	StopReason     string // Assistant turn boundary reported in the transcript.
+	Version        string // The Claude Code version that wrote the entry, as the transcript names it.
 }
 
 const (
@@ -320,6 +328,11 @@ type Pane struct {
 	eventQuit             <-chan struct{}   // Ends a sender report waiting for room in the TUI.
 	safeGo                func(func())      // Launches a goroutine with panic recovery. Set by TUI after creation.
 	goWg                  sync.WaitGroup    // Tracks goroutines launched by Start(). Wait in Close().
+	turn                  claudeTurn        // Latest main turn published by the journal worker, under mu.
+	emptySince            time.Time         // A steady empty composer before the first turn, under mu.
+	jobDisagreement       jobDisagreement   // A status warning only. Guarded by mu.
+	evidenceMissingSince  time.Time         // First consecutive uncertain activity tick, under mu.
+	claudeFrame           claudeFrameCache  // Maintenance goroutine only.
 	sessionDesc           string            // Session description extracted from cursor row.
 	beadIDs               []string          // The OVERRIDE's bead IDs (initech bead, assign, deliver); non-empty means an override is in force. First is primary.
 	beadTitle             string            // The override's bead title.
@@ -366,6 +379,7 @@ type Pane struct {
 	screenSkipSince              time.Time       // When the main loop first found this pane's emulator lock held (ini-psjt).
 	screenSkipLogged             time.Time       // Last time that skip was logged; rate-limits the record.
 	lastEmuCols, lastEmuRows     int             // Emulator size last seen under its lock (ini-psjt); emuSize's fallback.
+	jobs                         claudeJobs      // Background jobs since this process started. Guarded by mu.
 	bgWork                       backgroundWork  // Background work shown: the footer's, checked against the process tree (ini-b4l0, ini-d2sx).
 	pendingInput                 string          // First line of text left unsent in the input box at the last tick, "" when none (ini-b5w).
 	bgFooter                     backgroundWork  // The footer's own counts, and since when it has shown work (ini-d2sx).
@@ -533,12 +547,17 @@ func (r Region) TerminalSize() (cols, rows int) {
 	return
 }
 
-// shortTileTerminalRows gives a child enough room to draw its composer
-// even when its entire tile fits in a single row.
-const shortTileTerminalRows = 40
+// At 49 columns a 600-character paste left Claude's box cut off at nine
+// rows and submitted at ten. Keep sizing separate from the send guard:
+// shortPaneRows is about reading a terminal that is already small.
+const (
+	minTileRows           = 10
+	shortTileTerminalRows = 40
+	offscreenCols         = 80
+)
 
 func exactTerminalRows(rows int) int {
-	if rows < shortPaneRows {
+	if rows < minTileRows {
 		return shortTileTerminalRows
 	}
 	return rows
@@ -566,6 +585,7 @@ func (p *Pane) inheritViewport(old *Pane) {
 
 // PaneConfig describes how to launch a pane's process.
 type PaneConfig struct {
+	OutputActivity   bool     // Unrecognised, untyped command. Keep delivery settings and use PTY recency for activity.
 	Name             string   // Display name (role name).
 	Command          []string // Command + args. Empty means use $SHELL.
 	Dir              string   // Working directory. Empty means inherit.
@@ -950,7 +970,7 @@ func (p *Pane) ResizeExact(rows, cols int) {
 // that needs to react to a mode that just changed (see
 // checkAltScreenTransition).
 //
-// Below six visible rows both modes use the same 40-row terminal. Otherwise:
+// Below minTileRows both modes use the same 40-row terminal. Otherwise:
 //
 //   - Normal (non-alt-screen) child: inflate to effectiveEmuRows(rows) -- a
 //     TALLER virtual screen so a live region (an AskUserQuestion modal, an
@@ -988,9 +1008,14 @@ func (p *Pane) resizeUnder(e *vt.Emulator, rows, cols int) {
 	// window asked (D8), so the agent never draws under it.
 	rows = p.stripRows(rows, cols)
 	emuRows := exactTerminalRows(rows)
-	if rows >= shortPaneRows && !e.IsAltScreen() {
+	if rows >= minTileRows && !e.IsAltScreen() {
 		emuRows = effectiveEmuRows(rows)
 	}
+	p.resizeTerminal(e, emuRows, cols)
+}
+
+// resizeTerminal applies the final dimensions under both resize locks.
+func (p *Pane) resizeTerminal(e *vt.Emulator, emuRows, cols int) {
 	if ptmx := p.ptyHandle(); ptmx != nil {
 		ptmx.Resize(cols, emuRows)
 	}
@@ -1008,7 +1033,17 @@ func (p *Pane) resizeUnder(e *vt.Emulator, rows, cols int) {
 // then the pane keeps drawing its last frame; a wedged pane would not have
 // repainted into the new size anyway.
 func (p *Pane) resizeFromMainLoop(rows, cols int) {
-	if p.withScreenWrite(func(e *vt.Emulator) { p.resizeUnder(e, rows, cols) }) {
+	// A zero viewport means this window owns the pane but has no tile
+	// for it. No strip or buffer-mode transition can consume its rows.
+	if p.withScreenWrite(func(e *vt.Emulator) {
+		if rows == 0 && cols == 0 {
+			p.modeRows.Store(0)
+			p.noteRequest(0, 0, true)
+			p.resizeTerminal(e, shortTileTerminalRows, offscreenCols)
+			return
+		}
+		p.resizeUnder(e, rows, cols)
+	}) {
 		p.pendingResize = nil
 		return
 	}
@@ -1160,6 +1195,12 @@ func (p *Pane) ForwardWheel(lx, ly int, up bool, mods tcell.ModMask) {
 	p.ForwardMouse(uv.MouseWheelEvent{X: emuX, Y: emuY, Button: button, Mod: uvKeyMods(mods)})
 }
 
+// viewportRows is the number of agent rows visible above the list strip.
+func (p *Pane) viewportRows() int {
+	cols, rows := p.region.TerminalSize()
+	return p.stripRows(rows, cols)
+}
+
 // maxScrollOffset returns the largest meaningful scrollOffset. Beyond this
 // value the view window would extend past the top of the virtual buffer
 // (scrollback + screen). The formula is scrollbackLen + emuHeight - termRows.
@@ -1176,7 +1217,7 @@ func (p *Pane) maxScrollOffset() int {
 func (p *Pane) maxScrollOffsetOn(e *vt.Emulator) int {
 	termRows := e.Height()
 	if p.region.H > 0 {
-		_, termRows = p.region.TerminalSize()
+		termRows = p.viewportRows()
 	}
 	max := maxScrollOffsetFor(e, termRows)
 	p.lastMaxScroll = max
@@ -1211,17 +1252,18 @@ func (p *Pane) applyScrollAnchorOn(e *vt.Emulator) {
 //
 // Usage: emuRow = startRow + (screenRow - renderOffset)
 func (p *Pane) contentOffset() (startRow, renderOffset int) {
-	if p.withScreen(func(e *vt.Emulator) { startRow, renderOffset = p.contentOffsetOn(e) }) {
+	termRows := p.viewportRows()
+	if p.withScreen(func(e *vt.Emulator) { startRow, renderOffset = p.contentOffsetOn(e, termRows) }) {
 		return startRow, renderOffset
 	}
 	return p.lastStartRow, p.lastRenderOffset
 }
 
 // contentOffsetOn is contentOffset inside a withScreen region (ini-psjt).
-// Remembers its answer for the non-blocking wrapper's fallback.
-func (p *Pane) contentOffsetOn(e *vt.Emulator) (startRow, renderOffset int) {
+// Anchor to the rows the renderer can draw above the strip. Using the full
+// tile here clips the bottom of a scrolling terminal, including the prompt.
+func (p *Pane) contentOffsetOn(e *vt.Emulator, termRows int) (startRow, renderOffset int) {
 	defer func() { p.lastStartRow, p.lastRenderOffset = startRow, renderOffset }()
-	_, termRows := p.region.TerminalSize()
 	if p.scrollOffset > 0 {
 		return scrollbackViewTop(e, termRows, p.scrollOffset), 0
 	}
@@ -2108,6 +2150,10 @@ func (p *Pane) RecentEntries() []JournalEntry {
 func (p *Pane) Activity() ActivityState {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.activityLocked()
+}
+
+func (p *Pane) activityLocked() ActivityState {
 	// A quiet pane with text left in its input box is pending input
 	// (ini-b5w); one with background work is background (ini-pi8p). Only an
 	// idle pane: running, waiting, suspended and dead are stronger. Pending
@@ -2116,7 +2162,7 @@ func (p *Pane) Activity() ActivityState {
 		if p.pendingInput != "" {
 			return StatePendingInput
 		}
-		if p.bgWork.busy() {
+		if p.currentWorkLocked().busy() {
 			return StateBackground
 		}
 	}

@@ -15,6 +15,92 @@ func openCodeCapture(t *testing.T, width int, name string) string {
 	return agentCapture(t, fmt.Sprintf("local-opencode-w%d-%s", width, name))
 }
 
+// OpenCode 2.5.1, with the home and session footers from two env launches.
+// A usable frame in the send reader must also reach the key classifier.
+func TestOpenCodeKeystrokeFrames(t *testing.T) {
+	p := &Pane{agentType: config.AgentTypeOpenCode}
+	for _, tc := range []struct {
+		screen string
+		kind   keystrokeKind
+	}{
+		{openCodeCapture(t, 63, "idle"), kindComposer},
+		{openCodeCapture(t, 57, "answered"), kindComposer},
+		{openCodeCapture(t, 47, "idle"), kindComposer},
+		{agentCapture(t, "auto-opencode-w47-dialog"), kindDialog},
+		{"", kindUnknown},
+	} {
+		s := keystrokeClassifyRows(p, rowsOf(tc.screen))
+		if s.kind != tc.kind || len(s.draft) != 0 || keystrokeJudge(p, s, "enter", false) == "" {
+			t.Errorf("got %+v, want %s without a submittable draft", s, tc.kind)
+		}
+	}
+}
+
+// The child keeps the draft after the send's Enter. Even if the screen
+// never changes, a local agent can submit that exact draft only once.
+func TestOpenCodeKeystroke(t *testing.T) {
+	const short = "[from agent] a short test line, typed and not sent"
+	const reply = "Reply with OK only."
+	draft := openCodeCapture(t, 47, "short")
+	for _, tc := range []struct {
+		name             string
+		width            int
+		body, echo, next string
+		allow            bool
+	}{
+		{"wrapped", 47, short, draft, "", true},
+		{"indented", 47, "first\n  second", strings.Replace(draft, "  [from agent] a short test line, typed\n  ┃  and not sent", "  first\n  ┃    second", 1), "", true},
+		{"narrow", 32, reply + " This sample should wrap onto multiple lines.", openCodeCapture(t, 32, "draft"), "", true},
+		{"home", 80, reply, openCodeCapture(t, 80, "draft"), "", true},
+		{"edited", 47, short, draft, "", false},
+		{"changed", 47, short, draft, strings.Replace(draft, "short", "other", 1), false},
+		{"indent", 47, short, draft, strings.Replace(draft, "and not", " and not", 1), false},
+		{"partial", 47, short, draft, strings.Replace(draft, "and not sent", "and", 1), false},
+		{"fold", 47, short, agentCapture(t, "auto-opencode-w47-one"), draft, false},
+		{"literal-fold", 47, "[Pasted ~1 lines]", agentCapture(t, "auto-opencode-w47-one"), "", false},
+		{"tail", 47, short, strings.Replace(draft, "[from agent] ", "", 1), draft, false},
+		{"dialog", 47, short, draft, agentCapture(t, "auto-opencode-w47-dialog"), false},
+		{"empty", 47, short, draft, openCodeCapture(t, 47, "idle"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				app, p, child, _ := narrowRig(t, config.AgentTypeOpenCode, openCodeCapture(t, tc.width, "idle"), tc.width)
+				child.takes = func(int) bool { return false }
+				child.shows = tc.echo
+				child.key = func(b string) {
+					if b == tc.body {
+						child.paint(tc.echo)
+					}
+				}
+				v := v69Send(t, app, p.name, tc.body, true)
+				synctest.Wait()
+				if v.Delivery != DeliveryNotDelivered || child.enters.Load() != 1 {
+					t.Fatalf("expected one untaken submit, got %+v, %d Enters", v, child.enters.Load())
+				}
+				if tc.next != "" {
+					child.paint(tc.next)
+				}
+				if tc.name == "edited" {
+					p.operatorKeys.Add(1) // Even editing back to the original breaks ownership.
+				}
+				app.keystrokeIdentify = keyCaller("eng1")
+				req := IPCRequest{Target: p.name, Keys: []string{"enter"}}
+				first := keyCall(t, app, req)
+				second := keyCall(t, app, req)
+				synctest.Wait()
+				want := int32(1)
+				if tc.allow {
+					want++
+				}
+				if first.OK != tc.allow || (first.Delivery == DeliveryDelivered) != tc.allow ||
+					second.OK || second.Delivery != DeliveryNotDelivered || child.enters.Load() != want {
+					t.Fatalf("first %+v, second %+v, got %d Enters, want %d", first, second, child.enters.Load(), want)
+				}
+			})
+		})
+	}
+}
+
 // Exercise the actual IPC send, including readiness, the PTY stream and the
 // verdict. The raw child repaints when the body arrives. pkinFake already
 // handles bracketed multi-line bodies and a delayed repaint after Enter.

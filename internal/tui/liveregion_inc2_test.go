@@ -33,16 +33,28 @@ func fillScreenInPlace(emu *vt.SafeEmulator, n int, prefix string) {
 	}
 }
 
+// An eight-row tile shows the last eight lines of a 40-row terminal.
+// Keep this expectation independent of the production sizing constants.
+func filledEightRowTile(t *testing.T, prefix string) *Pane {
+	t.Helper()
+	const visible, cols = 8, 40
+	emu := vt.NewSafeEmulator(cols, visible)
+	p := &Pane{emu: emu, alive: true, region: Region{W: cols, H: visible + 2}}
+	p.Resize(visible, cols)
+	if got := emu.Height(); got != 40 {
+		t.Fatalf("eight-row tile has %d terminal rows, want 40", got)
+	}
+	fillScreenInPlace(emu, emu.Height(), prefix)
+	return p
+}
+
 // TestMaxScrollOffset_AccountsForScreenOverflow proves maxScrollOffset includes
 // the screen overflow (emuHeight-visible) so the wheel reaches the clipped top
 // and no further — no over-scroll above the top, no under-scroll past live.
 func TestMaxScrollOffset_AccountsForScreenOverflow(t *testing.T) {
-	const visible, cols = 8, 40
-	emu := vt.NewSafeEmulator(cols, visible)
-	p := &Pane{emu: emu, alive: true}
-	p.region = Region{X: 0, Y: 0, W: cols, H: visible + 2}
-	p.Resize(visible, cols) // emu -> 24
-	fillScreenInPlace(emu, emu.Height(), "R")
+	p := filledEightRowTile(t, "R")
+	emu := p.Emulator()
+	_, visible := p.region.TerminalSize()
 	if sb := emu.ScrollbackLen(); sb != 0 {
 		t.Fatalf("precondition: want empty scrollback, got %d", sb)
 	}
@@ -53,14 +65,14 @@ func TestMaxScrollOffset_AccountsForScreenOverflow(t *testing.T) {
 
 	// Live edge shows the BOTTOM rows, not the top (no under-scroll).
 	p.scrollOffset = 0
-	if live := renderAtCurrentOffset(p); !strings.Contains(live, "R24") || strings.Contains(live, "R01") {
-		t.Errorf("live edge should show bottom (R24) and not top (R01):\n%s", live)
+	if live := strings.Fields(renderAtCurrentOffset(p)); strings.Join(live, " ") != "R33 R34 R35 R36 R37 R38 R39 R40" {
+		t.Errorf("live rows = %v, want R33 through R40", live)
 	}
 
 	// At max scroll the TOP row is reachable.
 	p.scrollOffset = p.maxScrollOffset()
-	if top := renderAtCurrentOffset(p); !strings.Contains(top, "R01") {
-		t.Errorf("at maxScroll the top row R01 should be visible:\n%s", top)
+	if top := strings.Fields(renderAtCurrentOffset(p)); strings.Join(top, " ") != "R01 R02 R03 R04 R05 R06 R07 R08" {
+		t.Errorf("rows at maximum scroll = %v, want R01 through R08", top)
 	}
 
 	// ScrollUp past the top clamps (no over-scroll).
@@ -75,33 +87,20 @@ func TestMaxScrollOffset_AccountsForScreenOverflow(t *testing.T) {
 // the correct row of the taller emulator (forwardMouseEvent uses
 // emuY = startRow + (ly - renderOffset)).
 func TestMouseCoordMapping_TallerEmu(t *testing.T) {
-	const visible, cols = 8, 40
-	emu := vt.NewSafeEmulator(cols, visible)
-	p := &Pane{emu: emu, alive: true}
-	p.region = Region{X: 0, Y: 0, W: cols, H: visible + 2}
-	p.Resize(visible, cols) // emu -> 24
-	fillScreenInPlace(emu, emu.Height(), "M")
+	p := filledEightRowTile(t, "M")
+	emu := p.Emulator()
+	cols, visible := p.region.TerminalSize()
 
 	p.scrollOffset = 0
 	startRow, renderOffset := p.contentOffset()
-	if startRow == 0 {
-		t.Fatalf("precondition: expected a bottom-anchored startRow>0 for a taller emu, got 0")
-	}
-
-	// Bottom visible row maps to the bottom drawn emu row (M24).
-	lyBottom := visible - 1
-	emuYBottom := startRow + (lyBottom - renderOffset)
-	if got := rowText(emu, emuYBottom, cols); !strings.Contains(got, "M24") {
-		t.Errorf("bottom window row (ly=%d) mapped to emu row %d = %q, want bottom content M24 (startRow=%d)",
-			lyBottom, emuYBottom, strings.TrimSpace(got), startRow)
-	}
-	// Top visible row maps to startRow (the window top), not emu row 0.
-	emuYTop := startRow + (0 - renderOffset)
-	if emuYTop != startRow {
-		t.Errorf("top window row mapped to emu row %d, want %d (startRow)", emuYTop, startRow)
-	}
-	if got := rowText(emu, emuYTop, cols); strings.Contains(got, "M01") {
-		t.Errorf("top window row mapped to emu row %d which is M01 — taller-emu offset ignored", emuYTop)
+	for _, tc := range []struct {
+		local int
+		want  string
+	}{{0, "M33"}, {visible - 1, "M40"}} {
+		emuY := startRow + (tc.local - renderOffset)
+		if got := strings.TrimSpace(rowText(emu, emuY, cols)); got != tc.want {
+			t.Errorf("click at visible row %d mapped to %q, want %s", tc.local, got, tc.want)
+		}
 	}
 }
 
@@ -109,30 +108,21 @@ func TestMouseCoordMapping_TallerEmu(t *testing.T) {
 // computed against the windowed startRow (renderCursor: visRow = pos.Y -
 // emuStartRow), so the cursor lands inside the visible window at the live edge.
 func TestCursorRender_TallerEmuMapsIntoWindow(t *testing.T) {
-	const visible, cols = 8, 40
-	emu := vt.NewSafeEmulator(cols, visible)
-	p := &Pane{emu: emu, alive: true}
-	p.region = Region{X: 0, Y: 0, W: cols, H: visible + 2}
-	p.Resize(visible, cols) // emu -> 24
-	fillScreenInPlace(emu, emu.Height(), "C")
-	emu.Write([]byte("\x1b[21;1H")) // park cursor at emu row 20 (0-indexed)
-
+	p := filledEightRowTile(t, "C")
+	emu := p.Emulator()
+	_, visible := p.region.TerminalSize()
+	// Park the cursor four rows from the bottom, on C37.
+	const fromBottom = 4
+	cursorRow := emu.Height() - fromBottom
+	emu.Write([]byte(fmt.Sprintf("\x1b[%d;1H", cursorRow+1)))
 	pos := emu.CursorPosition()
-	if pos.Y != 20 {
-		t.Fatalf("precondition: cursor row = %d, want 20", pos.Y)
+	if pos.Y != cursorRow {
+		t.Fatalf("precondition: cursor row = %d, want %d", pos.Y, cursorRow)
 	}
 
-	// Live edge: emuStartRow passed to renderCursor is startRow-renderOffset.
-	p.scrollOffset = 0
 	startRow, renderOffset := p.contentOffset()
-	emuStartRow := startRow - renderOffset
-	visRow := pos.Y - emuStartRow
-	if visRow < 0 || visRow >= visible {
-		t.Errorf("cursor visible row = %d, want within [0,%d) (cursor emu row %d, startRow %d)",
-			visRow, visible, pos.Y, startRow)
-	}
-	// With content to row 23 and visible 8, startRow=16 -> cursor at visRow 4.
-	if want := pos.Y - startRow; visRow != want {
-		t.Errorf("cursor visRow = %d, want %d (pos.Y %d - startRow %d)", visRow, want, pos.Y, startRow)
+	visRow := pos.Y - (startRow - renderOffset)
+	if want := visible - fromBottom; visRow != want {
+		t.Errorf("cursor visible row = %d, want %d (cursor emu row %d, startRow %d)", visRow, want, pos.Y, startRow)
 	}
 }

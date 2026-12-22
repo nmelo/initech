@@ -123,18 +123,17 @@ func TestUpdateActivity_Codex_HoldsLastStateWithoutASignature(t *testing.T) {
 	}
 }
 
-// claude-code keeps byte recency: the same animated frame reads running
-// because bytes are flowing, exactly as today (AC1 regression guard).
-func TestUpdateActivity_ClaudeCode_KeepsByteRecency(t *testing.T) {
+// A Codex prompt never establishes that a Claude turn has finished.
+func TestUpdateActivity_ClaudeCode_CodexPromptIsInsufficient(t *testing.T) {
 	p := codexPaneShowing(t, config.AgentTypeClaudeCode, "idle-frame.txt")
-	p.updateActivity()
-	if p.Activity() != StateRunning {
-		t.Errorf("claude-code with bytes flowing: activity = %v, want StateRunning (byte recency unchanged)", p.Activity())
-	}
-	p.lastOutputTime = time.Now().Add(-(ptyIdleTimeout + time.Second))
-	p.updateActivity()
-	if p.Activity() != StateIdle {
-		t.Errorf("claude-code after %v of silence: activity = %v, want StateIdle", ptyIdleTimeout+time.Second, p.Activity())
+	p.jsonlDir = t.TempDir()
+	turnLog(t, p, nextQuestion, finishedReply)
+	for _, gap := range []time.Duration{0, ptyIdleTimeout + time.Second} {
+		p.lastOutputTime = time.Now().Add(-gap)
+		p.updateActivity()
+		if p.Activity() != StateRunning {
+			t.Errorf("Codex prompt after %v: got %v, want running", gap, p.Activity())
+		}
 	}
 }
 

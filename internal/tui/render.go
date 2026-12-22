@@ -100,6 +100,10 @@ func (t *TUI) renderFrame() {
 	// updateActivity checks PTY output recency under a lock; cost is negligible.
 	for _, p := range t.panes {
 		if lp, ok := p.(*Pane); ok {
+			// Off-screen panes never reach Pane.Render to retry a resize.
+			if lp.pendingResize != nil && lp.region == (Region{}) {
+				lp.applyPendingResize()
+			}
 			// Attention detection runs BEFORE updateActivity so a dialog that
 			// opened since the last frame is already reflected in the waiting
 			// state that updateActivity is about to rank against byte recency

@@ -76,21 +76,18 @@ func (t *TUI) resumeAgent(name string) (delivered int, err error) {
 // own state, the same distinction that keeps auto-suspend off those agents
 // (suspendEligible, ini-2x8.1).
 func (t *TUI) suspendAgent(name string) error {
-	pane, ok := t.findLocalPane(name)
-	if !ok {
-		return fmt.Errorf("no agent named %q in this session", name)
+	var err error
+	if !t.runOnMain(func() {
+		pane, ok := t.findLocalPane(name)
+		if !ok {
+			err = fmt.Errorf("no agent named %q in this session", name)
+			return
+		}
+		err = t.parkPaneRecorded(pane)
+	}) {
+		return fmt.Errorf("cannot suspend %s while the window is closing", name)
 	}
-	if pane.IsSuspended() {
-		return &ErrNotSuspendable{Agent: name, State: "already suspended"}
-	}
-	if !pane.IsAlive() {
-		return &ErrNotSuspendable{Agent: name, State: describePaneState(pane)}
-	}
-	if act := pane.Activity(); act != StateIdle {
-		return &ErrNotSuspendable{Agent: name, State: describeActivity(act)}
-	}
-	t.runOnMain(func() { t.parkPaneRecorded(pane) })
-	return nil
+	return err
 }
 
 // describePaneState names a pane's state in the operator's terms, for messages

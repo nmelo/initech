@@ -60,17 +60,21 @@ func readOpenCodeBox(rows []string) agentFrame {
 	}
 	// Blank padding above and below the draft and a non-empty mode row.
 	// Neither the mode name nor the status text is fixed.
+	mode := strings.TrimPrefix(rows[end-1], wall)
 	if end-top < 4 || strings.TrimRight(rows[top], " ") != wall || strings.TrimRight(rows[end-2], " ") != wall ||
-		strings.TrimSpace(strings.TrimPrefix(rows[end-1], wall)) == "" {
+		strings.TrimSpace(mode) == "" {
 		return agentFrame{}
 	}
+	// The mode and draft share a one- or two-space gutter. Keep any
+	// indentation beyond it for the exact comparison on a manual Enter.
+	gutter := mode[:len(mode)-len(strings.TrimLeft(mode, " "))]
 	var draft []string
 	for _, row := range rows[top+1 : end-2] {
 		text := strings.TrimPrefix(row, wall)
 		if text != "" && !strings.HasPrefix(text, " ") {
 			return agentFrame{}
 		}
-		draft = append(draft, text)
+		draft = append(draft, strings.TrimPrefix(text, gutter))
 	}
 	f := agentFrame{box: true}
 	f.setDraft(draft)
@@ -204,6 +208,11 @@ func (p *Pane) submitOpenCode(text string, before agentFrame, keys uint64) SendV
 		clear = f.free()
 		if !time.Now().Before(deadline) {
 			if openCodeEcho(f, text) {
+				// A fold or a visible tail can establish a retained send,
+				// but only a complete literal draft can authorize a key.
+				if !openCodeFold.MatchString(f.draft) && p.agentReader().matchesUntakenDraft(f.paddedRows, text) {
+					p.untakenText, p.untakenOperatorKey = text, keys
+				}
 				return kept
 			}
 			return unknown

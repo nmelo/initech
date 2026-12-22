@@ -249,7 +249,7 @@ func (p *Pane) renderContent(s *clampedScreen, cr Region, e *vt.Emulator, focuse
 	p.applyScrollAnchorOn(e)
 
 	// Compute view-window mapping (single source of truth for both paths).
-	startRow, renderOffset := p.contentOffsetOn(e)
+	startRow, renderOffset := p.contentOffsetOn(e, termRows)
 
 	if p.scrollOffset > 0 {
 		// Scrollback mode: render from the combined scrollback + screen

@@ -122,8 +122,15 @@ func keystrokeClassifyRows(p *Pane, rows []string) keystrokeScreenRead {
 		}
 		return keystrokeScreenRead{kind: kindUnknown}
 	}
-	if r != noAgentReader {
-		f := r.read(rows)
+	// OpenCode has its own submit path outside the queued agent readers.
+	openCode := p.AgentType() == config.AgentTypeOpenCode
+	if r != noAgentReader || openCode {
+		var f agentFrame
+		if openCode {
+			f = readOpenCodeFrame(rows)
+		} else {
+			f = r.read(rows)
+		}
 		switch {
 		case f.dialog && f.dialogName == agentFolderTrust:
 			return keystrokeScreenRead{kind: kindDialog, why: keystrokeAgentTrustReason}
@@ -244,7 +251,7 @@ func (s keystrokeScreenRead) ownsUntakenText(p *Pane) bool {
 	if p.untakenText == "" || p.untakenOperatorKey != p.operatorKeys.Load() {
 		return false
 	}
-	if p.agentReader() == noAgentReader && (s.held == nil || s.held.fromUnknown || !time.Now().Before(s.held.deadline)) {
+	if p.isClaudePane() && (s.held == nil || s.held.fromUnknown || !time.Now().Before(s.held.deadline)) {
 		return false
 	}
 	return p.agentReader().matchesUntakenDraft(s.draft, p.untakenText)

@@ -91,6 +91,30 @@ func TestStrip_SitsDirectlyAboveTheBar_BelowTheAgent(t *testing.T) {
 	}
 }
 
+func TestStrip_WrappedItemKeepsTheInputBoxAboveTheStrip(t *testing.T) {
+	p, s := newStripScene(60, 30)
+	p.setStripForTest(pictureItems[:1]) // two lines between two pads
+	cols, rows := p.region.TerminalSize()
+	p.Resize(rows, cols) // local scrolling terminal, taller than the visible area
+	_, height := p.emuSize()
+	writeScene(p, height)
+	fmt.Fprintf(p.emu, "\x1b[%d;3Hx", height-3) // type in the prompt above the footer
+	renderScene(p, s)
+
+	// Bar at 29, strip at 25..28, last agent row at 24.
+	for y, want := range map[int]string{21: "❯ x", 24: "bypass permissions", 26: "▶ Release north?", 27: "steps."} {
+		if got := stripRowText(s, y); !strings.Contains(got, want) {
+			t.Errorf("row %d is %q, want %q", y, got, want)
+		}
+	}
+
+	// The same viewport must still be able to reach the first row.
+	p.ScrollUp(height)
+	if top, _ := p.contentOffset(); top != 0 {
+		t.Errorf("scrolling to the top loses %d rows", top)
+	}
+}
+
 // Point 2: every strip cell, edge to edge, has the strip's background; the
 // mark is amber and the text near white. Twin: an agent cell has not.
 func TestStrip_TintEdgeToEdge_MarkAndTextColours(t *testing.T) {

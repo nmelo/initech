@@ -45,11 +45,11 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 	sweepWithheldSubmitsIn(panes, now)
 
 	// The process tree, read off this goroutine and only while some pane's
-	// footer shows background work, says which jobs run and since when
+	// conversation has an open shell or monitor, says which jobs run and since when
 	// (ini-d2sx). nil when there is no fresh sample.
 	wantTree := false
 	for _, pv := range panes {
-		if p, ok := pv.(*Pane); ok && p.footerBusy() {
+		if p, ok := pv.(*Pane); ok && p.needsJobTree() {
 			wantTree = true
 			break
 		}
@@ -65,6 +65,8 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		p.endDNDIfDue(now)
 		// Working time with no bead, for the "no bead" marker (ini-wra.3).
 		p.noteNoBeadWork(now)
+		starts, treeOK := tree.runningShells(p.pid)
+		p.checkJobShells(now, tree, starts, treeOK)
 		// ONE NON-BLOCKING READ PER PANE PER TICK (ini-psjt). Everything below
 		// that looks at the screen looks at this snapshot. Through the blocking
 		// accessors, a single pane whose emulator lock was held by a stalled
@@ -75,6 +77,7 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		// than silently unmaintained.
 		rows, ok := tryScreenRows(p)
 		if !ok {
+			p.observeJobDisagreement(now, Footer{}, "", 0)
 			p.noteScreenSkipped(now, "modal")
 			continue
 		}
@@ -84,14 +87,14 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		p.mu.Lock()
 		cols := p.lastEmuCols
 		p.mu.Unlock()
-		starts, treeOK := tree.runningShells(p.pid)
 		var foot Footer
+		var mode string
 		var ctx *int
 		var banner string
 		if p.agentReader() == grokReader {
 			ctx, banner = grokStatus(rows, false)
 		} else {
-			foot = parseFooter(rows, cols)
+			foot, mode = parseFooterAndMode(rows, cols)
 			ctx = contextFigure(foot, p)
 			banner = bannerKind(rows, false)
 		}
@@ -103,7 +106,12 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		// A dialog or banner on screen lists the agent in the Agents overlay
 		// even while its state reads idle (ini-7w4); the overlay reads this
 		// note, never the screen.
-		p.noteAttentionScreen(screenShowsModal(rows) || banner != bannerNone)
+		obscured := screenShowsModal(rows) || banner != bannerNone
+		p.noteAttentionScreen(obscured)
+		if obscured {
+			mode = ""
+		}
+		p.observeJobDisagreement(now, foot, mode, cols)
 		// A prompt the agent cannot pass alone, for super (ini-6if).
 		p.observeBlockingPrompt(rows, now)
 		if screenShowsModal(rows) {

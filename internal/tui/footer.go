@@ -34,15 +34,27 @@ type Footer struct {
 	User           *string
 }
 
+// fullyReadable reports whether all three job counts are known.
+func (f Footer) fullyReadable() bool {
+	return f.Shells != nil && f.Monitors != nil && f.Tasks != nil
+}
+
 // parseFooter reads the footer rows of a screen width columns wide. Only rows
 // below the lowest input-box frame are read, so a footer quoted in the
 // transcript never parses; no frame (a dialog, a shell, an empty pane) reads
 // nothing.
 func parseFooter(rows []string, width int) Footer {
+	f, _ := parseFooterAndMode(rows, width)
+	return f
+}
+
+// parseFooterAndMode also returns the exact row that supplied the counts,
+// so the disagreement check can reject clipping without another screen read.
+func parseFooterAndMode(rows []string, width int) (Footer, string) {
 	var f Footer
 	bottom, ok := footerFrameBottom(rows, width)
 	if !ok {
-		return f
+		return f, ""
 	}
 	below := rows[bottom+1:]
 	i := 0
@@ -50,7 +62,7 @@ func parseFooter(rows []string, width int) Footer {
 		i++
 	}
 	if i == len(below) {
-		return f
+		return f, ""
 	}
 	if readStatusLine(below[i], &f) {
 		i++
@@ -58,10 +70,10 @@ func parseFooter(rows []string, width int) Footer {
 	for ; i < len(below); i++ {
 		if readModeLine(below[i], width, &f) {
 			f.Tasks = backgroundAgents(below[i+1:])
-			break
+			return f, below[i]
 		}
 	}
-	return f
+	return f, ""
 }
 
 // footerFrameBottom finds the bottom rule of the lowest input-box frame, as
@@ -199,6 +211,11 @@ func readModeLine(row string, width int, f *Footer) bool {
 		for _, item := range strings.Split(seg, ", ") {
 			m := backgroundCount.FindStringSubmatch(item)
 			if m == nil {
+				// Claude can drop the unit and leave spare columns.
+				// A bare number is not evidence of zero jobs.
+				if item != "" && item[0] >= '0' && item[0] <= '9' {
+					cut = true
+				}
 				continue
 			}
 			n, err := strconv.Atoi(m[1])
@@ -398,12 +415,34 @@ func (p *Pane) observeBackgroundTree(now time.Time, alive bool, f Footer, starts
 	p.bgWork = w
 }
 
-// footerBusy reports whether the pane's footer last showed background work,
-// which is when its process tree is worth reading.
-func (p *Pane) footerBusy() bool {
+// Only shell-backed jobs need a process check. Keep the existing
+// footer-based sampling for readers without a conversation.
+func (p *Pane) needsJobTree() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if !p.alive {
+		return false
+	}
+	if p.jobs.known {
+		return p.jobs.counts.shells+p.jobs.counts.monitors > 0
+	}
 	return p.bgFooter.busy()
+}
+
+// currentWorkLocked is the record used by activity, other windows and
+// patrol. Preserve the footer fallback until a conversation is available.
+func (p *Pane) currentWorkLocked() backgroundWork {
+	if !p.alive {
+		return backgroundWork{}
+	}
+	if p.jobs.known {
+		w := p.jobs.counts
+		if !p.jobs.processSince.IsZero() {
+			w.since = p.jobs.processSince
+		}
+		return w
+	}
+	return p.bgWork
 }
 
 // backgroundWorkNow returns the recorded background work and whether there is
@@ -411,7 +450,8 @@ func (p *Pane) footerBusy() bool {
 func (p *Pane) backgroundWorkNow() (backgroundWork, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.bgWork, p.bgWork.busy()
+	w := p.currentWorkLocked()
+	return w, w.busy()
 }
 
 // backgroundAge is how long a pane's background work has been seen, for the

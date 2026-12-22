@@ -39,9 +39,13 @@ func (p *Pane) watchJSONL() {
 // journalTail is where watchJSONL is in the session directory: the file it
 // reads, how far, and whether that file's first read is still to come.
 type journalTail struct {
-	file    string
-	offset  int64
-	started bool // The current file has been read once (its history loaded).
+	jobs          jobHistory
+	jobOffsets    map[string]int64 // Complete lines already read, including earlier conversations.
+	beforeCommand claudeTurn       // Until the next record, possibly in the next poll.
+	turn          claudeTurn
+	file          string
+	offset        int64
+	started       bool // The current file has been read once (its history loaded).
 }
 
 // journalTick is one poll of watchJSONL: it reads what the newest transcript
@@ -49,10 +53,30 @@ type journalTail struct {
 // reading and the detectors.
 func (p *Pane) journalTick(t *journalTail) {
 	lastFile, lastOffset, initialRead := t.file, t.offset, !t.started
-	defer func() { t.file, t.offset, t.started = lastFile, lastOffset, !initialRead }()
+	var complete bool
+	var jobs jobPoll
+	defer func() {
+		t.file, t.offset, t.started = lastFile, lastOffset, !initialRead
+		if p.usesClaudeTurns() {
+			p.mu.Lock()
+			p.jobs.known = p.jobs.known || jobs.known
+			p.jobs.observe(jobs.events)
+			p.turn = t.turn
+			if !complete {
+				p.turn = turnUnknown
+			}
+			p.mu.Unlock()
+		}
+	}()
 	// Find the most recently modified .jsonl file in the session dir.
-	file := p.newestTranscript()
+	file := p.pollTranscripts(t, &jobs)
 	if file == "" {
+		// A fresh conversation can have no file until its first turn.
+		// Losing a file we were reading is not evidence of a fresh start.
+		if p.usesClaudeTurns() && lastFile == "" {
+			t.turn, t.beforeCommand = turnNone, turnUnknown
+			complete = true
+		}
 		return
 	}
 
@@ -62,6 +86,7 @@ func (p *Pane) journalTick(t *journalTail) {
 	if file != lastFile {
 		lastFile = file
 		lastOffset = 0
+		t.turn, t.beforeCommand = turnNone, turnUnknown
 		initialRead = true
 		p.resetSessionUsage() // a new file (/clear, a new session) starts empty
 	}
@@ -74,16 +99,27 @@ func (p *Pane) journalTick(t *journalTail) {
 	size := info.Size()
 	if size < lastOffset {
 		lastOffset = 0
+		t.turn, t.beforeCommand = turnNone, turnUnknown
 		p.resetSessionUsage()
 	}
 	if size == lastOffset {
+		complete = true
 		p.runDetectors(nil) // stall/stuck checks run every tick
 		return
 	}
 
 	// Read new entries from offset.
 	entries, newOffset := recentJSONLEntries(file, lastOffset)
+	complete = newOffset >= size
 	lastOffset = newOffset
+	if p.usesClaudeTurns() {
+		if lastOffset == 0 {
+			delete(t.jobs.position, file)
+		}
+		jobs.collect(&t.jobs, file, entries, p.startedAt)
+		t.jobOffsets[file] = newOffset
+		t.observeTurn(entries, p.startedAt)
+	}
 
 	if len(entries) > 0 {
 		p.noteSessionID(entries)
@@ -189,10 +225,8 @@ func clearTargetBeadID(entries []JournalEntry) string {
 	return target
 }
 
-// ptyIdleTimeout is how long to wait after the last PTY byte before declaring
-// an agent idle. Claude Code's spinner runs at 10-30fps during all active
-// states (thinking, tool execution, generation). A 2-second gap in output
-// means the agent is genuinely idle at the prompt.
+// ptyIdleTimeout is the short byte-silence threshold. Claude uses
+// the same interval to bridge input to the first sign of its next turn.
 const ptyIdleTimeout = 2 * time.Second
 
 // ptyIdleTimeoutCodex is the idle threshold for Codex and OpenCode agents.
@@ -230,19 +264,16 @@ func (p *Pane) effectiveIdleTimeout() time.Duration {
 	return ptyIdleTimeout
 }
 
-// updateActivity derives activity state. Called per pane on every render
-// tick. claude-code and generic panes use PTY output recency (ptyIdleTimeout
-// for the responsive UI indicators); Codex panes use the rendered frame
-// (readCodexFrame), because Codex's idle prompt animates and byte
-// recency reads it as running forever (ini-lnnk). The idle-with-bead
-// notification uses a separate, longer threshold (default 60s) measured over
-// byte silence for byte-recency panes and over signature-idle time for Codex.
-//
-// The Codex screen is read with tryScreenRows BEFORE p.mu is taken: it takes
-// only the emulator's lock and never blocks (ini-psjt: the main loop must not
-// park behind a pane whose writer stalled). A busy lock reads as "no
-// signature", which holds the last state for one tick.
+// updateActivity runs once per maintenance tick. Read screens before
+// taking mu. Claude uses the latest turn and its input frame. Codex and
+// the other signature readers have their own screen rules. Remaining
+// panes use byte recency. Raw PTY timing stays available to delivery.
 func (p *Pane) updateActivity() {
+	claude := p.usesClaudeTurns()
+	var screen claudeFrameState
+	if claude {
+		screen = p.claudeScreenState()
+	}
 	reader := p.agentReader()
 	useSig := reader != noAgentReader
 	sigState, sigOK := StateRunning, false
@@ -267,6 +298,11 @@ func (p *Pane) updateActivity() {
 	now := time.Now()
 
 	prev := p.activity
+	if claude && (!p.alive || !p.waitingSince.IsZero()) {
+		p.emptySince = time.Time{}
+		p.evidenceMissingSince = time.Time{}
+		p.sigIdleSince = time.Time{}
+	}
 	if !p.alive {
 		if p.suspended {
 			p.activity = StateSuspended
@@ -291,6 +327,18 @@ func (p *Pane) updateActivity() {
 		// nothing derived from byte flow may overwrite it.
 		p.activity = StateWaitingInput
 		decidedBy = activityByWaitingInput
+	case claude:
+		decidedBy = activityByClaudeTurn
+		p.activity = p.claudeActivity(screen, now)
+		if p.activity == StateIdle {
+			if p.sigIdleSince.IsZero() {
+				p.sigIdleSince = now
+			}
+			silenceDur = now.Sub(p.sigIdleSince)
+		} else {
+			p.sigIdleSince = time.Time{}
+			silenceDur = 0
+		}
 	case useSig:
 		decidedBy = activityByCodexScreen
 		switch {
@@ -485,52 +533,76 @@ func (p *Pane) runDetectors(newEntries []JournalEntry) {
 // none; an empty dir is skipped. A transcript folder under both spellings of a
 // symlinked path takes the newest file of the two.
 func newestJSONLIn(dirs ...string) string {
-	var newest string
-	var newestTime time.Time
-	for _, dir := range dirs {
-		if dir == "" {
-			continue
-		}
-		file := newestJSONL(dir)
-		if file == "" {
-			continue
-		}
-		info, err := os.Stat(file)
-		if err != nil {
-			continue
-		}
-		if newest == "" || info.ModTime().After(newestTime) {
-			newest, newestTime = file, info.ModTime()
-		}
-	}
-	return newest
+	return scanTranscripts(nil, dirs...)
 }
 
 // newestTranscript is the file this pane's journal reads: the newest session
 // transcript under either spelling of its folder.
 func (p *Pane) newestTranscript() string { return newestJSONLIn(p.jsonlDir, p.jsonlRealDir) }
 
-// newestJSONL finds the most recently modified .jsonl file in dir (non-recursive,
-// excludes subdirectories like subagents/).
-func newestJSONL(dir string) string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
+func newestJSONL(dir string) string { return newestJSONLIn(dir) }
+
+// scanTranscripts walks only the main conversations, never subagent folders.
+func scanTranscripts(visit func(string, os.FileInfo), dirs ...string) string {
 	var newest string
 	var newestTime time.Time
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+	for _, dir := range dirs {
+		if dir == "" {
 			continue
 		}
-		info, err := e.Info()
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			continue
 		}
-		if info.ModTime().After(newestTime) {
-			newestTime = info.ModTime()
-			newest = filepath.Join(dir, e.Name())
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			file := filepath.Join(dir, e.Name())
+			if visit != nil {
+				visit(file, info)
+			}
+			if info.ModTime().After(newestTime) {
+				newest, newestTime = file, info.ModTime()
+			}
 		}
+	}
+	return newest
+}
+
+// Reuse the journal's directory scan and newest-file read. Older files
+// get independent offsets so a later append can close a job across /clear.
+func (p *Pane) pollTranscripts(t *journalTail, jobs *jobPoll) string {
+	if !p.usesClaudeTurns() {
+		return p.newestTranscript()
+	}
+	if t.jobOffsets == nil {
+		t.jobOffsets = make(map[string]int64)
+	}
+	var changed []string
+	newest := scanTranscripts(func(file string, info os.FileInfo) {
+		if info.ModTime().Before(p.startedAt) {
+			return
+		}
+		if info.Size() < t.jobOffsets[file] {
+			delete(t.jobOffsets, file)
+			delete(t.jobs.position, file)
+		}
+		if info.Size() > t.jobOffsets[file] {
+			changed = append(changed, file)
+		}
+	}, p.jsonlDir, p.jsonlRealDir)
+	for _, file := range changed {
+		if file == newest {
+			continue
+		}
+		entries, offset := recentJSONLEntries(file, t.jobOffsets[file])
+		t.jobOffsets[file] = offset
+		jobs.collect(&t.jobs, file, entries, p.startedAt)
 	}
 	return newest
 }
@@ -587,16 +659,27 @@ func recentJSONLEntries(path string, sinceOffset int64) ([]JournalEntry, int64) 
 // Extracts type, content, tool name, and exit code from the nested structure.
 func parseJSONLEntry(line string) JournalEntry {
 	var raw struct {
-		Type        string `json:"type"`
-		Subtype     string `json:"subtype"`
-		Timestamp   string `json:"timestamp"`
-		SessionID   string `json:"sessionId"`
-		IsSidechain bool   `json:"isSidechain"`
-		Version     string `json:"version"`
-		Message     struct {
-			Content json.RawMessage `json:"content"`
-			Model   string          `json:"model"`
-			Usage   *struct {
+		Content         json.RawMessage `json:"content"`
+		Operation       string          `json:"operation"`
+		ToolResult      json.RawMessage `json:"toolUseResult"`
+		IsMeta          bool            `json:"isMeta"`
+		RowSource       string          `json:"rowSource"`
+		TurnOrigin      string          `json:"turnOrigin"`
+		Type            string          `json:"type"`
+		Subtype         string          `json:"subtype"`
+		Timestamp       string          `json:"timestamp"`
+		SessionID       string          `json:"sessionId"`
+		IsSidechain     bool            `json:"isSidechain"`
+		CompactSummary  bool            `json:"isCompactSummary"`
+		CompactMetadata struct {
+			Trigger string `json:"trigger"`
+		} `json:"compactMetadata"`
+		Version string `json:"version"`
+		Message struct {
+			StopReason string          `json:"stop_reason"`
+			Content    json.RawMessage `json:"content"`
+			Model      string          `json:"model"`
+			Usage      *struct {
 				Input       int64 `json:"input_tokens"`
 				CacheCreate int64 `json:"cache_creation_input_tokens"`
 				CacheRead   int64 `json:"cache_read_input_tokens"`
@@ -608,7 +691,25 @@ func parseJSONLEntry(line string) JournalEntry {
 	}
 
 	entry := JournalEntry{Type: raw.Type, SessionID: raw.SessionID, Subtype: raw.Subtype,
-		Sidechain: raw.IsSidechain, Model: raw.Message.Model, Version: raw.Version}
+		CompactSummary: raw.CompactSummary, CompactTrigger: raw.CompactMetadata.Trigger,
+		Sidechain: raw.IsSidechain, Model: raw.Message.Model, Version: raw.Version, StopReason: raw.Message.StopReason}
+	switch entry.Type {
+	case "user":
+		entry.job = claudeJobStart(raw.ToolResult)
+	case "queue-operation":
+		var text string
+		if raw.Operation == "enqueue" && json.Unmarshal(raw.Content, &text) == nil {
+			entry.job = claudeJobEnd(text)
+		}
+	}
+	if entry.Type == "system" && entry.Subtype == "local_command" {
+		// System records store the text at the top level. Only the
+		// output tag is needed, never the command result itself.
+		var text string
+		if json.Unmarshal(raw.Content, &text) == nil && localCommandOutput(text) {
+			entry.localOutput = true
+		}
+	}
 	if u := raw.Message.Usage; u != nil {
 		entry.HasUsage = true
 		entry.ContextTokens = u.Input + u.CacheCreate + u.CacheRead
@@ -617,20 +718,21 @@ func parseJSONLEntry(line string) JournalEntry {
 		entry.Timestamp, _ = time.Parse(time.RFC3339Nano, raw.Timestamp)
 	}
 
+	var renameNote bool
 	// Parse content array for assistant messages (text blocks, tool_use).
 	if len(raw.Message.Content) > 0 {
 		var blocks []struct {
-			Type  string `json:"type"`
-			Text  string `json:"text"`
-			Name  string `json:"name"`
-			Input struct {
-				Command string `json:"command"`
+			ID      string `json:"id"`
+			UseID   string `json:"tool_use_id"`
+			IsError bool   `json:"is_error"`
+			Type    string `json:"type"`
+			Text    string `json:"text"`
+			Name    string `json:"name"`
+			Input   struct {
+				Command string          `json:"command"`
+				Timeout json.RawMessage `json:"timeout_ms"`
 			} `json:"input"`
-			Content []struct {
-				Type     string `json:"type"`
-				Text     string `json:"text"`
-				ExitCode *int   `json:"exit_code"`
-			} `json:"content"`
+			Content json.RawMessage `json:"content"`
 		}
 		if json.Unmarshal(raw.Message.Content, &blocks) == nil {
 			for _, b := range blocks {
@@ -639,16 +741,47 @@ func parseJSONLEntry(line string) JournalEntry {
 					entry.Content = truncateContent(b.Text)
 				case "tool_use":
 					entry.ToolName = b.Name
+					if b.ID != "" && (entry.Type == "assistant" || entry.Type == "api-request-blob") {
+						switch b.Name {
+						case "Bash", "Monitor", "Agent", "TaskStop":
+							entry.calls = append(entry.calls, jobCall{id: b.ID, kind: b.Name, timeout: monitorTimeout(b.Input.Timeout)})
+						}
+					}
 					if b.Input.Command != "" {
 						entry.Content = truncateContent(b.Input.Command)
 					}
 				case "tool_result":
-					for _, c := range b.Content {
-						if c.Type == "text" {
-							entry.Content = truncateContent(c.Text)
+					var content []struct {
+						Type     string `json:"type"`
+						Text     string `json:"text"`
+						ExitCode *int   `json:"exit_code"`
+					}
+					var resultText string
+					if len(b.Content) > 0 && b.Content[0] == '"' {
+						_ = json.Unmarshal(b.Content, &resultText)
+					} else if json.Unmarshal(b.Content, &content) == nil {
+						for _, c := range content {
+							if c.Type == "text" {
+								entry.Content = truncateContent(c.Text)
+								if resultText == "" {
+									resultText = c.Text
+								}
+							}
+							if c.ExitCode != nil {
+								entry.ExitCode = *c.ExitCode
+							}
 						}
-						if c.ExitCode != nil {
-							entry.ExitCode = *c.ExitCode
+					}
+					if b.IsError {
+						entry.job = nil
+						continue
+					}
+					if entry.job != nil {
+						entry.job.call = b.UseID
+					} else if (entry.Type == "api-request-blob" || entry.Type == "user") && b.UseID != "" {
+						if job := resultJob(resultText); job != nil {
+							job.call = b.UseID
+							entry.results = append(entry.results, *job)
 						}
 					}
 				}
@@ -658,10 +791,24 @@ func parseJSONLEntry(line string) JournalEntry {
 			var text string
 			if json.Unmarshal(raw.Message.Content, &text) == nil {
 				entry.Content = truncateContent(text)
+				// /rename appends a standalone reminder after its local
+				// result. A matching block in a longer message is not enough.
+				renameNote = strings.HasPrefix(text, "<system-reminder>\nThe user named this session \"") &&
+					strings.HasSuffix(text, "\". This may indicate the session's focus or intent.\n</system-reminder>")
 			}
 		}
 	}
 
+	if entry.Type == "user" && entry.job == nil && (raw.RowSource == "recorded" || raw.TurnOrigin == "task_notification") && len(raw.Message.Content) > 0 && raw.Message.Content[0] == '"' {
+		entry.job = claudeJobEnd(entry.Content)
+	}
+
+	// Claude also copies /context output into a local metadata row.
+	// Stop hook feedback can have the same flags but starts a new turn.
+	if entry.Type == "user" && raw.IsMeta && raw.RowSource == "local" &&
+		(renameNote || strings.HasPrefix(entry.Content, "## Context Usage\n")) {
+		entry.localOutput = true
+	}
 	return entry
 }
 
