@@ -366,7 +366,7 @@ func TestModelWatch_AnUnknownNoticeIsNotQuoted(t *testing.T) {
 // reaches the job, turn and context readers.
 func TestModelWatch_AWrongTypedFieldNeverCostsTheRecord(t *testing.T) {
 	for _, f := range []string{"effort", "perTurnEffort", "originalModel", "fallbackModel"} {
-		rec := map[string]any{"type": "assistant", "sessionId": "s", "effort": "high", f: map[string]any{"level": 3},
+		rec := map[string]any{"type": "assistant", "sessionId": "s", "entrypoint": "cli", "effort": "high", f: map[string]any{"level": 3},
 			"message": map[string]any{"id": 5, "model": opus56, "stop_reason": "end_turn"}}
 		b, _ := json.Marshal(rec)
 		e := parseJSONLEntry(string(b))
@@ -427,6 +427,60 @@ func TestSeatSession_ANestedClaudeIsNeverTheSeat(t *testing.T) {
 			r.lines()
 		})
 	}
+}
+
+// claude -p --continue typed in the seat appends to the seat's OWN session,
+// so only the record says who wrote it. Neither its replies nor a switch of
+// its own is the seat's, and a record that does not say is not known.
+func TestSeatSession_AHeadlessRunInTheSeatsOwnSessionIsNotTheSeat(t *testing.T) {
+	for _, entry := range []any{"sdk-cli", "sdk-ts", "", nil, 7} {
+		r := givenSeat(t)
+		first, sw := r.reply("claude-haiku-4-5-20251001", "low"), toolSwitch(opus56, opus48)
+		second := r.reply("claude-haiku-4-5-20251001", "low")
+		for _, rec := range []map[string]any{first, sw, second} {
+			rec["entrypoint"] = entry
+		}
+		r.write(first, sw, second)
+		if c := r.states(ModelNotKnown, ModelNotKnown); c.Model.Reason != modelNoSeatReply {
+			t.Errorf("%v: reason %q", entry, c.Model.Reason)
+		}
+		r.write(r.reply(opus56, "high"))
+		more := r.reply("claude-haiku-4-5-20251001", "low")
+		more["entrypoint"] = entry
+		r.write(more, r.reply(opus56, "high"))
+		if c := r.states(ModelSame, ModelSame); c.Reports != 0 {
+			t.Errorf("%v: %d reports", entry, c.Reports)
+		}
+		r.lines()
+	}
+}
+
+// A headless run in a session of its own says nothing about the seat's.
+func TestSeatSession_AHeadlessRunElsewhereIsNoReason(t *testing.T) {
+	r := givenSeat(t)
+	const other = "99999999-0000-0000-0000-000000000000"
+	rec := r.reply(haiku, "low")
+	rec["entrypoint"], rec["sessionId"] = "sdk-cli", other
+	r.writeTo(filepath.Join(r.p.jsonlDir, other+".jsonl"), rec)
+	if c := r.states(ModelNotKnown, ModelNotKnown); c.Model.Reason != modelNoRecord {
+		t.Errorf("reason %q, want %q", c.Model.Reason, modelNoRecord)
+	}
+}
+
+// The seat's turn, a headless run on another model in its session, the seat's
+// next turn: no line. A real change after such a run is still one line.
+func TestSeatSession_ARealChangeAfterAHeadlessRunIsOneLine(t *testing.T) {
+	r := givenSeat(t)
+	nested := func() map[string]any {
+		rec := r.reply("claude-haiku-4-5-20251001", "low")
+		rec["entrypoint"] = "sdk-cli"
+		return rec
+	}
+	r.write(r.reply(opus56, "high"), nested(), r.reply(opus56, "high"))
+	r.lines()
+	r.write(nested(), toolSwitch(opus56, opus48), nested())
+	r.states(ModelDiffers, ModelNotKnown)
+	r.lines("sec was switched by Claude Code and runs claude-opus-4-8")
 }
 
 // Two claudes side by side under the pane: neither is taken for the seat.

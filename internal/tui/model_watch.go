@@ -55,6 +55,7 @@ const (
 	modelNoRecord       = "no record yet"
 	modelNoSessionFile  = "no usable session file for its process"
 	modelOtherSession   = "its conversation file is not its own session's"
+	modelNoSeatReply    = "no reply from its own terminal session"
 	modelAliasGiven     = "initech.yaml names an alias"
 	modelNoneGiven      = "initech.yaml names no model"
 	modelNoEffortGiven  = "initech.yaml names no effort"
@@ -183,6 +184,7 @@ func switchNoticeText(content string) string {
 
 // modelFields is what the journal keeps of a record for this watch.
 type modelFields struct {
+	notSeat  bool   // not written by the seat's own terminal session
 	message  string // the reply's id; one reply spans several records
 	effort   string
 	oneTurn  bool // the reply's own effort differs from the session's
@@ -193,12 +195,20 @@ type modelFields struct {
 // rawModelFields are decoded one by one: a field that changes its type is
 // not there, and never costs the job and turn readers the whole record.
 type rawModelFields struct {
-	Effort   json.RawMessage `json:"effort"`
-	PerTurn  json.RawMessage `json:"perTurnEffort"`
-	Original json.RawMessage `json:"originalModel"`
-	Fallback json.RawMessage `json:"fallbackModel"`
+	Entrypoint json.RawMessage `json:"entrypoint"`
+	Effort     json.RawMessage `json:"effort"`
+	PerTurn    json.RawMessage `json:"perTurnEffort"`
+	Original   json.RawMessage `json:"originalModel"`
+	Fallback   json.RawMessage `json:"fallbackModel"`
 }
 
+// seatEntrypoint is how Claude Code marks what its terminal interface wrote,
+// as every seat runs it. A claude -p in the seat's shell can continue the
+// seat's own session and write into the same file, under another mark.
+const seatEntrypoint = "cli"
+
+// fields is what this watch reads of a record, nil for one that says nothing
+// about a model.
 func (r rawModelFields) fields(typ, subtype string, messageID, content json.RawMessage) *modelFields {
 	str := func(raw json.RawMessage) string {
 		var s string
@@ -207,16 +217,20 @@ func (r rawModelFields) fields(typ, subtype string, messageID, content json.RawM
 		}
 		return s
 	}
+	isReply, isSwitch := typ == "assistant", typ == "system" && subtype == subtypeModelSwitch
 	switch {
-	case typ == "assistant":
+	case !isReply && !isSwitch:
+		return nil
+	case str(r.Entrypoint) != seatEntrypoint:
+		return &modelFields{notSeat: true}
+	case isReply:
 		m := &modelFields{message: str(messageID), effort: str(r.Effort)}
 		one := str(r.PerTurn)
 		m.oneTurn = one != "" && one != m.effort
 		return m
-	case typ == "system" && subtype == subtypeModelSwitch:
+	default:
 		return &modelFields{from: str(r.Original), to: str(r.Fallback), notice: switchNoticeText(str(content))}
 	}
-	return nil
 }
 
 // modelWatch is one process's reading, under Pane.mu. A restart makes a new
@@ -277,6 +291,12 @@ func (p *Pane) observeModel(t *journalTail, entries []JournalEntry) {
 	w := &p.modelWatch
 	for _, e := range fresh {
 		switch {
+		case e.model.notSeat:
+			// Never a reading, and never the end of one. With no other
+			// reply it is why the seat is not known.
+			if w.model == "" && own != "" && e.SessionID == own {
+				w.unowned = modelNoSeatReply
+			}
 		case e.Timestamp.Before(w.last):
 		case own == "" || e.SessionID != own:
 			pending = append(pending, e)
