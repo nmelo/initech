@@ -26,6 +26,21 @@
       "dnd_age_sec": null,
       "draft": null,
       "host": "",
+      "model_check": {
+        "effort": {
+          "given": null,
+          "reason": "not reported by this initech",
+          "running": null,
+          "state": "not known"
+        },
+        "model": {
+          "given": null,
+          "reason": "not reported by this initech",
+          "running": null,
+          "state": "not known"
+        },
+        "reports": 0
+      },
       "queued_count": 0,
       "role": "eng1",
       "screen": null,
@@ -54,6 +69,21 @@
       "dnd_age_sec": null,
       "draft": null,
       "host": "",
+      "model_check": {
+        "effort": {
+          "given": null,
+          "reason": "not reported by this initech",
+          "running": null,
+          "state": "not known"
+        },
+        "model": {
+          "given": null,
+          "reason": "not reported by this initech",
+          "running": null,
+          "state": "not known"
+        },
+        "reports": 0
+      },
       "queued_count": 0,
       "role": "super",
       "screen": [
@@ -90,6 +120,21 @@
       "dnd_age_sec": null,
       "draft": null,
       "host": "",
+      "model_check": {
+        "effort": {
+          "given": null,
+          "reason": "not reported by this initech",
+          "running": null,
+          "state": "not known"
+        },
+        "model": {
+          "given": null,
+          "reason": "not reported by this initech",
+          "running": null,
+          "state": "not known"
+        },
+        "reports": 0
+      },
       "queued_count": 0,
       "role": "qa1",
       "screen": null,

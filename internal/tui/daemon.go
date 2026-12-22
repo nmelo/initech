@@ -649,6 +649,13 @@ func (d *Daemon) maintain(now time.Time) {
 		views = append(views, p)
 	}
 	maintainModal(views, now, &d.lastModalMaint)
+	// A serve daemon has no super of its own: its seats' model changes are
+	// counted, logged and shown, and no line is sent.
+	for _, p := range panes {
+		for _, r := range p.takeModelReports() {
+			r.log(p.name, "no line from a serve daemon")
+		}
+	}
 	if d.sessionBeads != nil && now.Sub(d.lastSessionBeads) >= sessionBeadEvery {
 		d.lastSessionBeads = now
 		d.sessionBeads.reconcile(localPaneWork(views), now)
@@ -768,6 +775,8 @@ func (d *Daemon) allPanesWithViews() ([]PaneInfo, []PaneView, bool) {
 			ContextSoon:  contextSoon(p),
 			Strip:        stripOfPane(p),
 		}
+		check := p.modelCheck()
+		panes[i].ModelCheck = &check
 		panes[i].DND, panes[i].DNDAgeSec = dndFields(p, time.Now())
 		panes[i].DNDUntil = dndUntilField(p)
 		if panes[i].DNDAgeSec != nil {

@@ -13,9 +13,10 @@ const initechSender = "initech"
 
 // initechSend delivers one line into a local pane through the send path,
 // with every hold that path applies (a dialog, do-not-disturb, a suspended
-// pane, the typing hold). A package variable so tests record instead.
-var initechSend = func(p *Pane, text string, o sendOrigin) {
-	p.SendTextFrom(text, true, o)
+// pane, the typing hold), and returns what that path answered. A package
+// variable so tests record instead.
+var initechSend = func(p *Pane, text string, o sendOrigin) SendVerdict {
+	return p.sendText(text, true, true, o)
 }
 
 // singleLocalPane returns one local recipient or the reason it cannot.
@@ -80,19 +81,24 @@ func (t *TUI) leadOrSuper(lead string) (*Pane, string) {
 // sendInitechLineToLead resolves the recipient just before sending, so a
 // lead removed since the pace refresh cannot swallow the alert.
 func (t *TUI) sendInitechLineToLead(lead, text string) {
+	t.safeGo(func() { t.sendInitechLineNow(lead, text) })
+}
+
+// sendInitechLineNow is sendInitechLineToLead on the caller's goroutine, for
+// a sender with several lines to keep in order. It returns the send path's
+// outcome, or why there was no send. Never call it on the main loop.
+func (t *TUI) sendInitechLineNow(lead, text string) (outcome string) {
 	line := fmt.Sprintf("[from %s] %s", initechSender, text)
-	t.safeGo(func() {
-		var p *Pane
-		var reason string
-		if !t.runOnMain(func() { p, reason = t.leadOrSuper(lead) }) {
-			return // shutting down
-		}
-		if p == nil {
-			LogWarn("initech-line", "no single local super pane; line not sent", "line", line)
-			return
-		}
-		initechSend(p, line+reason, sendOrigin{From: initechSender})
-	})
+	var p *Pane
+	var reason string
+	if !t.runOnMain(func() { p, reason = t.leadOrSuper(lead) }) {
+		return "shutting down"
+	}
+	if p == nil {
+		LogWarn("initech-line", "no single local super pane; line not sent", "line", line)
+		return "no super pane"
+	}
+	return initechSend(p, line+reason, sendOrigin{From: initechSender}).Outcome
 }
 
 // sendInitechLineTo is sendInitechLine to the local pane named to, for a line

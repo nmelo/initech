@@ -100,6 +100,11 @@ type PaneInfo struct {
 	Strip *[]string `json:"strip"`
 
 	ActivityWarning string `json:"activity_warning,omitempty"`
+
+	// ModelCheck is the model and effort a seat this process runs is really
+	// on, beside what initech.yaml gave it. Omitted for another process's
+	// pane and by an older initech: a client reads that as not known.
+	ModelCheck *ModelCheck `json:"model_check,omitempty"`
 }
 
 // PaneBusy is a pane's background work as the maintenance tick last read it

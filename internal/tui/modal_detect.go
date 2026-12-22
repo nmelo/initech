@@ -853,4 +853,5 @@ func (t *TUI) modalMaintenance(now time.Time) {
 	// A prompt an agent cannot pass alone, held for the grace, is told to
 	// super once (ini-6if).
 	t.sendPromptNotices()
+	t.sendModelReports()
 }

@@ -282,7 +282,8 @@ type TUI struct {
 
 	// Project root for .initech/layout.yaml persistence. Empty disables auto-save.
 	projectRoot string
-	logWarning  string // held log failure, visible for the rest of the session
+	logWarning  string      // held log failure, visible for the rest of the session
+	modelSender modelSender // changes of a seat's model or effort, on their way to super
 
 	// assignment is the group-to-window store (ini-9ka.4), loaded once and
 	// cached for the modal's tier rendering and the m/grab interactions.
