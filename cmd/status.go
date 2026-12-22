@@ -109,6 +109,18 @@ type paneInfo struct {
 	SessionFile string `json:"session_file"`
 
 	ActivityWarning string `json:"activity_warning,omitempty"`
+
+	// ModelCheck is the seat's model and effort beside what initech.yaml
+	// gave it; nil from an older initech or for another process's pane.
+	ModelCheck *tui.ModelCheck `json:"model_check"`
+}
+
+// modelCheckOf is pi's check, not known when none was sent.
+func modelCheckOf(pi paneInfo) tui.ModelCheck {
+	if pi.ModelCheck == nil {
+		return tui.ModelCheckUnknown("")
+	}
+	return *pi.ModelCheck
 }
 
 // busyText is background work as status and patrol print it after the state
@@ -178,6 +190,9 @@ type agentJSON struct {
 	Draft *string `json:"draft"`
 
 	ActivityWarning string `json:"activity_warning,omitempty"`
+
+	// ModelCheck is what the seat runs beside what initech.yaml gave it.
+	ModelCheck tui.ModelCheck `json:"model_check"`
 }
 
 type backgroundJSON struct {
@@ -257,6 +272,7 @@ func toAgentJSON(pi paneInfo, fromBD map[string][]beadInfo) agentJSON {
 		Draft:          pi.Draft,
 
 		ActivityWarning: pi.ActivityWarning,
+		ModelCheck:      modelCheckOf(pi),
 	}
 	if fromBD != nil {
 		ids := []string{}
@@ -493,6 +509,13 @@ func runStatus(cmd *cobra.Command, args []string) error {
 		if !pi.Alive && pi.Activity != "suspended" {
 			status = statusColor("stopped")
 		}
+		model := ""
+		if check := modelCheckOf(pi); pi.Alive && pi.ModelCheck != nil && pi.AgentType == config.AgentTypeClaudeCode {
+			model = " " + color.Dim(check.Text())
+			if check.Differs() {
+				model = " " + color.Yellow("["+check.Text()+"]")
+			}
+		}
 		// Do-not-disturb sits beside the state word, which it does not
 		// change (ini-x432).
 		if pi.DNDAgeSec != nil { // sent only while on
@@ -576,6 +599,8 @@ func runStatus(cmd *cobra.Command, args []string) error {
 			}
 			bead += " " + color.Yellow("ribbon: "+shown)
 		}
+
+		status += model
 
 		if hasRemotes {
 			host := color.Dim("local")

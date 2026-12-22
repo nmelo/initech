@@ -18,11 +18,12 @@ func recordInitechLines(t *testing.T) *lineRecorder {
 	r := &lineRecorder{seen: make(chan struct{}, 16)}
 	orig := initechSend
 	t.Cleanup(func() { initechSend = orig })
-	initechSend = func(p *Pane, text string, o sendOrigin) {
+	initechSend = func(p *Pane, text string, o sendOrigin) SendVerdict {
 		r.mu.Lock()
 		r.lines = append(r.lines, p.name+"|"+o.From+"|"+text)
 		r.mu.Unlock()
 		r.seen <- struct{}{}
+		return SendVerdict{Outcome: DeliveryDelivered}
 	}
 	return r
 }
@@ -76,10 +77,11 @@ func TestInitechLine_DoesNotBlockItsCaller(t *testing.T) {
 	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	orig := initechSend
 	t.Cleanup(func() { initechSend = orig })
-	initechSend = func(p *Pane, text string, o sendOrigin) {
+	initechSend = func(p *Pane, text string, o sendOrigin) SendVerdict {
 		close(entered)
 		<-release
 		close(finished)
+		return SendVerdict{Outcome: DeliveryDelivered}
 	}
 	tui := newTestTUI(testPane("super"))
 	done := make(chan struct{})

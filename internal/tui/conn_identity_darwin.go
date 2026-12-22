@@ -5,6 +5,7 @@ package tui
 import (
 	"fmt"
 	"net"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -49,4 +50,13 @@ func connProcessName(pid int) (string, error) {
 		}
 	}
 	return string(b), nil
+}
+
+// connProcessStart is when pid started.
+func connProcessStart(pid int) (time.Time, error) {
+	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Unix(info.Proc.P_starttime.Sec, 0), nil
 }

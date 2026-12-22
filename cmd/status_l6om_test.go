@@ -80,7 +80,7 @@ func l6omObjects(t *testing.T, stdout string) []map[string]any {
 
 var l6omKeys = []string{"role", "host", "state", "alive", "visible", "beads", "bead_note",
 	"context_percent", "background", "banner", "banner_age_sec", "queued_count", "account",
-	"background_age_sec", "dnd", "dnd_age_sec", "strip", "draft"}
+	"background_age_sec", "dnd", "dnd_age_sec", "strip", "draft", "model_check"}
 
 func l6omByRole(t *testing.T, objs []map[string]any) map[string]map[string]any {
 	t.Helper()
@@ -116,19 +116,22 @@ func TestStatusJSON_ANewReplyCarriesEveryField(t *testing.T) {
 		t.Errorf("stderr: %q", stderr)
 	}
 	got := l6omByRole(t, l6omObjects(t, stdout))
+	// This reply sends no check, as an older initech's: not known, and why.
+	value := map[string]any{"given": nil, "running": nil, "state": "not known", "reason": "not reported by this initech"}
+	unreported := map[string]any{"model": value, "effort": value, "reports": 0.0}
 	want := map[string]map[string]any{
 		"eng1": {"role": "eng1", "host": "", "state": "running", "alive": true, "visible": true,
 			"beads": []any{"ini-a", "ini-b"}, "bead_note": "", "context_percent": 42.0,
 			"background": map[string]any{"shells": 1.0, "monitors": 0.0, "tasks": 2.0},
 			"banner":     "none", "banner_age_sec": nil, "queued_count": 0.0,
 			"account": map[string]any{"user": "Personal", "model": "Haiku 5.5"}, "background_age_sec": nil,
-			"dnd": nil, "dnd_age_sec": nil, "strip": nil, "draft": "hello"},
+			"dnd": nil, "dnd_age_sec": nil, "strip": nil, "draft": "hello", "model_check": unreported},
 		"eng2": {"role": "eng2", "host": "", "state": "waiting", "alive": true, "visible": false,
 			"beads": []any{}, "bead_note": "look at the logs", "context_percent": nil,
 			"background": map[string]any{"shells": nil, "monitors": nil, "tasks": nil},
 			"banner":     "permission_prompt", "banner_age_sec": 75.0, "queued_count": 3.0,
 			"account": map[string]any{"user": nil, "model": nil}, "background_age_sec": nil,
-			"dnd": nil, "dnd_age_sec": nil, "strip": nil, "draft": nil},
+			"dnd": nil, "dnd_age_sec": nil, "strip": nil, "draft": nil, "model_check": unreported},
 	}
 	for role, w := range want {
 		if !reflect.DeepEqual(got[role], w) {

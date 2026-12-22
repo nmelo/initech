@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -60,4 +61,33 @@ func connProcessName(pid int) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(b)), nil
+}
+
+// connProcessStart is when pid started, to the second: the boot time plus the
+// process's start in clock ticks, which Linux reports at 100 a second.
+func connProcessStart(pid int) (time.Time, error) {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return time.Time{}, err
+	}
+	// starttime is field 22; the fields after comm's LAST ) begin at field 3.
+	fields := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
+	if len(fields) < 20 {
+		return time.Time{}, fmt.Errorf("malformed process stat")
+	}
+	ticks, err := strconv.ParseInt(fields[19], 10, 64)
+	if err != nil {
+		return time.Time{}, err
+	}
+	stat, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return time.Time{}, err
+	}
+	for line := range strings.SplitSeq(string(stat), "\n") {
+		if boot, ok := strings.CutPrefix(line, "btime "); ok {
+			sec, err := strconv.ParseInt(strings.TrimSpace(boot), 10, 64)
+			return time.Unix(sec+ticks/100, 0), err
+		}
+	}
+	return time.Time{}, fmt.Errorf("no boot time")
 }

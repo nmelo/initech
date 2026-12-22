@@ -83,7 +83,8 @@ type JournalEntry struct {
 	calls       []jobCall
 	results     []claudeJobEvent
 	job         *claudeJobEvent
-	localOutput bool // A local result in a system or metadata record.
+	localOutput bool         // A local result in a system or metadata record.
+	model       *modelFields // Model and effort fields of a reply or a switch record.
 
 	Type      string    // "user", "assistant", "progress", "system", "last-prompt", etc.
 	Content   string    // Text content (assistant message, tool output). Capped at 4KB.
@@ -329,6 +330,7 @@ type Pane struct {
 	turn                  claudeTurn        // Latest main turn published by the journal worker, under mu.
 	emptySince            time.Time         // A steady empty composer before the first turn, under mu.
 	jobDisagreement       jobDisagreement   // A status warning only. Guarded by mu.
+	modelWatch            modelWatch        // The model and effort this process runs. Guarded by mu.
 	evidenceMissingSince  time.Time         // First consecutive uncertain activity tick, under mu.
 	claudeFrame           claudeFrameCache  // Maintenance goroutine only.
 	sessionDesc           string            // Session description extracted from cursor row.

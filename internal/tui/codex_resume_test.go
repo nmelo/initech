@@ -131,8 +131,9 @@ func TestCodexWakeAutomatic(t *testing.T) {
 		var notices []string
 		original := initechSend
 		defer func() { initechSend = original }()
-		initechSend = func(p *Pane, text string, o sendOrigin) {
+		initechSend = func(p *Pane, text string, o sendOrigin) SendVerdict {
 			notices = append(notices, fmt.Sprintf("%s %s", p.name, text))
+			return SendVerdict{Outcome: DeliveryDelivered}
 		}
 		conn := &dispatchConn{}
 		app.handleIPCSend(conn, IPCRequest{Target: "seat", Text: "message", Enter: true})

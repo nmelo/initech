@@ -45,7 +45,8 @@ type journalTail struct {
 	turn          claudeTurn
 	file          string
 	offset        int64
-	started       bool // The current file has been read once (its history loaded).
+	started       bool           // The current file has been read once (its history loaded).
+	modelPending  []JournalEntry // Records whose session is not yet known to be the seat's.
 }
 
 // journalTick is one poll of watchJSONL: it reads what the newest transcript
@@ -68,6 +69,9 @@ func (p *Pane) journalTick(t *journalTail) {
 			p.mu.Unlock()
 		}
 	}()
+	if len(t.modelPending) > 0 {
+		p.observeModel(t, nil) // Claude Code may name their session by now
+	}
 	// Find the most recently modified .jsonl file in the session dir.
 	file := p.pollTranscripts(t, &jobs)
 	if file == "" {
@@ -124,6 +128,9 @@ func (p *Pane) journalTick(t *journalTail) {
 	if len(entries) > 0 {
 		p.noteSessionID(entries)
 		p.noteSessionUsage(entries)
+		if p.usesClaudeTurns() {
+			p.observeModel(t, entries)
+		}
 		p.mu.Lock()
 		// Append to ring buffer.
 		for _, e := range entries {
@@ -659,6 +666,7 @@ func recentJSONLEntries(path string, sinceOffset int64) ([]JournalEntry, int64) 
 // Extracts type, content, tool name, and exit code from the nested structure.
 func parseJSONLEntry(line string) JournalEntry {
 	var raw struct {
+		rawModelFields
 		Content         json.RawMessage `json:"content"`
 		Operation       string          `json:"operation"`
 		ToolResult      json.RawMessage `json:"toolUseResult"`
@@ -676,6 +684,7 @@ func parseJSONLEntry(line string) JournalEntry {
 		} `json:"compactMetadata"`
 		Version string `json:"version"`
 		Message struct {
+			ID         json.RawMessage `json:"id"`
 			StopReason string          `json:"stop_reason"`
 			Content    json.RawMessage `json:"content"`
 			Model      string          `json:"model"`
@@ -692,7 +701,8 @@ func parseJSONLEntry(line string) JournalEntry {
 
 	entry := JournalEntry{Type: raw.Type, SessionID: raw.SessionID, Subtype: raw.Subtype,
 		CompactSummary: raw.CompactSummary, CompactTrigger: raw.CompactMetadata.Trigger,
-		Sidechain: raw.IsSidechain, Model: raw.Message.Model, Version: raw.Version, StopReason: raw.Message.StopReason}
+		Sidechain: raw.IsSidechain, Model: raw.Message.Model, Version: raw.Version, StopReason: raw.Message.StopReason,
+		model: raw.fields(raw.Type, raw.Subtype, raw.Message.ID, raw.Content)}
 	switch entry.Type {
 	case "user":
 		entry.job = claudeJobStart(raw.ToolResult)
