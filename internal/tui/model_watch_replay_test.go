@@ -110,6 +110,9 @@ func (r *seatRig) append(file string, recs ...map[string]any) {
 		if _, set := rec["sessionId"]; !set {
 			rec["sessionId"] = testSessionID
 		}
+		if _, set := rec["entrypoint"]; !set {
+			rec["entrypoint"] = "cli"
+		}
 		line, err := json.Marshal(rec)
 		if err != nil {
 			r.t.Fatal(err)
