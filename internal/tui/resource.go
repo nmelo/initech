@@ -633,7 +633,7 @@ func (t *TUI) typeWakeMail(np *Pane, msgs []QueuedMessage) {
 	np.mu.Lock()
 	for i := range np.messageQueue {
 		// Until these are typed a new send may not slip in before them.
-		np.messageQueue[i].behindBox = np.messageQueue[i].behindBox || !np.dnd
+		np.messageQueue[i].behindBox = true
 	}
 	waiting := len(np.messageQueue) > 0
 	np.mu.Unlock()
@@ -662,18 +662,7 @@ func (p *Pane) wakeMailToFront(rest []QueuedMessage, dialog bool) {
 	later := slices.DeleteFunc(p.messageQueue, func(q QueuedMessage) bool {
 		return slices.ContainsFunc(rest, func(r QueuedMessage) bool { return r.Message == q.Message })
 	})
-	p.messageQueue, p.heldInHand = append(front, later...), nil
-}
-
-// behindWakeMail reports that the send being typed has to wait for the mail
-// that woke the agent: it is not that mail itself.
-func (p *Pane) behindWakeMail() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.heldTyping != nil && p.sending != nil && p.heldTyping.Message == p.sending {
-		return false
-	}
-	return len(p.heldInHand) > 0 || p.heldTyping != nil
+	p.messageQueue, p.heldInHand, p.heldTyping = append(front, later...), nil, nil
 }
 
 // wakeMailInHand reports that a wake still types the mail that caused it.

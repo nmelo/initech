@@ -557,11 +557,13 @@ func senderName(from string) string {
 	return from
 }
 
-// mailBehindBox reports held mail that was sent behind a text in the box.
+// mailBehindBox reports held mail that was sent behind a text in the box, and
+// that a new send therefore waits for. Not in do-not-disturb: that mail stays
+// until it ends, and a send that gets this far has been let through (dndGate).
 func (p *Pane) mailBehindBox() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return slices.ContainsFunc(p.messageQueue, func(m QueuedMessage) bool { return m.behindBox })
+	return !p.dnd && slices.ContainsFunc(p.messageQueue, func(m QueuedMessage) bool { return m.behindBox })
 }
 
 // lateEvent is the event that tells m's failed end in line. Every such event

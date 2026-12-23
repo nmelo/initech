@@ -552,3 +552,51 @@ func TestClaudeBox_NoSendSlipsInBehindAWakesText(t *testing.T) {
 		}
 	})
 }
+
+// The wake types all of its messages itself, also when others already wait
+// behind them: sent back to a full queue, the next one would be refused.
+func TestClaudeBox_TheWakeTypesItsOwnMailPastWhatWaits(t *testing.T) {
+	for name, n := range map[string]int{"one waits": 1, "the queue is full": maxMessageQueue} {
+		t.Run(name, func(t *testing.T) {
+			claudeSeat(t, func(t *testing.T, s *boxSeat) {
+				woke := s.wakeMail()
+				s.p.mu.Lock()
+				s.p.modalDraining = true // nothing else types
+				s.p.messageQueue = nil
+				for range n {
+					m := waitingFrom(newMessage(direct, "eng6", true), time.Now())
+					m.behindBox = true
+					s.p.messageQueue = append(s.p.messageQueue, m)
+				}
+				s.p.mu.Unlock()
+				newTestTUI(s.p).typeWakeMail(s.p, woke)
+				if got := s.sent(); got != wokeOne+"|"+wokeTwo || s.p.QueueLen() != n {
+					t.Fatalf("the agent got %q, %d waiting, want %d", got, s.p.QueueLen(), n)
+				}
+			})
+		})
+	}
+}
+
+// Mail that waits through do-not-disturb does not hold the one send that may
+// break it.
+func TestBoxText_UrgentIsNotHeldBehindMailInDoNotDisturb(t *testing.T) {
+	eachSeat(t, []string{"codex", "agy", "claude"}, func(t *testing.T, s *boxSeat) {
+		m := waitingFrom(newMessage(boxNote, "eng1", true), time.Now())
+		m.behindBox = true
+		s.p.mu.Lock()
+		s.p.messageQueue = []QueuedMessage{m}
+		s.p.dnd, s.p.dndSince = true, time.Now()
+		s.p.mu.Unlock()
+		s.set(func() { s.working = s.family != "claude" }) // there it is asked of a steer
+		if v := s.resend(direct, "eng1", true, false); v.Outcome != DeliveryHeld || s.got(direct) != 0 {
+			t.Fatalf("an agent's send: %+v", v)
+		}
+		if v := s.resend(wokeTwo, superPaneName, true, true); s.got(wokeTwo) != 1 {
+			t.Fatalf("super's urgent send: %+v", v)
+		}
+		if n := s.p.QueueLen(); n != 2 {
+			t.Fatalf("%d waiting, want the two", n)
+		}
+	})
+}
