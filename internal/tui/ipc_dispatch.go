@@ -90,9 +90,13 @@ type PaneInfo struct {
 	Engine string `json:"engine,omitempty"`
 
 	// SessionFile is the pane's newest Claude Code session transcript, the
-	// file its journal reads, sent with detail only (initech app-serve
-	// renders it as the conversation). Empty for a pane with none.
+	// file its journal reads, or the conversation file a Codex seat holds open,
+	// sent with detail only (initech app-serve renders it as the conversation).
+	// Empty for a pane with none.
 	SessionFile string `json:"session_file,omitempty"`
+	// SessionNone says a Codex seat is known to hold no conversation yet: it
+	// has said nothing. An empty SessionFile without it is not known.
+	SessionNone bool `json:"session_none,omitempty"`
 
 	// Strip is the agent's list strip, its items exactly as set and in its
 	// order, always sent: [] for a pane this process runs that has none (a
@@ -166,6 +170,9 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 	width := emu.Width()
 	f := parseFooter(rows, width)
 	ctx, user, model := paneContext(f, p)
+	if !KeepsClaudeTranscript(info.Engine) {
+		user = f.User // the account cla has active is Claude's, not this seat's
+	}
 	info.ContextPercent = ctx
 	if f.Shells != nil || f.Monitors != nil || f.Tasks != nil {
 		info.Background = &PaneBackground{Shells: f.Shells, Monitors: f.Monitors, Tasks: f.Tasks}
@@ -174,6 +181,11 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 		info.Account = &PaneAccount{User: user, Model: model}
 	}
 	info.Banner = bannerKind(rows, info.ModalLatched)
+	if p != nil && !KeepsClaudeTranscript(info.Engine) && (info.Banner == bannerNone || info.Banner == bannerUnknown) {
+		if b := agentBanner(p.agentReader().read(rows)); b != "" {
+			info.Banner = b
+		}
+	}
 	if p != nil && info.Banner == bannerNone {
 		info.Draft = p.statusDraft(rows, width)
 	}
@@ -263,6 +275,14 @@ func dispatchIPC(h IPCHost, conn net.Conn, req IPCRequest, rawJSON []byte) {
 			panes, views, ok = detail.allPanesWithViews()
 			for i := range panes {
 				fillPaneDetail(&panes[i], views[i])
+			}
+			if t, isTUI := h.(*TUI); isTUI {
+				files := t.codexSeatFiles(views, req.Target)
+				for i := range panes {
+					if panes[i].Engine == EngineCodex {
+						t.fillCodex(&panes[i], files[panes[i].Name])
+					}
+				}
 			}
 		} else {
 			panes, ok = h.AllPanes()

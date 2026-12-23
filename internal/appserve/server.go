@@ -33,6 +33,8 @@ type PaneState struct {
 	// OtherEngine marks a seat known to run an engine other than Claude Code:
 	// with no conversation file initech reads, its screen is its page.
 	OtherEngine bool
+	// SaidNothing marks such a seat known to hold no conversation yet.
+	SaidNothing bool
 }
 
 // Backend is what the service reads from initech; cmd implements it over
@@ -44,6 +46,9 @@ type Backend interface {
 	// Panes is the TUI's pane list for r over its socket, no bd or git; an
 	// error means no TUI answers there.
 	Panes(r Rig) ([]PaneState, error)
+	// PanesFor is Panes when pane's conversation is wanted: for a stopped Codex
+	// seat not looked for before, the TUI then asks Codex, which takes longer.
+	PanesFor(r Rig, pane string) ([]PaneState, error)
 	// Status is initech status --json's objects for r, bd's bead answer
 	// included.
 	Status(r Rig) ([]map[string]any, error)
@@ -101,7 +106,6 @@ type Server struct {
 	mu       sync.Mutex
 	rigs     []Rig
 	rigsAt   time.Time
-	pollAt   time.Time // when the last finished poll began to read the pane lists
 	statuses map[string]cachedStatus
 	panes    map[string]map[string]PaneState // by rig root, then pane: the last poll
 	found    []Rig                           // every rig the last poll's scan found, running or not
@@ -390,7 +394,7 @@ func (s *Server) handleConversation(w http.ResponseWriter, r *http.Request) {
 		if rg.Name != rigName {
 			continue
 		}
-		panes, err := s.cfg.Backend.Panes(rg)
+		panes, err := s.cfg.Backend.PanesFor(rg, paneName)
 		if err != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no running rig " + rigName})
 			return
@@ -407,7 +411,7 @@ func (s *Server) handleConversation(w http.ResponseWriter, r *http.Request) {
 					pg = got
 				}
 			}
-			if err != nil && ps.OtherEngine {
+			if err != nil && ps.OtherEngine && !ps.SaidNothing {
 				pg = s.screenPage(rg, paneName)
 			}
 			writeJSON(w, http.StatusOK, pg)

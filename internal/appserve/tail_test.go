@@ -168,3 +168,78 @@ func TestTail_AResumedConversationIsNotSentAgain(t *testing.T) {
 		t.Errorf("sent %q, want only what was typed after the resume, once", got)
 	}
 }
+
+// tailTrial is a pane whose file the pane list names, and what the feed got.
+type tailTrial struct {
+	*testing.T
+	s   *Server
+	b   *fakeBackend
+	clk *lockedClock
+}
+
+func newTailTrial(t *testing.T) *tailTrial {
+	clk := &lockedClock{t: time.Unix(1_800_000_000, 0)}
+	b := &fakeBackend{rigs: []Rig{{Name: "alpha", Root: "/r/alpha"}}}
+	return &tailTrial{t, New(Config{Backend: b, Digest: shaToken(), HasToken: true, Now: clk.Now}), b, clk}
+}
+
+// list is a pane list read s seconds in that names file, and the look after.
+func (r *tailTrial) list(s int, file string) {
+	r.clk.Add(time.Unix(1_800_000_000+int64(s), 0).Sub(r.clk.Now()))
+	r.b.mu.Lock()
+	r.b.panes = map[string][]PaneState{"/r/alpha": {{Name: "eng1", State: "idle", SessionFile: file}}}
+	r.b.mu.Unlock()
+	r.s.Poll()
+	r.s.tailOnce()
+}
+
+func (r *tailTrial) want(texts ...string) {
+	r.Helper()
+	var got []string
+	for _, e := range eventsOf(r.s, 0, "transcript") {
+		got = append(got, e.Data.(TranscriptEvent).Message.Text)
+	}
+	if strings.Join(got, "; ") != strings.Join(texts, "; ") {
+		r.Errorf("the feed got %q, want %q", got, texts)
+	}
+}
+
+// ini-k5he, lead2: a pane list can still name the old file after the new
+// conversation began (a list read in between, a Codex seat's file known from
+// up to a minute ago). The first message after a clear is sent all the same.
+func TestTail_ALateListDoesNotLoseTheFirstMessageAfterAClear(t *testing.T) {
+	r := newTailTrial(t)
+	at := func(s int) time.Time { return time.Unix(1_800_000_000+int64(s), 0) }
+	old := writeTranscript(t, []string{tline("user", "o1", at(-50), "old")})
+	r.list(0, old)
+	next := filepath.Join(t.TempDir(), "next.jsonl")
+	if err := os.WriteFile(next, []byte(tline("user", "n1", at(10), "first after the clear")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.list(30, old)
+	r.list(60, old)
+	r.list(90, next)
+	r.want("first after the clear")
+	r.list(120, next)
+	r.want("first after the clear")
+}
+
+// A seat that had said nothing has no file (a Codex seat has none until then).
+// Its first message is sent, and a conversation resumed there is not replayed.
+func TestTail_TheFirstMessageOfASeatThatHadNoFile(t *testing.T) {
+	r := newTailTrial(t)
+	at := func(s int) time.Time { return time.Unix(1_800_000_000+int64(s), 0) }
+	r.list(0, "")
+	r.list(30, "")
+	r.list(60, writeTranscript(t, []string{tline("user", "o1", at(-900), "long ago"), tline("user", "n1", at(40), "hello")}))
+	r.want("hello")
+}
+
+// A conversation with no message yet, then another: nothing old is replayed.
+func TestTail_FromAFileWithNoMessage(t *testing.T) {
+	r := newTailTrial(t)
+	at := func(s int) time.Time { return time.Unix(1_800_000_000+int64(s), 0) }
+	r.list(0, writeTranscript(t, []string{`{"type":"mode"}`}))
+	r.list(30, writeTranscript(t, []string{tline("user", "o1", at(-900), "long ago"), tline("user", "n1", at(20), "hello")}))
+	r.want("hello")
+}

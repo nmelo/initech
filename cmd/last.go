@@ -78,7 +78,7 @@ func lastTranscript(agent string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	resp, err := ipcCallSocket(sock, tui.IPCRequest{Action: "list", Detail: true})
+	resp, err := ipcCallSocket(sock, tui.IPCRequest{Action: "list", Detail: true, Target: agent})
 	if err != nil {
 		return "", err
 	}
@@ -101,7 +101,7 @@ func lastTranscript(agent string) (string, error) {
 			root = proj.Root
 		}
 		path := transcriptOf(pi, root)
-		if e := engineOf(pi); path == "" && !tui.KeepsClaudeTranscript(e) {
+		if e := engineOf(pi); path == "" && !pi.SessionNone && !tui.KeepsClaudeTranscript(e) {
 			return "", fmt.Errorf("initech cannot read the conversation of %s (%s); initech peek %s shows its screen", agent, e, agent)
 		}
 		if path == "" {

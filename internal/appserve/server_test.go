@@ -28,6 +28,7 @@ type fakeBackend struct {
 	statusCalls int
 	paneCalls   int
 	screenCalls int
+	wanted      []string // panes whose conversation was asked for
 }
 
 func (f *fakeBackend) FindRigs() []Rig { return f.rigs }
@@ -40,6 +41,13 @@ func (f *fakeBackend) Panes(r Rig) ([]PaneState, error) {
 		return nil, errors.New("no TUI")
 	}
 	return append([]PaneState(nil), f.panes[r.Root]...), nil
+}
+
+func (f *fakeBackend) PanesFor(r Rig, pane string) ([]PaneState, error) {
+	f.mu.Lock()
+	f.wanted = append(f.wanted, pane)
+	f.mu.Unlock()
+	return f.Panes(r)
 }
 
 func (f *fakeBackend) Status(r Rig) ([]map[string]any, error) {

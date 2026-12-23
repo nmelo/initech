@@ -228,6 +228,11 @@ type TUI struct {
 	// wake asks, stepped once a minute.
 	ceiling   ceilingState
 	processes processSampler
+	// codexFiles and codexModels are the Codex seats' conversation files and
+	// the models of their last turns, for a list asked with detail (ini-k5he).
+	codexFiles     codexFiles
+	codexFilesOnce sync.Once
+	codexModels    codexModels
 	// The waits (ini-agq): each waiting bead's judged wait (main loop), the
 	// lines already sent to super by bead and target (main loop), and the
 	// answers about tags and runs (the poll goroutine's alone).

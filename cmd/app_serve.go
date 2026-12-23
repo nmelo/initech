@@ -575,10 +575,15 @@ func (b *appBackend) readRigFolder(dir string) []appserve.Rig {
 // Panes is the TUI's pane list with screen detail: state and banner, as
 // status --json reads them, and no bd.
 func (b *appBackend) Panes(r appserve.Rig) ([]appserve.PaneState, error) {
+	return b.PanesFor(r, "")
+}
+
+// PanesFor is Panes, telling the TUI that pane's conversation is wanted.
+func (b *appBackend) PanesFor(r appserve.Rig, pane string) ([]appserve.PaneState, error) {
 	if _, err := os.Stat(r.Socket); err != nil {
 		return nil, err
 	}
-	resp, err := ipcCallSocket(r.Socket, tui.IPCRequest{Action: "list", Detail: true})
+	resp, err := ipcCallSocket(r.Socket, tui.IPCRequest{Action: "list", Detail: true, Target: pane})
 	if err != nil {
 		return nil, err
 	}
@@ -592,7 +597,7 @@ func (b *appBackend) Panes(r appserve.Rig) ([]appserve.PaneState, error) {
 	out := make([]appserve.PaneState, 0, len(panes))
 	for _, pi := range panes {
 		ps := appserve.PaneState{Name: pi.Name, Banner: pi.Banner, SessionFile: transcriptOf(pi, r.Root),
-			OtherEngine: !tui.KeepsClaudeTranscript(engineOf(pi))}
+			OtherEngine: !tui.KeepsClaudeTranscript(engineOf(pi)), SaidNothing: pi.SessionNone}
 		if s := agentState(pi); s != nil {
 			ps.State = *s
 		}

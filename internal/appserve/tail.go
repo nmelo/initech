@@ -7,6 +7,8 @@ import (
 	"os"
 	"slices"
 	"time"
+
+	"github.com/nmelo/initech/internal/codexlog"
 )
 
 // TailEvery is how often the service looks for new transcript lines: a stat
@@ -25,12 +27,12 @@ type TranscriptEvent struct {
 	Message Message `json:"message"`
 }
 
-// tailPos is how far the tail has read a pane's transcript, and when the last
-// pane list that named the file was read.
+// tailPos is how far the tail has read a pane's transcript, and the time of the
+// newest message seen in the pane, whichever file held it.
 type tailPos struct {
 	file   string
 	offset int64
-	named  time.Time
+	newest time.Time
 }
 
 // RunTail looks for new transcript lines every TailEvery until ctx ends.
@@ -47,43 +49,70 @@ func (s *Server) RunTail(ctx context.Context) {
 
 // tailOnce reads what each polled pane's transcript gained: a transcript
 // event per new message. A pane seen for the first time starts at the end of
-// its file. A pane that moved to another file gets of it only what was written
-// since a pane list last named the one before: all of a new session's file,
-// and none of the history of a resumed one.
+// its file. A pane that moved to another file gets of it only what is newer than
+// the newest message seen in the pane: all of a new conversation, and none of
+// the history of a resumed one. When a pane list says so does not matter: it
+// can name the old file for a while after the new conversation began.
 func (s *Server) tailOnce() {
 	s.mu.Lock()
 	rigs := append([]Rig(nil), s.rigs...)
-	polled, listed := s.panes, s.pollAt
+	polled := s.panes
 	s.mu.Unlock()
 
 	for _, rg := range rigs {
 		for _, ps := range polled[rg.Root] {
-			if ps.SessionFile == "" {
-				continue
-			}
 			key := rg.Root + "\x00" + ps.Name
 			pos, known := s.tails[key]
+			if ps.SessionFile == "" {
+				if !known {
+					s.tails[key] = tailPos{newest: s.cfg.Now()}
+				}
+				continue
+			}
 			st, err := os.Stat(ps.SessionFile)
 			if err != nil {
 				continue
 			}
 			if !known {
-				s.tails[key] = tailPos{ps.SessionFile, st.Size(), listed}
+				s.tails[key] = tailPos{ps.SessionFile, st.Size(), s.newestIn(ps.SessionFile)}
 				continue
 			}
-			var since time.Time
-			if pos.file != ps.SessionFile {
-				since = pos.named
-				pos = tailPos{file: ps.SessionFile}
+			moved := pos.file != ps.SessionFile
+			if moved {
+				pos = tailPos{file: ps.SessionFile, newest: pos.newest}
 			}
-			pos.named = listed
-			msgs := slices.DeleteFunc(s.readNew(&pos, st.Size()), func(m Message) bool { return m.At.Before(since) })
+			msgs := s.readNew(&pos, st.Size())
+			if since := pos.newest; moved {
+				msgs = slices.DeleteFunc(msgs, func(m Message) bool { return !m.At.After(since) })
+			}
+			for _, m := range msgs {
+				if m.At.After(pos.newest) {
+					pos.newest = m.At
+				}
+			}
 			s.tails[key] = pos
 			for _, m := range msgs {
 				s.feed.Publish("transcript", TranscriptEvent{Rig: rg.Name, Pane: ps.Name, Message: m})
 			}
 		}
 	}
+}
+
+// newestIn is the time of the newest message in the conversation at path, now
+// when it has none.
+func (s *Server) newestIn(path string) time.Time {
+	at := time.Time{}
+	if pg, err := ReadPage(path, 0, 1); err == nil {
+		for _, m := range pg.Messages {
+			if m.At.After(at) {
+				at = m.At
+			}
+		}
+	}
+	if at.IsZero() {
+		return s.cfg.Now()
+	}
+	return at
 }
 
 // readNew renders the whole lines between pos and size, moving pos past them;
@@ -100,7 +129,7 @@ func (s *Server) readNew(pos *tailPos, size int64) []Message {
 		pos.offset = size
 		return nil
 	}
-	f, err := os.Open(pos.file)
+	f, r, err := openTail(pos.file)
 	if err != nil {
 		return nil
 	}
@@ -114,11 +143,21 @@ func (s *Server) readNew(pos *tailPos, size int64) []Message {
 		return nil
 	}
 	pos.offset += int64(end) + 1
-	var r renderer
 	for _, ln := range bytes.Split(buf[:end], []byte{'\n'}) {
 		if ln = bytes.TrimSpace(ln); len(ln) > 0 {
 			r.line(ln)
 		}
 	}
-	return r.msgs
+	return r.messages()
+}
+
+// openTail opens the one file at path, without what a forked conversation has
+// in another, and gives what reads its lines.
+func openTail(path string) (*os.File, lineReader, error) {
+	if codexlog.Named(path) {
+		f, err := codexlog.Open(path)
+		return f, &codexLines{}, err
+	}
+	f, err := os.Open(path)
+	return f, &renderer{}, err
 }

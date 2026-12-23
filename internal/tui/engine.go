@@ -38,3 +38,20 @@ func (p *Pane) Engine() string {
 // transcript found by its folder. Only an engine known to be another cannot: a
 // wrapper around Claude reads as not known, and keeps its conversation.
 func KeepsClaudeTranscript(engine string) bool { return engine == "" || engine == EngineClaude }
+
+// codexApproval is the name Codex's reader gives a command approval.
+const codexApproval = "command approval"
+
+// agentBanner is the banner of the dialog a Codex or Antigravity reader found,
+// "" for none. Claude Code's own shapes are bannerKind's, Grok's grokStatus's.
+func agentBanner(f agentFrame) string {
+	switch {
+	case !f.dialog:
+		return ""
+	case f.dialogName == agentFolderTrust:
+		return bannerTrust
+	case f.dialogName == codexApproval:
+		return bannerPermission
+	}
+	return bannerPicker
+}

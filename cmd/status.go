@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nmelo/initech/internal/codexlog"
 	"github.com/nmelo/initech/internal/color"
 	"github.com/nmelo/initech/internal/config"
 	iexec "github.com/nmelo/initech/internal/exec"
@@ -109,6 +110,8 @@ type paneInfo struct {
 	// SessionFile is the pane's newest transcript (detail only), which
 	// initech app-serve reads; status does not print it.
 	SessionFile string `json:"session_file"`
+	// SessionNone is a Codex seat known to have said nothing yet.
+	SessionNone bool `json:"session_none"`
 
 	ActivityWarning string `json:"activity_warning,omitempty"`
 
@@ -263,10 +266,13 @@ func engineOf(pi paneInfo) string {
 
 // transcriptOf is the conversation file of pi, a pane of the rig at root on
 // this machine, "" for none. A TUI too old to name one gets the newest Claude
-// Code transcript of the agent's folder. A seat known to run another engine
-// has no Claude transcript, whatever its folder holds or an older TUI names.
+// Code transcript of the agent's folder. A Codex seat has the conversation the
+// TUI names, when it is one of Codex's. A seat known to run another engine has
+// no Claude transcript, whatever its folder holds or an older TUI names.
 func transcriptOf(pi paneInfo, root string) string {
 	switch {
+	case engineOf(pi) == tui.EngineCodex && codexlog.ID(pi.SessionFile) != "":
+		return pi.SessionFile
 	case !tui.KeepsClaudeTranscript(engineOf(pi)):
 		return ""
 	case pi.SessionFile == "" && pi.Host == "" && root != "":

@@ -107,6 +107,16 @@ func TestConversation_AClaudeSeatWithNoTranscriptStaysEmpty(t *testing.T) {
 	}
 }
 
+// The conversation asked for is named to the TUI, which looks for a stopped
+// seat's only then; a poll names none.
+func TestConversation_TellsTheTUIWhoseIsWanted(t *testing.T) {
+	b := enginePanes("s", PaneState{Name: "eng1", OtherEngine: true}, PaneState{Name: "eng2", OtherEngine: true})
+	screenPage(t, b, at1405, "eng2", "")
+	if strings.Join(b.wanted, " ") != "eng2" {
+		t.Errorf("asked for %q, want eng2 alone", b.wanted)
+	}
+}
+
 // The screen is a page's, never the feed's: however it changes, no transcript
 // event is sent for it.
 func TestTail_NeverSendsAScreen(t *testing.T) {

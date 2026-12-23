@@ -581,3 +581,48 @@ func TestAppServeWaiting_OneBdListInTheRigRoot(t *testing.T) {
 		t.Errorf("beads off: %v %v, calls %q", got, err, l.calls)
 	}
 }
+
+// A Codex seat has the conversation the TUI names, when it is one of Codex's,
+// and is empty only when the TUI knows it has said nothing.
+func TestAppServePanes_ACodexSeatHasItsOwnConversation(t *testing.T) {
+	skipWindows(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := shortProjectDir(t)
+	writeBasicConfig(t, dir, "demo")
+	day := filepath.Join(home, ".codex", "sessions", "2026", "12", "01")
+	if err := os.MkdirAll(day, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(day, "rollout-2026-12-01T10-00-00-01a2a32f-0000-7000-8000-000000000001.jsonl")
+	auth := filepath.Join(home, ".codex", "auth.json")
+	for _, f := range []string{own, auth} {
+		if err := os.WriteFile(f, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	panes := `[{"name":"a","engine":"codex","alive":true,"session_file":"` + own + `"},
+	 {"name":"b","engine":"codex","alive":true,"session_file":"` + auth + `"},
+	 {"name":"c","engine":"codex","alive":true,"session_none":true},
+	 {"name":"d","engine":"grok","alive":true,"session_file":"` + own + `"}]`
+	sock := tui.SocketPath(dir, "demo")
+	serveFakeTUI(t, sock, tui.IPCResponse{OK: true, Data: panes})
+	got, err := (&appBackend{runner: &iexec.DefaultRunner{}}).PanesFor(appserve.Rig{Name: "demo", Root: dir, Socket: sock}, "a")
+	if err != nil || len(got) != 4 {
+		t.Fatalf("panes = %+v %v", got, err)
+	}
+	for i, want := range []string{own, "", "", ""} {
+		if got[i].SessionFile != want || !got[i].OtherEngine || got[i].SaidNothing != (i == 2) {
+			t.Errorf("%s: %+v, want file %q", got[i].Name, got[i], want)
+		}
+	}
+}
+
+// status --json names the engine, null when it is not known.
+func TestStatusJSON_NamesTheEngine(t *testing.T) {
+	stdout, _, _ := l6omStatus(t, `[{"name":"a","alive":true,"agent_type":"generic","engine":"grok"},{"name":"b","alive":true,"agent_type":"codex"},{"name":"c","alive":true,"agent_type":"generic"}]`)
+	got := l6omByRole(t, l6omObjects(t, stdout))
+	if got["a"]["engine"] != "grok" || got["b"]["engine"] != "codex" || got["c"]["engine"] != nil {
+		t.Errorf("engines %v %v %v, want grok, codex and null", got["a"]["engine"], got["b"]["engine"], got["c"]["engine"])
+	}
+}
