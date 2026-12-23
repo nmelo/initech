@@ -512,6 +512,26 @@ final class PaneFlowUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(), "and two")
     }
 
+    /// An iPad on its side with the keyboard up has little room: under a dialog
+    /// and a long list strip the end of the conversation still shows, and the
+    /// message line too.
+    func testAnIPadOnItsSide_StillShowsTheConversationAboveTheKeyboard() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "the iPhone app is upright only")
+        try XCTSkipIf(server == nil, "fixture only")
+        var s = status(a: "waiting", banner: "permission_prompt", screen: (1...8).map { "line \($0) of the dialog" } + Self.promptLines)
+        s.rigs[0].agents[0].strip = (1...6).map { "#\($0) Renew the signing certificate? It runs out in nine days. Recommend yes" }
+        server?.status = s
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try openPaneA()
+        XCTAssertTrue(entry(120).isHittable, "control: the end does not show before the keyboard")
+        let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
+        field.tap()
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertTrue(field.isHittable, "the message line is under the keyboard")
+        XCTAssertTrue(entry(120).exists && entry(120).isHittable, "the conversation is empty above the keyboard")
+    }
+
     /// An unsent text in the pane's own box can be hidden, here only: nothing is
     /// sent for it, the list strip beside it stays, another text shows again,
     /// and with both bands there the conversation still scrolls.

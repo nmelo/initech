@@ -124,7 +124,7 @@ final class ComingBackTests: XCTestCase {
         defer { server.stop() }
         server.status = StatusReply(rigs: [Fx.rig("rig-a", [Fx.agent("eng1", state: "idle", beads: nil, context: 5)])])
         server.pins = [Pin(rig: "rig-a", pane: "eng1", name: "eng1", order: 0)]
-        server.setTranscript(rig: "rig-a", pane: "eng1", (1...120).map { Fx.msg("m\($0)", .agent, "entry \($0) of the transcript") }, pageSize: 50)
+        server.setTranscript(rig: "rig-a", pane: "eng1", (1...120).map { Fx.msg("m\($0)", .agent, "entry \($0) of the transcript\nwith a second line\nand a third") }, pageSize: 50)
         let place = Place()
         place.opened(ref) // the app opens the pane it was in
         func app() -> AnyView {

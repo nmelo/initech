@@ -13,6 +13,19 @@ final class EndKeeperTests: XCTestCase {
         }
     }
 
+    /// The keyboard comes up under the two bands: for a moment the conversation
+    /// has next to no room, and the end of it is then far down. As the room
+    /// comes back the view must go up with it, not stand past the end on nothing.
+    func testRoomThatComesBack_NeverLeavesHimPastTheEnd() {
+        var keeper = EndKeeper()
+        let squeezed = Shape(room: 4, content: 2000, offset: 1996)
+        _ = keeper.changed(from: end, to: squeezed)
+        XCTAssertTrue(keeper.changed(from: squeezed, to: Shape(room: 110, content: 2000, offset: 1996)), "he looks at an empty screen")
+        XCTAssertTrue(keeper.atEnd)
+        // Pulled past the end by a finger it springs back by itself, and must not be fought.
+        XCTAssertFalse(keeper.changed(from: end, to: Shape(room: 600, content: 2000, offset: 1460)))
+    }
+
     func testScrolledUp_NothingMovesHim() {
         var keeper = EndKeeper()
         let up = Shape(room: 600, content: 2000, offset: 1300)
