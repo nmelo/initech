@@ -23,6 +23,8 @@ public struct EndKeeper: Equatable, Sendable {
 
     /// changed takes a new shape; true asks the view to go to the end.
     public mutating func changed(from old: Shape, to new: Shape) -> Bool {
+        // A view on its way off the screen has no room or nothing in it: that says nothing of where he is.
+        guard new.room > 0, new.content > 0 else { return false }
         if new.below < Self.near {
             atEnd = true
             return false
@@ -37,4 +39,37 @@ public struct EndKeeper: Equatable, Sendable {
     public mutating func goes() { atEnd = true }
     /// leaves records that the view was put elsewhere: back where he was reading.
     public mutating func leaves() { atEnd = false }
+}
+
+/// RowPut puts a row back where it stood on screen, step by step. The row's
+/// place is measured from the screen's edge, and a scroll sets it from under
+/// the header; and a row far away has no real height until it is drawn. So each
+/// step looks at where the row is and moves it by what is still missing.
+public struct RowPut: Equatable, Sendable {
+    public enum Step: Equatable, Sendable {
+        /// done: it stands there.
+        case done
+        /// again: it is not drawn yet; scroll it to the top once more and look again.
+        case again
+        /// anchor: scroll it so that this share of the row lies on the same share of the screen.
+        case anchor(Double)
+    }
+
+    /// steps is how many looks it may take.
+    public static let steps = 10
+    private let wanted: Double
+    private var asked = 0.0
+
+    public init(wanted: Double) { self.wanted = wanted }
+
+    /// next takes where the row's top is seen (nil when it is not drawn), its
+    /// height, and the screen's room.
+    public mutating func next(seen: Double?, height: Double, room: Double) -> Step {
+        guard let seen else { return .again }
+        guard abs(seen - wanted) > 0.5 else { return .done }
+        let spare = room - height
+        guard abs(spare) > 1 else { return .done } // as tall as the screen: no share of it moves it
+        asked += wanted - seen
+        return .anchor(asked / spare)
+    }
 }

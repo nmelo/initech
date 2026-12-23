@@ -45,6 +45,43 @@ final class EndKeeperTests: XCTestCase {
         XCTAssertTrue(keeper.changed(from: end, to: Shape(room: 600, content: 2100, offset: 1400)))
     }
 
+    /// The lock takes the pane off the screen: its scroll view shrinks to
+    /// nothing on the way out, and he is still where he was reading.
+    func testAViewThatGoesOffTheScreen_IsNotTheEnd() {
+        for gone in [Shape(room: 0, content: 0, offset: 0), Shape(room: 0, content: 2000, offset: 900), Shape(room: 600, content: 0, offset: 0)] {
+            var keeper = EndKeeper()
+            let up = Shape(room: 600, content: 2000, offset: 900)
+            _ = keeper.changed(from: end, to: up)
+            XCTAssertFalse(keeper.changed(from: up, to: gone))
+            XCTAssertFalse(keeper.atEnd, "\(gone) was taken for the end")
+        }
+    }
+
+    // MARK: putting a row back where it stood
+
+    /// stands is a screen that lays a row where it is asked, under a header the
+    /// row's own place is not measured from, and not before it is drawn.
+    private func stands(header: Double, wanted: Double, height: Double, drawnAfter: Int) -> (y: Double, steps: Int) {
+        var put = RowPut(wanted: wanted), y = 4000.0, asked = 0.0
+        for step in 1...RowPut.steps {
+            let seen = step > drawnAfter ? asked + header : nil
+            if let seen { y = seen }
+            switch put.next(seen: seen, height: height, room: 600) {
+            case .done: return (y, step)
+            case .again: asked = 0
+            case .anchor(let a): asked = a * (600 - height)
+            }
+        }
+        return (asked + header, RowPut.steps)
+    }
+
+    func testARowIsPutBackExactlyWhereItStood() {
+        for header in [0.0, 97] { for wanted in [-212.0, 44, 300] { for height in [36.0, 1400] { for late in [0, 1, 4] {
+            let got = stands(header: header, wanted: wanted, height: height, drawnAfter: late)
+            XCTAssertEqual(got.y, wanted, accuracy: 1, "header \(header), height \(height), drawn after \(late)")
+        } } } }
+    }
+
     func testOnItsWayToTheEnd_AnotherEntryDoesNotStopIt() {
         var keeper = EndKeeper()
         keeper.leaves()

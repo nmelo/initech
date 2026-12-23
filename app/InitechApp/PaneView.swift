@@ -159,9 +159,7 @@ struct PaneView: View {
                 .onScrollGeometryChange(for: EndKeeper.Shape.self) { g in
                     EndKeeper.Shape(room: g.containerSize.height, content: g.contentSize.height, offset: g.contentOffset.y + g.contentInsets.top)
                 } action: { old, now in
-                    // A view on its way off the screen has no room: that says nothing of where he is.
-                    guard now.room > 0, now.content > 0 else { return }
-                    frames.room = now.room
+                    if now.room > 0 { frames.room = now.room }
                     let pull = keeper.changed(from: old, to: now)
                     if pull, !going { proxy.scrollTo(Self.end, anchor: .bottom) }
                     if keeper.atEnd, let last = rows.last?.id { follow.sawBottom(last) } else { follow.leftBottom() }
@@ -282,22 +280,15 @@ extension PaneView {
     func put(_ was: Reading, _ proxy: ScrollViewProxy) async {
         guard let id = ConversationRow.id(holding: was.id, in: rows) else { return }
         proxy.scrollTo(id, anchor: .top)
-        // y is measured from the screen's edge, the scroll from under the header:
-        // so each step moves by what is still missing, never to y itself.
-        var y = 0.0
-        for _ in 0..<10 {
+        var put = RowPut(wanted: was.y)
+        for _ in 0..<RowPut.steps {
             try? await Task.sleep(for: .milliseconds(40))
-            guard let now = frames.of[id] else {
-                proxy.scrollTo(id, anchor: .top) // not drawn yet: a pane just opened is still being laid out
-                continue
+            let now = frames.of[id]
+            switch put.next(seen: now.map { Double($0.minY) }, height: Double(now?.height ?? 0), room: Double(frames.room)) {
+            case .done: return
+            case .again: proxy.scrollTo(id, anchor: .top)
+            case .anchor(let share): proxy.scrollTo(id, anchor: UnitPoint(x: 0.5, y: share))
             }
-            guard abs(now.minY - was.y) > 0.5 else { return }
-            // The anchor is one point of the row laid on the same point of the
-            // screen; it places the row's top at y when its share of the spare room is y.
-            let spare = frames.room - now.height
-            guard abs(spare) > 1 else { return }
-            y += was.y - now.minY
-            proxy.scrollTo(id, anchor: UnitPoint(x: 0.5, y: y / spare))
         }
     }
 
