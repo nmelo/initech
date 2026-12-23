@@ -648,7 +648,7 @@ func TestWithheldSenderLineSurvivesFullQueue(t *testing.T) {
 				// Ordinary events keep their nonblocking, best-effort path.
 				p.reportEvent(AgentEvent{From: "eng5", ToSender: "unrelated report"})
 				ageBox(p, emptyBoxHoldBound)
-				lookAtBox(p, 1)
+				lookAtBox(p, 2) // the first empty look can be a repaint
 				synctest.Wait()
 				if scenario == "shutdown" {
 					u.requestQuit()

@@ -33,8 +33,9 @@ func checkFirstEnter(t *testing.T, p *Pane, f *pkinFake, want int) {
 	if got := int(f.enters.Load()); got != want || strings.Count(all, f.body) != 1 {
 		t.Fatalf("got %d Enters, want %d, writes %q, verdict %+v", got, want, all, v)
 	}
-	if want == 1 && v.Receipt != "" {
-		t.Fatalf("ordinary send unexpectedly held: %+v", v)
+	// With the Enter out it can be held only because its end was not seen.
+	if b := standing(p); want == 1 && v.Receipt != "" && (b == nil || !b.seen || b.enters != 1) {
+		t.Fatalf("ordinary send held before its Enter: %+v, record %+v", v, b)
 	}
 }
 

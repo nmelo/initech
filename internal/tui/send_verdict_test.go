@@ -76,22 +76,23 @@ func checkDeliveryInLogOnly(t *testing.T, events <-chan AgentEvent, prefix strin
 	}
 }
 
-// Criterion 1: our text still in the box after the one resend answers not
-// delivered, as an error, naming the agent and the reason.
-func TestSendVerdict_TextKeptThroughTheRetryAnswersNotDelivered(t *testing.T) {
+// Criterion 1: our text still in the box after the one resend answers held:
+// initech goes on with it, and nothing is reported yet.
+func TestSendVerdict_TextKeptThroughTheRetryIsHeld(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		nma5Window(t, 300*time.Millisecond)
 		f := &pkinFake{body: nma5Body, after: "❯ ", takes: func(int) bool { return false }}
 		p, events := pkinSendRig(t, f)
 		resp := v69Send(t, newTestTUI(p), "eng2", nma5Body, true)
-		want := "not delivered to eng2: Enter not taken twice; the text is still in the composer"
-		if resp.OK || resp.Error != want || resp.Delivery != DeliveryNotDelivered {
-			t.Fatalf("reply %+v, want error %q", resp, want)
+		if !resp.OK || resp.Delivery != DeliveryHeld || !strings.Contains(resp.Data, inTheBox) || standing(p) == nil {
+			t.Fatalf("reply %+v, want OK and held", resp)
 		}
 		if n := f.enters.Load(); n != 2 {
 			t.Fatalf("sent %d Enters, want 2: the retry is unchanged", n)
 		}
-		checkDeliveryInLogOnly(t, events, "NOT delivered (")
+		if got := repaintReports(events); len(got) != 0 {
+			t.Fatalf("reported %+v", got)
+		}
 	})
 }
 

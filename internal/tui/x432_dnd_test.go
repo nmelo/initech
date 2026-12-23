@@ -69,7 +69,7 @@ func dndLineIs(line, agent, ahead string) bool {
 	if id := receiptOf(line); id != "" {
 		line = strings.TrimSuffix(line, receiptLine(id))
 	}
-	return strings.HasPrefix(line, "held: "+agent+" is in do-not-disturb (") && strings.HasSuffix(line, ", "+ahead+")")
+	return strings.HasPrefix(line, "held: "+agent+" is in do-not-disturb (") && strings.HasSuffix(line, ", "+ahead+"), "+heldWords)
 }
 
 // dndCall runs one IPC handler on a pipe and returns its reply.

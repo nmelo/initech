@@ -78,11 +78,28 @@ func drew(p *Pane) {
 // toldFailed reads the one report of a failed end and checks what it says.
 func toldFailed(t *testing.T, events <-chan AgentEvent, want string) AgentEvent {
 	t.Helper()
-	ev := nextSubmitReport(events)
+	ev := nextReport(t, events)
 	if ev.End != endFailed || !strings.Contains(ev.ToSender, want) {
 		t.Fatalf("report %+v, want a failed end that says %q", ev, want)
 	}
 	return ev
+}
+
+// nextReport is the next report beside the receipt changes. The bound is no
+// wait: a report that never comes fails its test, and not the whole run.
+func nextReport(t *testing.T, events <-chan AgentEvent) AgentEvent {
+	t.Helper()
+	bound := time.After(10 * time.Second)
+	for {
+		select {
+		case ev := <-events:
+			if ev.Receipt == nil {
+				return ev
+			}
+		case <-bound:
+			t.Fatal("no report came")
+		}
+	}
 }
 
 // checkHeld checks the answer of a send that initech goes on with.

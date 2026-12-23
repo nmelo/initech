@@ -123,7 +123,7 @@ func TestWithheldSubmit_GivesUpLoudlyAfterTheWindow(t *testing.T) {
 	drainRetryEvents(ch)
 
 	ageBox(p, emptyBoxHoldBound)
-	lookAtBox(p, 1)
+	lookAtBox(p, 2) // the first empty look can be a repaint
 	if got := strings.Count(w.keys(t), "\r"); got != 0 {
 		t.Errorf("submitted %d time(s) after giving up", got)
 	}

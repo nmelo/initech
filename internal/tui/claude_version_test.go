@@ -22,7 +22,7 @@ func measuredOnlyVersionProbe() *claudeVersionProbe {
 
 func awaitVersionSurface(t *testing.T, events <-chan AgentEvent) AgentEvent {
 	t.Helper()
-	ev := nextSubmitReport(events)
+	ev := nextReport(t, events)
 	if ev.End != endFailed || !strings.Contains(ev.ToSender, "not submitted") || strings.Contains(ev.ToSender, "measured") {
 		t.Fatalf("not the report of a failed end: %+v", ev)
 	}

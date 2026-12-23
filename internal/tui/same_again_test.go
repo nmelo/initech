@@ -5,6 +5,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -479,6 +480,7 @@ func TestSameAgain_LeftInTheBoxDoNotDisturbDecides(t *testing.T) {
 				s.p.dnd, s.p.dndSince = true, time.Now()
 				s.p.mu.Unlock()
 				v := s.resend(boxNote, tc.from, true, tc.urgent)
+				synctest.Wait() // the agent has read the key
 				want := int32(3)
 				if tc.enters {
 					want = 4
