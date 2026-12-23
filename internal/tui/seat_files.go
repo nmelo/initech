@@ -1,9 +1,10 @@
 package tui
 
-// codex_files.go names the conversation file of each Codex seat, for the app
-// and initech last (ini-k5he). A running Codex holds its conversation's file
-// open, so the seat's own process says which it is, and no folder is searched:
-// the folder holds every rig's conversations, and beside it lies the sign-in.
+// seat_files.go names the conversation file of each Codex and Grok seat, for
+// the app and initech last (ini-k5he). A running Codex holds its conversation's
+// file open, and Grok one beside it, so the seat's own process says which it is,
+// and no folder is searched: the folder holds every rig's conversations, and
+// beside it lies the sign-in.
 //
 // One program is asked about every seat together, and its answer is kept, so
 // neither the seats nor the readers add to what it costs.
@@ -24,55 +25,57 @@ import (
 	"time"
 
 	"github.com/nmelo/initech/internal/codexlog"
+	"github.com/nmelo/initech/internal/groklog"
 )
 
 const (
-	// codexFilesKeep is how long an answer stands when nothing changed.
-	codexFilesKeep = time.Minute
-	// codexFilesRetry is how long "not known" stands for a running seat.
-	codexFilesRetry = 5 * time.Second
-	// codexFilesSettle is how long after a seat's state changed an answer may
+	// seatFilesKeep is how long an answer stands when nothing changed.
+	seatFilesKeep = time.Minute
+	// seatFilesRetry is how long "not known" stands for a running seat.
+	seatFilesRetry = 5 * time.Second
+	// seatFilesSettle is how long after a seat's state changed an answer may
 	// still miss the file of the turn that began.
-	codexFilesSettle = 2 * time.Second
-	// codexFilesBudget bounds one read of the open files.
-	codexFilesBudget = 2 * time.Second
+	seatFilesSettle = 2 * time.Second
+	// seatFilesBudget bounds one read of the open files.
+	seatFilesBudget = 2 * time.Second
 )
 
-// codexSeatFile is what is known of a Codex seat's conversation: the path of its
+// seatFile is what is known of a seat's conversation: the path of its
 // file, or none, that it holds none yet. Neither is not known.
-type codexSeatFile struct {
+type seatFile struct {
 	path string
 	none bool
 }
 
-// codexSeatState is a Codex pane as a list finds it.
-type codexSeatState struct {
+// seatState is a Codex or Grok pane as a list finds it.
+type seatState struct {
 	name    string
+	engine  string
 	pid     int       // the pane's process, 0 when it does not run
 	changed time.Time // when its state last changed: a turn began or ended
 	resumed string    // the conversation its process was started with, "" for a new one
 	cfg     PaneConfig
 }
 
-type codexSeatKnown struct {
-	codexSeatFile
+type seatKnown struct {
+	seatFile
 	pid   int
 	asked time.Time
 }
 
 // stands is how long the answer is good for when nothing changed.
-func (k codexSeatKnown) stands() time.Duration {
-	if k.codexSeatFile == (codexSeatFile{}) {
-		return codexFilesRetry
+func (k seatKnown) stands() time.Duration {
+	if k.seatFile == (seatFile{}) {
+		return seatFilesRetry
 	}
-	return codexFilesKeep
+	return seatFilesKeep
 }
 
-// codexFiles keeps each Codex seat's conversation. Safe from any goroutine; a
+// seatFiles keeps each seat's conversation. Safe from any goroutine; a
 // read holds it, so a second reader waits for the same answer.
-type codexFiles struct {
+type seatFiles struct {
 	mu    sync.Mutex
-	known map[string]codexSeatKnown
+	known map[string]seatKnown
 
 	tree   func(since time.Time) (*procTree, error)
 	open   func(ctx context.Context, pids []int) (map[int][]string, error)
@@ -83,44 +86,45 @@ type codexFiles struct {
 // of is the conversation of each seat in seats. wanted is a seat whose
 // conversation was asked for, "" for none: only for it, when it does not run
 // and nothing is known of it, is Codex itself asked, which starts a program.
-func (c *codexFiles) of(seats []codexSeatState, wanted string) map[string]codexSeatFile {
+// Grok is not asked: its stopped seat has what was known while it ran.
+func (c *seatFiles) of(seats []seatState, wanted string) map[string]seatFile {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.known == nil {
-		c.known = map[string]codexSeatKnown{}
+		c.known = map[string]seatKnown{}
 	}
 	now := c.now()
 	ask := false
 	for _, s := range seats {
 		k, have := c.known[s.name]
 		ask = ask || s.pid > 0 && (!have || k.pid != s.pid ||
-			k.asked.Before(s.changed.Add(codexFilesSettle)) || now.Sub(k.asked) >= k.stands())
+			k.asked.Before(s.changed.Add(seatFilesSettle)) || now.Sub(k.asked) >= k.stands())
 	}
 	if ask {
 		c.read(seats, now)
 	}
-	out := make(map[string]codexSeatFile, len(seats))
+	out := make(map[string]seatFile, len(seats))
 	for _, s := range seats {
 		k, have := c.known[s.name]
-		if s.pid <= 0 && s.name == wanted && (!have || k.codexSeatFile == codexSeatFile{} && now.Sub(k.asked) >= codexFilesKeep) {
-			k = codexSeatKnown{codexSeatFile: c.stopped(s.cfg), asked: now}
+		if s.pid <= 0 && s.engine == EngineCodex && s.name == wanted && (!have || k.seatFile == seatFile{} && now.Sub(k.asked) >= seatFilesKeep) {
+			k = seatKnown{seatFile: c.stopped(s.cfg), asked: now}
 			c.known[s.name] = k
 		}
-		out[s.name] = k.codexSeatFile
+		out[s.name] = k.seatFile
 	}
 	return out
 }
 
-// read asks once for the open files of every running seat's Codex. A seat
+// read asks once for the open files of every running seat's engine. A seat
 // whose process gave no answer keeps the file known of it while the process is
 // the same, and is never taken for one that has said nothing.
-func (c *codexFiles) read(seats []codexSeatState, now time.Time) {
+func (c *seatFiles) read(seats []seatState, now time.Time) {
 	procs := map[string]int{}
 	var pids []int
-	tree, err := c.tree(now.Add(-codexFilesSettle))
+	tree, err := c.tree(now.Add(-seatFilesSettle))
 	if err == nil {
 		for _, s := range seats {
-			if pid := firstCodex(tree, s.pid); pid > 0 {
+			if pid := firstOf(tree, s.pid, s.engine); pid > 0 {
 				procs[s.name] = pid
 				pids = append(pids, pid)
 			}
@@ -128,31 +132,35 @@ func (c *codexFiles) read(seats []codexSeatState, now time.Time) {
 	}
 	held := map[int][]string{}
 	if len(pids) > 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), codexFilesBudget)
+		ctx, cancel := context.WithTimeout(context.Background(), seatFilesBudget)
 		held, err = c.open(ctx, pids)
 		cancel()
 	}
 	if err != nil {
-		LogWarn("codex", "a seat's conversation file could not be looked for; what is known stands", "err", err)
+		LogWarn("conversation", "a seat's conversation file could not be looked for; what is known stands", "err", err)
 	}
 	for _, s := range seats {
 		if s.pid <= 0 {
 			continue
 		}
 		was, have := c.known[s.name]
-		next := codexSeatKnown{pid: s.pid, asked: now}
+		next := seatKnown{pid: s.pid, asked: now}
 		if files := held[procs[s.name]]; len(files) > 0 {
-			next.codexSeatFile = heldConversation(files)
+			if s.engine == EngineGrok {
+				next.seatFile = heldGrok(files)
+			} else {
+				next.seatFile = heldConversation(files)
+			}
 		} else if have && was.pid == s.pid {
-			next.codexSeatFile = was.codexSeatFile
+			next.seatFile = was.seatFile
 		}
 		if next.path == "" && s.resumed != "" {
 			// Its Codex has not opened the file yet.
-			next.codexSeatFile = ownFile(s.resumed)
+			next.seatFile = ownFile(s.resumed)
 		}
 		if next.path != was.path {
-			LogInfo("codex", "conversation file changed", "agent", s.name, "engine", EngineCodex,
-				"id", codexlog.ID(next.path), "said_nothing", next.none, "same_process", have && was.pid == s.pid)
+			LogInfo("conversation", "conversation file changed", "agent", s.name, "engine", s.engine,
+				"id", codexlog.ID(next.path)+groklog.ID(next.path), "said_nothing", next.none, "same_process", have && was.pid == s.pid)
 		}
 		c.known[s.name] = next
 	}
@@ -163,7 +171,7 @@ func (c *codexFiles) read(seats []codexSeatState, now time.Time) {
 // written last. Holding other files and no conversation is having none yet. A
 // conversation that may not be opened (a CODEX_HOME of its own, a file whose
 // first line cannot be read) is not known, not none.
-func heldConversation(files []string) codexSeatFile {
+func heldConversation(files []string) seatFile {
 	var best string
 	var at time.Time
 	unread := false
@@ -183,43 +191,86 @@ func heldConversation(files []string) codexSeatFile {
 			best, at = f, st.ModTime()
 		}
 	}
-	return codexSeatFile{path: best, none: best == "" && !unread}
+	return seatFile{path: best, none: best == "" && !unread}
+}
+
+// heldGrok is the seat's own conversation among those whose events file its
+// Grok holds open: of several, after /new, /resume or /fork inside the seat, the
+// one written last. Grok holds one from its start, so holding none is not known.
+// Holding one that is not begun, and no other, is having said nothing yet; beside
+// another it can be a subagent's.
+func heldGrok(files []string) seatFile {
+	var best string
+	var at time.Time
+	fresh, unread := false, false
+	for _, f := range files {
+		file, written, known, ok := groklog.Held(f)
+		switch {
+		case !ok:
+			continue
+		case !known:
+			unread = true
+			continue
+		case !written:
+			fresh = true
+			continue
+		}
+		head, err := groklog.HeadOf(file)
+		if err != nil {
+			unread = true
+			continue
+		}
+		if !head.Own {
+			continue
+		}
+		if st, err := os.Stat(f); err == nil && (best == "" || st.ModTime().After(at)) {
+			best, at = file, st.ModTime()
+		}
+	}
+	return seatFile{path: best, none: best == "" && fresh && !unread}
 }
 
 // stopped is the conversation of a seat that does not run: the one Codex would
 // resume in the seat's folder.
-func (c *codexFiles) stopped(cfg PaneConfig) codexSeatFile {
+func (c *seatFiles) stopped(cfg PaneConfig) seatFile {
 	id, reason := codexWakeThread(cfg, c.thread)
 	if reason != "" {
 		LogWarn("codex", "a stopped seat's conversation is not known", "agent", cfg.Name, "reason", reason)
-		return codexSeatFile{}
+		return seatFile{}
 	}
 	if id == "" {
-		return codexSeatFile{none: true}
+		return seatFile{none: true}
 	}
 	return ownFile(id)
 }
 
 // ownFile is the file of the conversation with this id, not known when it is
 // gone or not a seat's own.
-func ownFile(id string) codexSeatFile {
+func ownFile(id string) seatFile {
 	path := codexlog.Find(id)
 	if head, err := codexlog.HeadOf(path); err != nil || !head.Own {
-		return codexSeatFile{}
+		return seatFile{}
 	}
-	return codexSeatFile{path: path}
+	return seatFile{path: path}
 }
 
-// firstCodex is the first codex process at or below root, the seat's own, 0
-// for none. What runs below it is not looked at: the seat can itself start a
-// codex from its shell.
-func firstCodex(t *procTree, root int) int {
+// runs reports whether a process called comm is engine's. Grok's program file
+// carries its version, as grok-1.0.116-macos-aarch64.
+func runs(engine, comm string) bool {
+	comm = strings.TrimSuffix(comm, ".exe")
+	return comm == engine || engine == EngineGrok && strings.HasPrefix(comm, "grok-")
+}
+
+// firstOf is the first process of engine at or below root, the seat's own, 0
+// for none. What runs below it is not looked at: the seat can itself start
+// another from its shell.
+func firstOf(t *procTree, root int, engine string) int {
 	if t == nil || root <= 0 {
 		return 0
 	}
 	for queue := []int{root}; len(queue) > 0; queue = queue[1:] {
 		pid := queue[0]
-		if e, ok := t.byPID[pid]; ok && (e.comm == "codex" || e.comm == "codex.exe") {
+		if e, ok := t.byPID[pid]; ok && runs(engine, e.comm) {
 			return pid
 		}
 		queue = append(queue, t.children[pid]...)
@@ -373,18 +424,18 @@ func lastTurnModel(f io.ReaderAt, from, end int64) string {
 	return ""
 }
 
-// codexSeatFiles is the conversation of each Codex pane in views, by name.
+// conversationsOf is the conversation of each Codex and Grok pane in views, by name.
 // wanted is the pane whose conversation was asked for, "" for none. Never on
 // the main loop: it can wait for a program.
-func (t *TUI) codexSeatFiles(views []PaneView, wanted string) map[string]codexSeatFile {
-	var seats []codexSeatState
+func (t *TUI) conversationsOf(views []PaneView, wanted string) map[string]seatFile {
+	var seats []seatState
 	for _, v := range views {
 		p, ok := v.(*Pane)
-		if !ok || p == nil || p.Engine() != EngineCodex {
+		if !ok || p == nil || p.Engine() != EngineCodex && p.Engine() != EngineGrok {
 			continue
 		}
 		p.mu.Lock()
-		s := codexSeatState{name: p.name, changed: p.activitySince, resumed: p.codexThread, cfg: p.cfg}
+		s := seatState{name: p.name, engine: p.Engine(), changed: p.activitySince, resumed: p.codexThread, cfg: p.cfg}
 		if p.alive {
 			s.pid = p.pid
 		}
@@ -394,8 +445,8 @@ func (t *TUI) codexSeatFiles(views []PaneView, wanted string) map[string]codexSe
 	if len(seats) == 0 {
 		return nil
 	}
-	t.codexFilesOnce.Do(func() {
-		c := &t.codexFiles
+	t.seatFilesOnce.Do(func() {
+		c := &t.seatFiles
 		c.thread = t.codexLookup
 		if c.now == nil {
 			c.now = paneClock
@@ -407,16 +458,24 @@ func (t *TUI) codexSeatFiles(views []PaneView, wanted string) map[string]codexSe
 			c.open = openFilesOf
 		}
 	})
-	return t.codexFiles.of(seats, wanted)
+	return t.seatFiles.of(seats, wanted)
 }
 
-// fillCodex puts a Codex seat's conversation and model into its list entry.
-func (t *TUI) fillCodex(info *PaneInfo, f codexSeatFile) {
+// fillSeat puts a Codex or Grok seat's conversation and model into its list
+// entry.
+func (t *TUI) fillSeat(info *PaneInfo, f seatFile) {
 	info.SessionFile, info.SessionNone = f.path, f.none
 	if f.path == "" {
 		return
 	}
-	if model := t.codexModels.of(f.path); model != "" {
+	model := ""
+	if info.Engine == EngineGrok {
+		head, _ := groklog.HeadOf(f.path)
+		model = head.Model
+	} else {
+		model = t.codexModels.of(f.path)
+	}
+	if model != "" {
 		if info.Account == nil {
 			info.Account = &PaneAccount{}
 		}

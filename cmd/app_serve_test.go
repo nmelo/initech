@@ -584,7 +584,7 @@ func TestAppServeWaiting_OneBdListInTheRigRoot(t *testing.T) {
 
 // A Codex seat has the conversation the TUI names, when it is one of Codex's,
 // and is empty only when the TUI knows it has said nothing.
-func TestAppServePanes_ACodexSeatHasItsOwnConversation(t *testing.T) {
+func TestAppServePanes_ASeatHasItsOwnEnginesConversation(t *testing.T) {
 	skipWindows(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -596,7 +596,11 @@ func TestAppServePanes_ACodexSeatHasItsOwnConversation(t *testing.T) {
 	}
 	own := filepath.Join(day, "rollout-2026-12-01T10-00-00-01a2a32f-0000-7000-8000-000000000001.jsonl")
 	auth := filepath.Join(home, ".codex", "auth.json")
-	for _, f := range []string{own, auth} {
+	grok := filepath.Join(home, ".grok", "sessions", "%2Fwork", "01a2a32f-0000-7000-8000-000000000002", "updates.jsonl")
+	if err := os.MkdirAll(filepath.Dir(grok), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{own, auth, grok, filepath.Join(home, ".grok", "auth.json")} {
 		if err := os.WriteFile(f, []byte("{}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -604,14 +608,17 @@ func TestAppServePanes_ACodexSeatHasItsOwnConversation(t *testing.T) {
 	panes := `[{"name":"a","engine":"codex","alive":true,"session_file":"` + own + `","strip":["one"],"draft":"half a"},
 	 {"name":"b","engine":"codex","alive":true,"session_file":"` + auth + `"},
 	 {"name":"c","engine":"codex","alive":true,"session_none":true},
-	 {"name":"d","engine":"grok","alive":true,"session_file":"` + own + `"}]`
+	 {"name":"d","engine":"grok","alive":true,"session_file":"` + own + `"},
+	 {"name":"e","engine":"grok","alive":true,"session_file":"` + grok + `"},
+	 {"name":"f","engine":"codex","alive":true,"session_file":"` + grok + `"},
+	 {"name":"g","engine":"grok","alive":true,"session_file":"` + filepath.Join(home, ".grok", "auth.json") + `"}]`
 	sock := tui.SocketPath(dir, "demo")
 	serveFakeTUI(t, sock, tui.IPCResponse{OK: true, Data: panes})
 	got, err := (&appBackend{runner: &iexec.DefaultRunner{}}).PanesFor(appserve.Rig{Name: "demo", Root: dir, Socket: sock}, "a")
-	if err != nil || len(got) != 4 {
+	if err != nil || len(got) != 7 {
 		t.Fatalf("panes = %+v %v", got, err)
 	}
-	for i, want := range []string{own, "", "", ""} {
+	for i, want := range []string{own, "", "", "", grok, "", ""} {
 		if got[i].SessionFile != want || !got[i].OtherEngine || got[i].SaidNothing != (i == 2) {
 			t.Errorf("%s: %+v, want file %q", got[i].Name, got[i], want)
 		}

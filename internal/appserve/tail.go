@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nmelo/initech/internal/codexlog"
+	"github.com/nmelo/initech/internal/groklog"
 )
 
 // TailEvery is how often the service looks for new transcript lines: a stat
@@ -89,7 +90,11 @@ func (s *Server) tailOnce() {
 			if since := pos.newest; moved {
 				msgs = slices.DeleteFunc(msgs, func(m Message) bool { return !m.At.After(since) })
 			}
-			for _, m := range msgs {
+			for i, m := range msgs {
+				if m.At.IsZero() { // its line does not say when, and is just written
+					m.At = s.cfg.Now()
+					msgs[i] = m
+				}
 				if m.At.After(pos.newest) {
 					pos.newest = m.At
 				}
@@ -161,6 +166,10 @@ func openTail(path string) (*os.File, lineReader, error) {
 	if codexlog.Named(path) {
 		f, err := codexlog.Open(path)
 		return f, &codexLines{}, err
+	}
+	if groklog.Within(path) {
+		f, err := groklog.Open(path)
+		return f, &grokLines{feed: true}, err
 	}
 	f, err := os.Open(path)
 	return f, &renderer{}, err

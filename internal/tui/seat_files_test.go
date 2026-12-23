@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,11 +18,11 @@ import (
 // ini-k5he: which conversation file each Codex seat has.
 
 // codexHome is a home folder with Codex conversations, and the clock and the
-// machine a codexFiles sees.
+// machine a seatFiles sees.
 type codexHome struct {
 	*testing.T
 	dir      string
-	files    codexFiles
+	files    seatFiles
 	at       time.Time
 	tree     *procTree
 	held     map[int][]string
@@ -38,7 +39,7 @@ func newCodexHome(t *testing.T) *codexHome {
 		tree: &procTree{byPID: map[int]procEntry{}, children: map[int][]int{}}, held: map[int][]string{}}
 	t.Setenv("HOME", h.dir)
 	t.Setenv("USERPROFILE", h.dir)
-	h.files = codexFiles{
+	h.files = seatFiles{
 		now:  func() time.Time { return h.at },
 		tree: func(time.Time) (*procTree, error) { return h.tree, nil },
 		open: func(_ context.Context, pids []int) (map[int][]string, error) {
@@ -79,7 +80,7 @@ func (h *codexHome) conversation(n int, ago time.Duration, source string) string
 
 const ownSession = `"source":"cli","thread_source":"user"`
 
-func (h *codexHome) want(when string, seats []codexSeatState, wanted string, want map[string]codexSeatFile) {
+func (h *codexHome) want(when string, seats []seatState, wanted string, want map[string]seatFile) {
 	h.Helper()
 	if got := h.files.of(seats, wanted); !reflect.DeepEqual(got, want) {
 		h.Errorf("%s: %+v, want %+v", when, got, want)
@@ -91,16 +92,16 @@ func (h *codexHome) want(when string, seats []codexSeatState, wanted string, wan
 func TestCodexFiles_OneReadForEverySeat(t *testing.T) {
 	for _, n := range []int{1, 10, 30} {
 		h := newCodexHome(t)
-		var seats []codexSeatState
-		want := map[string]codexSeatFile{}
+		var seats []seatState
+		want := map[string]seatFile{}
 		for i := range n {
 			pid := 100 + i
 			h.proc(pid, 1, "codex")
 			path := h.conversation(i, time.Minute, ownSession)
 			h.held[pid] = []string{"/dev/ttys001", path}
 			name := fmt.Sprintf("eng%d", i)
-			seats = append(seats, codexSeatState{name: name, pid: pid, changed: h.at.Add(-time.Hour)})
-			want[name] = codexSeatFile{path: path}
+			seats = append(seats, seatState{name: name, engine: EngineCodex, pid: pid, changed: h.at.Add(-time.Hour)})
+			want[name] = seatFile{path: path}
 		}
 		for s := 0; s < 60; s += 10 {
 			h.want(fmt.Sprintf("%d seats, %d s", n, s), seats, "eng0", want)
@@ -126,7 +127,7 @@ func TestCodexFiles_OnlyTheSeatsOwnCodexIsAsked(t *testing.T) {
 	h.proc(13, 12, "codex")
 	mine, inner := h.conversation(1, time.Hour, ownSession), h.conversation(2, 0, ownSession)
 	h.held[11], h.held[13] = []string{mine}, []string{inner}
-	h.want("a wrapper, and a codex below", []codexSeatState{{name: "eng1", pid: 10}}, "", map[string]codexSeatFile{"eng1": {path: mine}})
+	h.want("a wrapper, and a codex below", []seatState{{name: "eng1", pid: 10}}, "", map[string]seatFile{"eng1": {path: mine}})
 	if fmt.Sprint(h.asks) != "[[11]]" {
 		t.Errorf("asked of %v, want the first codex alone", h.asks)
 	}
@@ -138,31 +139,31 @@ func TestCodexFiles_WhichFileIsTheSeats(t *testing.T) {
 	sub := `"source":{"subagent":{}},"thread_source":"subagent"`
 	for name, c := range map[string]struct {
 		held func(h *codexHome) []string
-		want func(h *codexHome) codexSeatFile
+		want func(h *codexHome) seatFile
 	}{
 		"said nothing": {func(h *codexHome) []string { return []string{"/dev/ttys001", "/dev/null"} },
-			func(h *codexHome) codexSeatFile { return codexSeatFile{none: true} }},
+			func(h *codexHome) seatFile { return seatFile{none: true} }},
 		"after a clear": {func(h *codexHome) []string {
 			return []string{h.conversation(1, time.Hour, ownSession), h.conversation(2, time.Second, ownSession)}
-		}, func(h *codexHome) codexSeatFile {
-			return codexSeatFile{path: h.conversation(2, time.Second, ownSession)}
+		}, func(h *codexHome) seatFile {
+			return seatFile{path: h.conversation(2, time.Second, ownSession)}
 		}},
 		"after a resume and a message": {func(h *codexHome) []string {
 			return []string{h.conversation(1, time.Second, ownSession), h.conversation(2, time.Hour, ownSession)}
-		}, func(h *codexHome) codexSeatFile {
-			return codexSeatFile{path: h.conversation(1, time.Second, ownSession)}
+		}, func(h *codexHome) seatFile {
+			return seatFile{path: h.conversation(1, time.Second, ownSession)}
 		}},
 		"a subagent wrote last": {func(h *codexHome) []string {
 			return []string{h.conversation(1, time.Hour, ownSession), h.conversation(2, 0, sub)}
-		}, func(h *codexHome) codexSeatFile { return codexSeatFile{path: h.conversation(1, time.Hour, ownSession)} }},
+		}, func(h *codexHome) seatFile { return seatFile{path: h.conversation(1, time.Hour, ownSession)} }},
 		"a folder of its own": {func(h *codexHome) []string {
 			return []string{"/elsewhere/sessions/2026/12/01/rollout-2026-12-01T10-00-00-" + codexTestID(1) + ".jsonl"}
-		}, func(h *codexHome) codexSeatFile { return codexSeatFile{} }},
+		}, func(h *codexHome) seatFile { return seatFile{} }},
 	} {
 		h := newCodexHome(t)
 		h.proc(10, 1, "codex")
 		h.held[10] = c.held(h)
-		h.want(name, []codexSeatState{{name: "eng1", pid: 10}}, "", map[string]codexSeatFile{"eng1": c.want(h)})
+		h.want(name, []seatState{{name: "eng1", pid: 10}}, "", map[string]seatFile{"eng1": c.want(h)})
 	}
 }
 
@@ -172,24 +173,24 @@ func TestCodexFiles_AskedAgainWhenATurnBegins(t *testing.T) {
 	h := newCodexHome(t)
 	h.proc(10, 1, "codex")
 	h.held[10] = []string{"/dev/null"}
-	seat := codexSeatState{name: "eng1", pid: 10, changed: h.at.Add(-time.Hour)}
-	h.want("at rest", []codexSeatState{seat}, "", map[string]codexSeatFile{"eng1": {none: true}})
+	seat := seatState{name: "eng1", engine: EngineCodex, pid: 10, changed: h.at.Add(-time.Hour)}
+	h.want("at rest", []seatState{seat}, "", map[string]seatFile{"eng1": {none: true}})
 	h.at = h.at.Add(10 * time.Second)
 	seat.changed = h.at
-	h.want("a turn began, no file yet", []codexSeatState{seat}, "", map[string]codexSeatFile{"eng1": {none: true}})
+	h.want("a turn began, no file yet", []seatState{seat}, "", map[string]seatFile{"eng1": {none: true}})
 	path := h.conversation(1, 0, ownSession)
 	h.held[10] = []string{path}
-	h.at = h.at.Add(codexFilesSettle)
-	h.want("a moment later", []codexSeatState{seat}, "", map[string]codexSeatFile{"eng1": {path: path}})
+	h.at = h.at.Add(seatFilesSettle)
+	h.want("a moment later", []seatState{seat}, "", map[string]seatFile{"eng1": {path: path}})
 	h.at = h.at.Add(10 * time.Second)
-	h.want("settled", []codexSeatState{seat}, "", map[string]codexSeatFile{"eng1": {path: path}})
+	h.want("settled", []seatState{seat}, "", map[string]seatFile{"eng1": {path: path}})
 	if len(h.asks) != 3 {
 		t.Errorf("%d reads, want 3", len(h.asks))
 	}
 	h.proc(20, 1, "codex")
 	h.held[20] = []string{"/dev/null"}
 	seat.pid = 20
-	h.want("another process", []codexSeatState{seat}, "", map[string]codexSeatFile{"eng1": {none: true}})
+	h.want("another process", []seatState{seat}, "", map[string]seatFile{"eng1": {none: true}})
 }
 
 // A seat brought back into its conversation is in it from the start, before
@@ -203,13 +204,13 @@ func TestCodexFiles_AResumedSeatIsInItsConversationAtOnce(t *testing.T) {
 	path := h.conversation(1, time.Hour, ownSession)
 	for _, pid := range []int{10, 20} {
 		name := fmt.Sprint("eng", pid)
-		h.want(name, []codexSeatState{{name: name, pid: pid, resumed: codexTestID(1)}}, "", map[string]codexSeatFile{name: {path: path}})
+		h.want(name, []seatState{{name: name, pid: pid, resumed: codexTestID(1)}}, "", map[string]seatFile{name: {path: path}})
 	}
-	h.want("its file is gone", []codexSeatState{{name: "eng3", pid: 10, resumed: codexTestID(9)}}, "", map[string]codexSeatFile{"eng3": {}})
+	h.want("its file is gone", []seatState{{name: "eng3", pid: 10, resumed: codexTestID(9)}}, "", map[string]seatFile{"eng3": {}})
 	next := h.conversation(2, 0, ownSession)
 	h.held[10] = []string{path, next}
-	h.at = h.at.Add(codexFilesKeep)
-	h.want("after a clear", []codexSeatState{{name: "eng10", pid: 10, resumed: codexTestID(1)}}, "", map[string]codexSeatFile{"eng10": {path: next}})
+	h.at = h.at.Add(seatFilesKeep)
+	h.want("after a clear", []seatState{{name: "eng10", pid: 10, resumed: codexTestID(1)}}, "", map[string]seatFile{"eng10": {path: next}})
 }
 
 // Asked before its Codex is up, a seat is not known; that stands for a few
@@ -217,15 +218,15 @@ func TestCodexFiles_AResumedSeatIsInItsConversationAtOnce(t *testing.T) {
 func TestCodexFiles_NotKnownIsAskedAgainSoon(t *testing.T) {
 	h := newCodexHome(t)
 	h.proc(10, 1, "sh")
-	seat := []codexSeatState{{name: "eng1", pid: 10, changed: h.at.Add(-time.Hour)}}
-	h.want("before its codex is up", seat, "", map[string]codexSeatFile{"eng1": {}})
+	seat := []seatState{{name: "eng1", pid: 10, changed: h.at.Add(-time.Hour)}}
+	h.want("before its codex is up", seat, "", map[string]seatFile{"eng1": {}})
 	h.proc(11, 10, "codex")
 	h.held[11] = []string{"/dev/null"}
-	h.want("at once", seat, "", map[string]codexSeatFile{"eng1": {}})
-	h.at = h.at.Add(codexFilesRetry)
-	h.want("a few seconds later", seat, "", map[string]codexSeatFile{"eng1": {none: true}})
-	h.at = h.at.Add(codexFilesRetry)
-	h.want("known", seat, "", map[string]codexSeatFile{"eng1": {none: true}})
+	h.want("at once", seat, "", map[string]seatFile{"eng1": {}})
+	h.at = h.at.Add(seatFilesRetry)
+	h.want("a few seconds later", seat, "", map[string]seatFile{"eng1": {none: true}})
+	h.at = h.at.Add(seatFilesRetry)
+	h.want("known", seat, "", map[string]seatFile{"eng1": {none: true}})
 	if len(h.asks) != 1 {
 		t.Errorf("%d reads of open files, want one, once its codex is up", len(h.asks))
 	}
@@ -238,22 +239,22 @@ func TestCodexFiles_AFailedReadIsNotSaidNothing(t *testing.T) {
 	h.proc(10, 1, "codex")
 	path := h.conversation(1, 0, ownSession)
 	h.held[10] = []string{path}
-	seat := []codexSeatState{{name: "eng1", pid: 10}}
-	h.want("read", seat, "", map[string]codexSeatFile{"eng1": {path: path}})
+	seat := []seatState{{name: "eng1", pid: 10}}
+	h.want("read", seat, "", map[string]seatFile{"eng1": {path: path}})
 	for name, set := range map[string]func(){
 		"failed": func() { h.held, h.err = nil, errors.New("lsof took too long") },
 		"silent": func() { h.held, h.err = map[int][]string{}, nil },
 	} {
 		set()
 		h.at = h.at.Add(2 * time.Minute)
-		h.want(name+", the same process", seat, "", map[string]codexSeatFile{"eng1": {path: path}})
+		h.want(name+", the same process", seat, "", map[string]seatFile{"eng1": {path: path}})
 		h.proc(30, 1, "codex")
-		h.want(name+", a new one", []codexSeatState{{name: "eng2", pid: 30}}, "", map[string]codexSeatFile{"eng2": {}})
-		h.want(name+", its seat started anew", []codexSeatState{{name: "eng1", pid: 30}}, "", map[string]codexSeatFile{"eng1": {}})
-		h.files.known["eng1"] = codexSeatKnown{codexSeatFile: codexSeatFile{path: path}, pid: 10}
+		h.want(name+", a new one", []seatState{{name: "eng2", pid: 30}}, "", map[string]seatFile{"eng2": {}})
+		h.want(name+", its seat started anew", []seatState{{name: "eng1", pid: 30}}, "", map[string]seatFile{"eng1": {}})
+		h.files.known["eng1"] = seatKnown{seatFile: seatFile{path: path}, pid: 10}
 	}
 	h.proc(40, 1, "zsh")
-	h.want("no codex under the pane", []codexSeatState{{name: "eng3", pid: 40}}, "", map[string]codexSeatFile{"eng3": {}})
+	h.want("no codex under the pane", []seatState{{name: "eng3", pid: 40}}, "", map[string]seatFile{"eng3": {}})
 }
 
 // A stopped seat keeps the file known of it. Not known, Codex is asked for it,
@@ -263,29 +264,29 @@ func TestCodexFiles_AStoppedSeatIsLookedForOnlyWhenWanted(t *testing.T) {
 	h.proc(10, 1, "codex")
 	path := h.conversation(1, 0, ownSession)
 	h.held[10] = []string{path}
-	h.files.of([]codexSeatState{{name: "eng1", pid: 10}}, "")
-	stopped := func(names ...string) (out []codexSeatState) {
+	h.files.of([]seatState{{name: "eng1", pid: 10}}, "")
+	stopped := func(names ...string) (out []seatState) {
 		for _, n := range names {
-			out = append(out, codexSeatState{name: n, cfg: PaneConfig{Name: n, Dir: h.dir}})
+			out = append(out, seatState{name: n, engine: EngineCodex, cfg: PaneConfig{Name: n, Dir: h.dir}})
 		}
 		return out
 	}
-	h.want("stopped since", stopped("eng1"), "eng1", map[string]codexSeatFile{"eng1": {path: path}})
+	h.want("stopped since", stopped("eng1"), "eng1", map[string]seatFile{"eng1": {path: path}})
 
-	h.want("a poll", stopped("eng2", "eng3"), "", map[string]codexSeatFile{"eng2": {}, "eng3": {}})
+	h.want("a poll", stopped("eng2", "eng3"), "", map[string]seatFile{"eng2": {}, "eng3": {}})
 	if len(h.threads) != 0 {
 		t.Fatalf("a poll asked Codex for %v", h.threads)
 	}
 	h.threadIs = errors.New("no answer")
-	h.want("wanted, no answer", stopped("eng2", "eng3"), "eng2", map[string]codexSeatFile{"eng2": {}, "eng3": {}})
-	h.want("at once again", stopped("eng2"), "eng2", map[string]codexSeatFile{"eng2": {}})
-	h.at = h.at.Add(codexFilesKeep)
+	h.want("wanted, no answer", stopped("eng2", "eng3"), "eng2", map[string]seatFile{"eng2": {}, "eng3": {}})
+	h.want("at once again", stopped("eng2"), "eng2", map[string]seatFile{"eng2": {}})
+	h.at = h.at.Add(seatFilesKeep)
 	h.threadID, h.threadIs = codexTestID(2), nil
 	second := h.conversation(2, 0, ownSession)
-	h.want("a minute later", stopped("eng2"), "eng2", map[string]codexSeatFile{"eng2": {path: second}})
-	h.want("known", stopped("eng2"), "eng2", map[string]codexSeatFile{"eng2": {path: second}})
+	h.want("a minute later", stopped("eng2"), "eng2", map[string]seatFile{"eng2": {path: second}})
+	h.want("known", stopped("eng2"), "eng2", map[string]seatFile{"eng2": {path: second}})
 	h.threadID = ""
-	h.want("no conversation in its folder", stopped("eng3"), "eng3", map[string]codexSeatFile{"eng3": {none: true}})
+	h.want("no conversation in its folder", stopped("eng3"), "eng3", map[string]seatFile{"eng3": {none: true}})
 	if got := strings.Join(h.threads, " "); got != "eng2 eng2 eng3" {
 		t.Errorf("Codex was asked for %q, want each once an answer", got)
 	}
@@ -393,5 +394,122 @@ func TestFillPaneDetail_ACodexApprovalIsAPermissionPrompt(t *testing.T) {
 	}
 	if info.Account != nil && info.Account.User != nil {
 		t.Errorf("a Codex seat is given the account %q", *info.Account.User)
+	}
+}
+
+// grok writes conversation n of kind, last written ago before now, and gives
+// the events file its Grok holds open. begun is whether it holds a word yet.
+func (h *codexHome) grok(n int, ago time.Duration, kind string, begun bool) (events, file string) {
+	h.Helper()
+	dir := filepath.Join(h.dir, ".grok", "sessions", "%2Fwork%2Fdemo", codexTestID(n))
+	events, file = filepath.Join(dir, "events.jsonl"), filepath.Join(dir, "updates.jsonl")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		h.Fatal(err)
+	}
+	words := map[string]string{events: "{}\n"}
+	if begun {
+		words[file] = "{}\n"
+		words[filepath.Join(dir, "summary.json")] = fmt.Sprintf(`{"info":{"id":%q},"session_kind":%q,"current_model_id":"grok-4.5"}`, codexTestID(n), kind)
+	}
+	for path, text := range words {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			h.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(events, h.at.Add(-ago), h.at.Add(-ago)); err != nil {
+		h.Fatal(err)
+	}
+	return events, file
+}
+
+// Of what a Grok holds open, the conversation written last is the seat's; a
+// subagent's never is. One not begun has said nothing. None at all, or one that
+// cannot be read, is not known.
+func TestSeatFiles_WhichGrokConversationIsTheSeats(t *testing.T) {
+	h := newCodexHome(t)
+	old, oldFile := h.grok(1, time.Hour, "", true)
+	last, lastFile := h.grok(2, time.Minute, "fork", true)
+	sub, _ := h.grok(3, 0, "subagent", true)
+	fresh, _ := h.grok(4, 0, "", false)
+	noSummary, _ := h.grok(5, 0, "", true)
+	os.Remove(filepath.Join(filepath.Dir(noSummary), "summary.json"))
+	away := filepath.Join(h.dir, "own-home", "sessions", "%2Fwork", codexTestID(6), "events.jsonl")
+	for name, c := range map[string]struct {
+		held []string
+		want seatFile
+	}{
+		"one":                     {[]string{"/dev/ttys001", old}, seatFile{path: oldFile}},
+		"the last written":        {[]string{last, old}, seatFile{path: lastFile}},
+		"in the other order":      {[]string{old, last}, seatFile{path: lastFile}},
+		"beside a subagent's":     {[]string{old, sub}, seatFile{path: oldFile}},
+		"a subagent's alone":      {[]string{sub}, seatFile{}},
+		"not begun":               {[]string{fresh}, seatFile{none: true}},
+		"begun, and one that not": {[]string{old, fresh}, seatFile{path: oldFile}},
+		"none":                    {[]string{"/dev/ttys001"}, seatFile{}},
+		"no summary":              {[]string{noSummary}, seatFile{}},
+		"no summary, not begun":   {[]string{noSummary, fresh}, seatFile{}},
+		"a home of its own":       {[]string{away}, seatFile{}},
+		"that and not begun":      {[]string{away, fresh}, seatFile{}},
+	} {
+		if got := heldGrok(c.held); got != c.want {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
+	}
+}
+
+// Codex and Grok seats are asked about together, each for its own program: Grok
+// by its name or its versioned one, below the pane's shell. A Grok seat that
+// stopped keeps what was known, and no program is started to look for it.
+func TestSeatFiles_BothEnginesInOneRead(t *testing.T) {
+	h := newCodexHome(t)
+	h.proc(10, 1, "codex")
+	h.proc(20, 1, "zsh")
+	h.proc(21, 20, "grok-1.0.116-macos-aarch64")
+	h.proc(22, 21, "grok")
+	h.proc(30, 1, "grok")
+	h.proc(40, 1, "zsh")
+	h.proc(41, 40, "codex")
+	cx := h.conversation(1, 0, ownSession)
+	a, aFile := h.grok(2, 0, "", true)
+	b, bFile := h.grok(3, 0, "", true)
+	inner, _ := h.grok(4, 0, "", true)
+	h.held = map[int][]string{10: {cx}, 21: {a}, 22: {inner}, 30: {b}, 41: {cx}}
+	seats := []seatState{{name: "c", engine: EngineCodex, pid: 10}, {name: "g1", engine: EngineGrok, pid: 20}, {name: "g2", engine: EngineGrok, pid: 30}, {name: "g3", engine: EngineGrok, pid: 40}}
+	want := map[string]seatFile{"c": {path: cx}, "g1": {path: aFile}, "g2": {path: bFile}, "g3": {}}
+	h.want("running", seats, "", want)
+	if fmt.Sprint(h.asks) != "[[10 21 30]]" {
+		t.Errorf("asked of %v, want each seat's own program in one read", h.asks)
+	}
+	for i := range seats {
+		seats[i].pid = 0
+	}
+	h.at = h.at.Add(time.Hour)
+	h.want("stopped", seats, "g1", want)
+	logs := captureLogs(t)
+	h.want("stopped, never known", []seatState{{name: "g9", engine: EngineGrok}}, "g9", map[string]seatFile{"g9": {}})
+	if len(h.threads) != 0 || len(h.asks) != 1 || logs.String() != "" {
+		t.Errorf("Codex was looked to for a stopped Grok seat: %v, %v, %s", h.threads, h.asks, logs)
+	}
+}
+
+// The pane list names a Grok seat's conversation and the model it is on.
+func TestSeatFiles_TheListNamesAGrokSeat(t *testing.T) {
+	h := newCodexHome(t)
+	h.proc(30, 1, "grok")
+	held, file := h.grok(1, 0, "", true)
+	h.held[30] = []string{held}
+	p := newEmuPane("one", 80, 24)
+	defer p.emu.Close()
+	p.agentType, p.cfg.Command, p.pid = config.AgentTypeGeneric, []string{"grok"}, 30
+	tu := newTestTUI(p, draftPane(t, "claude"))
+	tu.seatFiles = seatFiles{now: h.files.now, tree: h.files.tree, open: h.files.open}
+	list := draftList(t, tu, true)
+	var account PaneAccount
+	json.Unmarshal(list["one"]["account"], &account)
+	if got := list["one"]; string(got["session_file"]) != fmt.Sprintf("%q", file) || account.Model == nil || *account.Model != "grok-4.5" {
+		t.Errorf("session_file %s, account %s", got["session_file"], got["account"])
+	}
+	if got := list["claude"]; got["session_none"] != nil {
+		t.Errorf("a Claude seat has %s", got["session_none"])
 	}
 }

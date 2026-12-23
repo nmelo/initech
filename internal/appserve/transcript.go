@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nmelo/initech/internal/codexlog"
+	"github.com/nmelo/initech/internal/groklog"
 )
 
 // Message kinds in a conversation.
@@ -142,11 +143,14 @@ type lineReader interface {
 	lookAhead(io.Reader)
 }
 
-// openSource opens the conversation at path: Codex's by its file name, else
-// Claude Code's.
+// openSource opens the conversation at path: Codex's by its file name, Grok's
+// by its place, for its name is one any program may use, else Claude Code's.
 func openSource(path string) (*source, error) {
 	if codexlog.Named(path) {
 		return openCodex(path)
+	}
+	if groklog.Within(path) {
+		return openGrok(path)
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -431,7 +435,7 @@ func toolSummary(name string, input json.RawMessage) string {
 		}
 		return ""
 	}
-	what := pick("description", "command", "file_path", "path", "pattern", "query", "url", "prompt", "skill")
+	what := pick("description", "command", "file_path", "target_file", "path", "pattern", "query", "url", "prompt", "skill")
 	what, _, _ = strings.Cut(strings.TrimSpace(what), "\n")
 	line := name
 	if what != "" {

@@ -94,7 +94,7 @@ type PaneInfo struct {
 	// sent with detail only (initech app-serve renders it as the conversation).
 	// Empty for a pane with none.
 	SessionFile string `json:"session_file,omitempty"`
-	// SessionNone says a Codex seat is known to hold no conversation yet: it
+	// SessionNone says a Codex or Grok seat is known to hold no conversation yet: it
 	// has said nothing. An empty SessionFile without it is not known.
 	SessionNone bool `json:"session_none,omitempty"`
 
@@ -296,10 +296,10 @@ func dispatchIPC(h IPCHost, conn net.Conn, req IPCRequest, rawJSON []byte) {
 				fillPaneDetail(&panes[i], views[i])
 			}
 			if t, isTUI := h.(*TUI); isTUI {
-				files := t.codexSeatFiles(views, req.Target)
+				files := t.conversationsOf(views, req.Target)
 				for i := range panes {
-					if panes[i].Engine == EngineCodex {
-						t.fillCodex(&panes[i], files[panes[i].Name])
+					if f, ok := files[panes[i].Name]; ok {
+						t.fillSeat(&panes[i], f)
 					}
 				}
 			}

@@ -36,7 +36,7 @@ func openCodex(path string) (*source, error) {
 		f.Close()
 		return nil, err
 	}
-	parts := []part{{f, st.Size()}}
+	parts, files := []part{{f, st.Size()}}, []*os.File{f}
 	src := &source{size: st.Size(), session: codexlog.ID(path), lines: func() lineReader { return &codexLines{} }}
 	head, err := codexlog.ReadHead(io.NewSectionReader(f, 0, st.Size()))
 	if err == nil && !head.Own {
@@ -63,21 +63,21 @@ func openCodex(path string) (*source, error) {
 			older.Close()
 			break
 		}
-		parts = append([]part{{older, base.End}}, parts...)
+		parts, files = append([]part{{older, base.End}}, parts...), append(files, older)
 		src.size += base.End
 	}
 	src.ReaderAt = joined(parts)
 	src.close = func() {
-		for _, p := range parts {
-			p.f.Close()
+		for _, f := range files {
+			f.Close()
 		}
 	}
 	return src, nil
 }
 
-// part is the first n bytes of a file.
+// part is the first n bytes of what r reads.
 type part struct {
-	f *os.File
+	r io.ReaderAt
 	n int64
 }
 
@@ -91,7 +91,7 @@ func (j joined) ReadAt(p []byte, off int64) (n int, err error) {
 			continue
 		}
 		want := min(int64(len(p)-n), part.n-off)
-		got, err := part.f.ReadAt(p[n:n+int(want)], off)
+		got, err := part.r.ReadAt(p[n:n+int(want)], off)
 		n += got
 		if int64(got) < want {
 			return n, err
