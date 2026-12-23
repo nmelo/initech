@@ -248,6 +248,9 @@ func keystrokeJudge(p *Pane, s keystrokeScreenRead, key string, super bool) stri
 // Only a complete, unedited draft may receive a single Enter. The sweep’s
 // partial-body evidence is deliberately insufficient for a manual key.
 func (s keystrokeScreenRead) ownsUntakenText(p *Pane) bool {
+	if b := p.boxText; b != nil && p.agentReader() != noAgentReader {
+		return b.holdsExactly(p, p.readAgentFrame())
+	}
 	if p.untakenText == "" || p.untakenOperatorKey != p.operatorKeys.Load() {
 		return false
 	}

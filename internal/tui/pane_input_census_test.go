@@ -22,6 +22,7 @@ import (
 // only when the entry says so.
 var sendMuTakers = map[string]string{
 	"Pane.drainAgentQueue":          "off-main held-mail drain goroutine",
+	"Pane.tendBoxText":              "its own goroutine (startBoxTend), with TryLock",
 	"Pane.deliverClean":             "the send path: IPC, forward and drain goroutines",
 	"Pane.closeOffMain":             "inside the teardown goroutine",
 	"TUI.restartOffMain":            "the restart goroutine",
@@ -304,9 +305,9 @@ func TestCensus_EveryMessageIsCleanedBeforeItIsTyped(t *testing.T) {
 		"sendPaneTextLocked": "Pane.deliverCleanLocked TUI.injectText",
 		// FlushPaste is the operator's own paste into the focused pane: their
 		// typing at the keyboard, not a message, and not cleaned.
-		"bracketedBody":  "Pane.FlushPaste Pane.deliverCleanLocked Pane.typeAgentMessage agyPasteBody sendPaneTextLocked",
-		"agyPasteBody":   "Pane.typeAgentMessage",
-		"Pane.writeBody": "Pane.deliverCleanLocked Pane.typeAgentMessage sendPaneTextLocked",
+		"bracketedBody":  "Pane.FlushPaste Pane.deliverCleanLocked Pane.typeBoxText agyPasteBody sendPaneTextLocked",
+		"agyPasteBody":   "Pane.typeBoxText",
+		"Pane.writeBody": "Pane.deliverCleanLocked Pane.typeBoxText sendPaneTextLocked",
 	}
 	for callee, w := range want {
 		var got []string
@@ -325,5 +326,51 @@ func TestCensus_EveryMessageIsCleanedBeforeItIsTyped(t *testing.T) {
 	}
 	if cleanAt == 0 || firstWrite == 0 || cleanAt > firstWrite {
 		t.Errorf("sendPaneTextLocked cleans at %d and first writes the body at %d: it must clean before it writes", cleanAt, firstWrite)
+	}
+}
+
+// paneWriters is every function that can put bytes into an agent's pane. A
+// text initech left in a box gets its Enter only while nobody else wrote
+// there, so each writer that is not the send itself raises the count of
+// people's keys (operatorKeys), and says so here; the others say why not.
+var paneWriters = map[string]string{
+	"Pane.writeOperatorItem":  "counts: a person's keys and paste, from this window or another; forwardOperator and the replay raise it",
+	"keystrokeLocked":         "counts for a person's key; an agent's is judged and noted on the record",
+	"Pane.deliverCleanLocked": "counts: a viewer's paste",
+	"TUI.handleIPCInterrupt":  "counts",
+	"Daemon.interruptPane":    "counts",
+	"Pane.typeBoxText":        "the send: its own paste",
+	"Pane.pressEnterOn":       "the send: its own Enter",
+	"Pane.leaveAgyMenu":       "the send: takes its own text out again",
+	"sendPaneTextLocked":      "the send, Claude and OpenCode",
+	"Pane.submitOpenCode":     "the send's own Enter, OpenCode",
+	"sendSubmitKey":           "the send's own Enter, Claude and OpenCode",
+	"Pane.writeBody":          "the send's writer",
+	"Pane.writeInput":         "the queue",
+	"Pane.writeInputWait":     "the queue",
+	"Pane.writeInputItemWait": "the queue",
+	"Pane.responseLoop":       "the terminal's own replies, and keys counted by their sender",
+	"Pane.waitForCodexReady":  "answers Codex's trust question at the start, before any message",
+}
+
+func TestCensus_EveryWriterIntoAPaneIsKnown(t *testing.T) {
+	writes := map[string]bool{"writeInput": true, "writeInputWait": true, "writeInputItemWait": true, "pushInput": true, "writeBody": true, "SendKey": true, "SendMouse": true, "SendText": true}
+	seen := map[string]bool{}
+	inventoryCalls(t, func(fn, file string, _ bool, call *ast.CallExpr) {
+		path := selectorPath(call.Fun)
+		i := strings.LastIndex(path, ".")
+		name := path[i+1:]
+		if !writes[name] || (strings.HasPrefix(name, "Send") && !strings.Contains(path, "emu.")) {
+			return
+		}
+		seen[fn] = true
+		if paneWriters[fn] == "" {
+			t.Errorf("%s (%s) writes into a pane and is not on the list: raise operatorKeys, or say why it need not", fn, file)
+		}
+	})
+	for fn := range paneWriters {
+		if !seen[fn] {
+			t.Errorf("%s writes into no pane any more; take it off the list", fn)
+		}
 	}
 }

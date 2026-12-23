@@ -55,9 +55,9 @@ func (tc codexSubmission) check(t *testing.T) {
 			if v.Data != want {
 				t.Errorf("got %q, want %q", v.Data, want)
 			}
-		case DeliveryNotDelivered:
-			if v.Error != "not submitted: your text is in "+p.name+"'s box" {
-				t.Errorf("wrong refusal: %q", v.Error)
+		case DeliveryHeld:
+			if !strings.Contains(v.Data, "do not send it again (receipt ") {
+				t.Errorf("a held text does not say that initech goes on with it: %q", v.Data)
 			}
 		}
 	})
@@ -117,9 +117,9 @@ func TestCodexShortSendStateChange(t *testing.T) {
 		"ended":               {49, 12, shortCodexBusy, "• Finished the previous request\n\n" + crowded, shortCodexFresh, "send", body, DeliveryDelivered, 1, nil},
 		"after":               {49, 8, shortCodexIdle, working, shortCodexBusy, "send_after", body, DeliverySteered, 1, nil},
 		"after idle":          {49, 8, shortCodexIdle, crowded, shortCodexFresh, "send_after", body, DeliveryDelivered, 1, nil},
-		"changed after Enter": {49, 8, shortCodexIdle, crowded, working, "send", body, DeliveryNotDelivered, 1, nil},
-		"retry without turn":  {49, 8, shortCodexIdle, crowded, shortCodexFresh, "send", body, DeliveryUnconfirmed, 2, func(_ *Pane, c *pkinFake) { c.takes = func(n int) bool { return n == 2 } }},
-		"left":                {49, 8, shortCodexIdle, crowded, "", "send", body, DeliveryNotDelivered, 2, func(_ *Pane, c *pkinFake) { c.takes = func(int) bool { return false } }},
+		"changed after Enter": {49, 8, shortCodexIdle, crowded, working, "send", body, DeliveryHeld, 1, nil},
+		"retry without turn":  {49, 8, shortCodexIdle, crowded, shortCodexFresh, "send", body, DeliveryHeld, 2, func(_ *Pane, c *pkinFake) { c.takes = func(n int) bool { return n == 2 } }},
+		"left":                {49, 8, shortCodexIdle, crowded, "", "send", body, DeliveryHeld, 2, func(_ *Pane, c *pkinFake) { c.takes = func(int) bool { return false } }},
 		"scrolled":            {49, 8, shortCodexBusy, scrolled, "› This beginning is hidden. …\n" + shortCodexBusy[1:], "send", long, DeliverySteered, 1, nil},
 	} {
 		t.Run(name, tc.check)
@@ -129,11 +129,12 @@ func TestCodexShortSendStateChange(t *testing.T) {
 func TestCodexShortSendNeedsProof(t *testing.T) {
 	for _, scenario := range []string{"older", "key", "one sample", "no timer", "no box", "empty screen", "dialog", "latched", "partial timer", "slash", "different turn", "other draft", "timer reset", "scrolled echo"} {
 		t.Run(scenario, func(t *testing.T) {
-			tc := codexSubmission{49, 10, shortCodexIdle, "\n\n" + shortCodexEcho, shortCodexFresh, "send", shortCodexMsg, DeliveryUnconfirmed, 1, nil}
+			tc := codexSubmission{49, 10, shortCodexIdle, "\n\n" + shortCodexEcho, shortCodexFresh, "send", shortCodexMsg, DeliveryHeld, 1, nil}
 			switch scenario {
 			case "older":
 				tc.after = shortCodexBusy
 			case "key":
+				tc.want = DeliveryUnconfirmed // a person typed: initech is out
 				tc.setup = func(p *Pane, c *pkinFake) { c.key = func(string) { p.noteOperatorKey() } }
 			case "one sample":
 				tc.setup = func(_ *Pane, c *pkinFake) {
@@ -324,6 +325,6 @@ func TestCodexShortSendTaskEndsDuringPaste(t *testing.T) {
 	t.Run("idle hidden by scrolled draft", func(t *testing.T) {
 		const echo = "\n› validate each item against↑\n  your final calculation\n  check the totals and list\n  items in each section now\n  mark these as closed\n"
 		const msg = "Read the report first and validate each item against your final calculation check the totals and list items in each section now mark these as closed"
-		codexSubmission{29, 7, before, echo, after, "send", msg, DeliveryUnconfirmed, 1, nil}.check(t)
+		codexSubmission{29, 7, before, echo, after, "send", msg, DeliveryHeld, 1, nil}.check(t)
 	})
 }

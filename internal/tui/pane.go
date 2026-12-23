@@ -304,6 +304,9 @@ type Pane struct {
 	input                 paneInput         // Every write to the child goes through this queue (pane_input.go).
 	opHold                operatorHold      // Operator input held while a send types (operator_hold.go).
 	keyRate               keystrokeRate     // Recent agent keys per sender (keystroke_judge.go). Guarded by mu.
+	boxText               *boxText          // The message typed and not yet seen to leave the box. Guarded by sendMu.
+	boxStands             atomic.Bool       // boxText is set: read without sendMu.
+	boxTending            atomic.Bool       // One look at boxText at a time.
 	untakenText           string            // Exact message left unsubmitted on this pane. Guarded by sendMu.
 	untakenOperatorKey    uint64            // Last operator input at the start of that send. Guarded by sendMu.
 	outputPending         atomic.Bool       // PTY bytes read but not yet applied to the emulator.
@@ -799,6 +802,7 @@ func (p *Pane) readLoop() {
 			// now that the latest output is on screen and the modal may have
 			// closed (ini-7txh). Cheap no-op when the queue is empty.
 			p.maybeDrainModalQueue()
+			p.startBoxTend()
 
 			// A submit the belt withheld waits here for the composer to
 			// repaint (ini-vpwg). Same hook as the modal drain and for the

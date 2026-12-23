@@ -53,7 +53,7 @@ func TestGrokDispatch(t *testing.T) {
 					writes, _, _ := child.stream()
 					// In the 40x9 CJK capture the sole visible suffix is "tools.".
 					if size == "w40h9" && state == "cjk" {
-						if v.OK || v.Delivery != DeliveryNotDelivered || writes != string(bracketedBody(msg)) {
+						if v.Delivery != DeliveryHeld || writes != string(bracketedBody(msg)) {
 							t.Fatalf("short tail: %+v, %q", v, writes)
 						}
 						return
@@ -132,7 +132,11 @@ func TestGrokDispatchProof(t *testing.T) {
 				v := v69Send(t, app, p.name, tc.msg, true)
 				synctest.Wait()
 				writes, _, _ := child.stream()
-				if v.OK || v.Delivery != DeliveryNotDelivered || v.Error != "not submitted: your text is in "+p.name+"'s box" || writes != string(bracketedBody(tc.msg)) {
+				want := DeliveryHeld
+				if tc.key {
+					want = DeliveryUnconfirmed // a person typed: initech is out
+				}
+				if !v.OK || v.Delivery != want || writes != string(bracketedBody(tc.msg)) {
 					t.Fatalf("got %+v, %d Enter, want one paste and a withheld Enter", v, child.enters.Load())
 				}
 			})
@@ -234,12 +238,12 @@ func TestGrokDispatchClearProof(t *testing.T) {
 		want        string
 	}{
 		{"different footer", strings.Replace(working, "Ctrl+x:shortcuts", "custom", 1), false, DeliveryDelivered},
-		{"no progress", strings.Replace(working, "[stop]", "", 1), false, DeliveryUnconfirmed},
-		{"typed while working", agentCapture(t, "local-grok-w40h9-typing"), false, DeliveryUnconfirmed},
-		{"letter", strings.Replace(working, "│─❯ ─", "│─❯ X", 1), false, DeliveryUnconfirmed},
-		{"digit", strings.Replace(working, "│─❯ ─", "│─❯ 1", 1), false, DeliveryUnconfirmed},
-		{"incomplete", strings.Replace(working, "│─❯ ", " ─❯ ", 1), false, DeliveryUnconfirmed},
-		{"one sample", working, true, DeliveryUnconfirmed},
+		{"no progress", strings.Replace(working, "[stop]", "", 1), false, DeliveryHeld},
+		{"typed while working", agentCapture(t, "local-grok-w40h9-typing"), false, DeliveryHeld},
+		{"letter", strings.Replace(working, "│─❯ ─", "│─❯ X", 1), false, DeliveryHeld},
+		{"digit", strings.Replace(working, "│─❯ ─", "│─❯ 1", 1), false, DeliveryHeld},
+		{"incomplete", strings.Replace(working, "│─❯ ", " ─❯ ", 1), false, DeliveryHeld},
+		{"one sample", working, true, DeliveryHeld},
 	} {
 		t.Run("clear "+tc.name, func(t *testing.T) {
 			sendBubble(t, func(t *testing.T) {

@@ -20,9 +20,9 @@ func TestAgyLongSend(t *testing.T) {
 		enters int32
 	}{
 		{"one-turn", 100, DeliveryDelivered, 1},
-		{"prefix-scrolled-away", 48, DeliveryUnconfirmed, 1},
-		{"foreign-fold", 100, DeliveryUnconfirmed, 0},
-		{"foreign-fold", 48, DeliveryUnconfirmed, 0},
+		{"prefix-scrolled-away", 48, DeliveryHeld, 1},
+		{"foreign-fold", 100, DeliveryHeld, 0},
+		{"foreign-fold", 48, DeliveryHeld, 0},
 		{"draft-already-present", 100, DeliveryHeld, 0},
 		{"no-enter", 100, DeliveryDelivered, 0},
 	} {
@@ -61,7 +61,7 @@ func TestAgyLongSend(t *testing.T) {
 				}
 				wire, _, _ := child.stream()
 				want := string(bracketedBody(body[:1000])) + string(bracketedBody(body[1000:])) + strings.Repeat("\r", int(tc.enters))
-				if tc.want == DeliveryHeld {
+				if tc.name == "draft-already-present" {
 					want = ""
 				}
 				if wire != want {
@@ -87,7 +87,7 @@ func TestAgyFoldCannotProvePaddedLabel(t *testing.T) {
 				child.shows = strings.Replace(agentCapture(t, "local-agy-1530-w100-fold"), "[Pasted text #1 1500 chars]", draft, 1)
 				body := fmt.Sprintf("%1500s", draft)
 				v := v69Send(t, app, p.name, body, true)
-				if v.Delivery != DeliveryUnconfirmed || child.enters.Load() != 0 {
+				if v.Delivery != DeliveryHeld || child.enters.Load() != 0 {
 					t.Fatalf("folded draft got %+v with %d Enters", v, child.enters.Load())
 				}
 			})
@@ -119,7 +119,7 @@ func TestAgyPasteKeepsKeyOutside(t *testing.T) {
 		w.Close()
 		<-rest.done
 		want := strings.Repeat(string(bracketedBody(part)), 65) + string(bracketedBody("end")) + "k"
-		if got := string(first[:]) + rest.take(); !queued || got != want || v.Outcome != DeliveryUnconfirmed {
+		if got := string(first[:]) + rest.take(); !queued || got != want || v.Outcome != DeliveryHeld {
 			t.Fatalf("queued=%t, key at %d of %d bytes (want %d), verdict without echo %+v", queued, strings.Index(got, "k"), len(got), len(want), v)
 		}
 	})
@@ -173,7 +173,7 @@ func TestAgyPasteScope(t *testing.T) {
 			sendBubble(t, func(t *testing.T) {
 				app, p, child := agentCaptureRig(t, tc.family, agentCapture(t, tc.idle))
 				child.shows = agentCapture(t, tc.idle)
-				want, expected := DeliveryUnconfirmed, string(bracketedBody(tc.body))
+				want, expected := DeliveryHeld, string(bracketedBody(tc.body))
 				switch tc.body {
 				case "":
 					want, expected = DeliveryNotDelivered, ""

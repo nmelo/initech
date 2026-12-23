@@ -20,7 +20,7 @@ func TestAgentSendAgyRenderedAppend(t *testing.T) {
 				app, p, child := agentCaptureRig(t, "generic", before)
 				child.shows = strings.Replace(before, "\n>\n", "\n> QA-ML-FIRST line\n  QA-ML-LAST line\n", 1)
 				child.after = eleven
-				want := DeliveryUnconfirmed
+				want := DeliveryHeld
 				switch scenario {
 				case "new multiline item":
 					want = DeliveryQueued
@@ -208,7 +208,7 @@ func TestAgentSendCodexQueueAlreadyVisibleWithDraft(t *testing.T) {
 		child.shows = strings.Replace(queue, "› Ask Codex to do anything", "› "+msg, 1)
 		child.after = queue
 		reply := v69Send(t, app, p.name, msg, true)
-		if reply.Delivery != DeliveryUnconfirmed || child.enters.Load() != 1 {
+		if reply.Delivery != DeliveryHeld || child.enters.Load() != 1 {
 			t.Fatalf("pre-existing queue returned %+v, submits %d", reply, child.enters.Load())
 		}
 	})

@@ -53,9 +53,9 @@ func TestAgyScrolledBox_IsReadAsTheDraftItEnds(t *testing.T) {
 	}
 }
 
-// AC2, red first: Enter not taken on a scrolled box says not submitted (red
-// at base: unconfirmed, and no Enter was pressed at all).
-func TestAgySendIntoAScrolledBox_EnterNotTaken_SaysNotSubmitted(t *testing.T) {
+// Enter not taken on a scrolled box: the text is known as ours, and initech
+// still means to submit it.
+func TestAgySendIntoAScrolledBox_EnterNotTaken_StaysHeld(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		shows, body, idle := rwciScrolledScreens(t)
 		app, p, child, _ := narrowRig(t, "generic", idle, 48)
@@ -63,8 +63,8 @@ func TestAgySendIntoAScrolledBox_EnterNotTaken_SaysNotSubmitted(t *testing.T) {
 		child.takes = func(int) bool { return false }
 		v := narrowSend(t, app, p, "", body)
 		synctest.Wait()
-		if v.Delivery != DeliveryNotDelivered || child.enters.Load() != 1 {
-			t.Fatalf("reply %+v, enters %d; want not delivered after one Enter", v, child.enters.Load())
+		if v.Delivery != DeliveryHeld || child.enters.Load() != 1 {
+			t.Fatalf("reply %+v, enters %d; want held after one Enter", v, child.enters.Load())
 		}
 	})
 }

@@ -1,0 +1,529 @@
+package tui
+
+import (
+	"fmt"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+// boxSeat is a made-up agent with an input box, for each engine in the shape
+// its real screen has. It remembers every turn it was given, so a test counts
+// deliveries in the agent's own conversation and not in initech's words.
+type boxSeat struct {
+	p      *Pane
+	f      *pkinFake
+	family string
+
+	mu      sync.Mutex
+	box     string
+	turns   []string
+	folds   bool          // a paste shows as the engine's label
+	label   string        // the label instead of the right one
+	late    time.Duration // how long after the paste the box shows it
+	extra   string        // stands in the box behind the paste
+	ignores int           // Enters the agent ignores, from the first
+	working bool          // a Grok turn runs
+	over    []string      // a Codex question over the box
+	inFold  string        // what the label stands for
+}
+
+func newBoxSeat(t *testing.T, family string) *boxSeat {
+	t.Helper()
+	s := &boxSeat{family: family}
+	agent := map[string]string{"codex": "codex", "agy": "generic", "grok": "generic"}[family]
+	_, s.p, s.f = agentCaptureRig(t, agent, "")
+	if family == "grok" {
+		s.p.cfg.Command = []string{"/opt/bin/grok"}
+	}
+	s.f.pasted = func() {
+		s.f.shows = s.screen()
+		s.mu.Lock()
+		late := s.late
+		s.mu.Unlock()
+		if late == 0 {
+			s.take()
+			s.f.shows = s.screen()
+			return
+		}
+		s.f.inFlight.Add(1)
+		go func() {
+			defer s.f.inFlight.Done()
+			time.Sleep(late)
+			s.take()
+			s.draw()
+		}()
+	}
+	s.f.takes = func(n int) bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if n <= s.ignores || s.box == "" || len(s.over) > 0 {
+			return false
+		}
+		sent := s.box
+		if s.inFold != "" {
+			sent = strings.Replace(sent, s.foldLabel(s.inFold), s.inFold, 1)
+		}
+		s.turns, s.box, s.inFold = append(s.turns, sent), "", ""
+		s.f.after = s.render()
+		return true
+	}
+	s.draw()
+	return s
+}
+
+// take puts the last paste into the box.
+func (s *boxSeat) take() {
+	all, _, _ := s.f.stream()
+	i := strings.LastIndex(all, "\x1b[200~")
+	body := all[i+6:]
+	body = body[:strings.Index(body, "\x1b[201~")]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.folds {
+		s.inFold = body
+		body = s.foldLabel(body)
+	}
+	s.box += body + s.extra
+}
+
+func (s *boxSeat) foldLabel(body string) string {
+	lines := strings.Count(body, "\n") + 1
+	switch {
+	case s.label != "":
+		return s.label
+	case s.family == "codex":
+		return fmt.Sprintf("[Pasted Content %d chars]", utf8.RuneCountInString(body))
+	case s.family == "grok":
+		return fmt.Sprintf("[Pasted: %d lines]", lines)
+	}
+	return fmt.Sprintf("[Pasted text #1 +%d lines]", lines)
+}
+
+func (s *boxSeat) screen() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.render()
+}
+
+func (s *boxSeat) draw() {
+	s.f.paint(s.screen())
+	s.p.writes.Add(1)
+}
+
+func (s *boxSeat) set(change func()) {
+	s.mu.Lock()
+	change()
+	s.mu.Unlock()
+	s.draw()
+}
+
+func (s *boxSeat) render() string {
+	var rows []string
+	indent := func(text string) string { return strings.ReplaceAll(text, "\n", "\n  ") }
+	switch s.family {
+	case "codex":
+		for _, turn := range s.turns {
+			rows = append(rows, "› "+indent(turn), "", "• Done.", "")
+		}
+		box := s.box
+		if box == "" {
+			box = codexHint
+		}
+		rows = append(rows, s.over...)
+		return strings.Join(append(rows, "", "› "+indent(box), "", "  main · 3% used", "  ? for shortcuts"), "\n")
+	case "agy":
+		rule := strings.Repeat("─", 100)
+		for _, turn := range s.turns {
+			rows = append(rows, strings.Repeat("─", 60), "> "+indent(turn), "", "  Done.", "")
+		}
+		return strings.Join(append(rows, rule, "> "+indent(s.box), rule, "? for shortcuts      auto · Model · high"), "\n")
+	}
+	for _, turn := range s.turns {
+		rows = append(rows, "  ❯ "+strings.ReplaceAll(turn, "\n", "\n    "), "", "  Done.", "")
+	}
+	if s.working {
+		rows = append(rows, "  ⠼ Waiting for response… 2.3s      [stop]", "")
+	}
+	rows = append(rows, "", "  ╭"+strings.Repeat("─", 100)+"╮")
+	for i, row := range strings.Split(s.box, "\n") {
+		prefix := "  "
+		if i == 0 {
+			prefix = "❯ "
+		}
+		rows = append(rows, fmt.Sprintf("  │ %s%-97s│", prefix, row))
+	}
+	return strings.Join(append(rows, "  ╰"+strings.Repeat("─", 80)+" Model · auto-review ─╯", "", "  Shift+Tab:mode"), "\n")
+}
+
+func (s *boxSeat) send(text string) SendVerdict {
+	return s.p.SendTextVerdictFrom(text, true, sendOrigin{From: "owner"})
+}
+
+// ticks runs initech's look at the pane once a second.
+func (s *boxSeat) ticks(d time.Duration) {
+	for end := time.Now().Add(d); time.Now().Before(end); {
+		time.Sleep(time.Second)
+		s.p.tendBoxText()
+	}
+}
+
+// got is how often each text reached the agent.
+func (s *boxSeat) got(text string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, turn := range s.turns {
+		if turn == text {
+			n++
+		}
+	}
+	return n
+}
+
+var boxEngines = []string{"codex", "agy", "grok"}
+
+func eachBoxEngine(t *testing.T, test func(t *testing.T, s *boxSeat)) {
+	for _, family := range boxEngines {
+		t.Run(family, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) { test(t, newBoxSeat(t, family)) })
+		})
+	}
+}
+
+const boxNote = "Mend the fence behind the shed"
+
+var boxLong = strings.Repeat("Mend the fence behind the shed\n", 11) + "and paint it green"
+
+func TestBoxText_AFoldedMessageGoesInOnce(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.folds = true
+		v := s.send(boxLong)
+		s.ticks(30 * time.Second)
+		if s.got(boxLong) != 1 || s.f.enters.Load() != 1 {
+			t.Fatalf("got it %d times with %d Enters; first answer %+v", s.got(boxLong), s.f.enters.Load(), v)
+		}
+	})
+}
+
+// A label does not say whose text it stands for.
+func TestBoxText_AFoldThatIsNotProvenOursGetsNoEnter(t *testing.T) {
+	for name, prepare := range map[string]func(s *boxSeat){
+		"another count": func(s *boxSeat) {
+			s.label = map[string]string{"codex": "[Pasted Content 1242 chars]", "agy": "[Pasted text #1 +41 lines]", "grok": "[Pasted: 41 lines]"}[s.family]
+		},
+		"a word behind it": func(s *boxSeat) { s.extra = " and mine" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+				s.folds = true
+				prepare(s)
+				s.send(boxLong)
+				s.ticks(6 * time.Minute)
+				if n := s.f.enters.Load(); n != 0 {
+					t.Fatalf("%d Enters on a label that is not proven ours", n)
+				}
+			})
+		})
+	}
+}
+
+func TestBoxText_AMessageDrawnLateGoesInOnce(t *testing.T) {
+	for _, late := range []time.Duration{1500 * time.Millisecond, 3 * time.Second, 4 * time.Minute} {
+		t.Run(late.String(), func(t *testing.T) {
+			eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+				s.late = late
+				v := s.send(boxNote)
+				if v.Outcome != DeliveryHeld {
+					t.Errorf("answer %+v; initech still means to submit it", v)
+				}
+				s.ticks(late + 30*time.Second)
+				if s.got(boxNote) != 1 || s.f.enters.Load() != 1 {
+					t.Fatalf("got it %d times with %d Enters", s.got(boxNote), s.f.enters.Load())
+				}
+			})
+		})
+	}
+}
+
+// The twin: one more character than ours is somebody else's text.
+func TestBoxText_ALateTextThatIsNotExactlyOursGetsNoEnter(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.late, s.extra = 3*time.Second, "s"
+		s.send(boxNote)
+		s.ticks(6 * time.Minute)
+		if n := s.f.enters.Load(); n != 0 {
+			t.Fatalf("%d Enters on a text with one more character", n)
+		}
+	})
+}
+
+// Two Enters are ignored, the third is taken; each later one comes at least
+// ten seconds after the one before.
+func TestBoxText_AnIgnoredEnterIsPressedAgainLater(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.ignores = 2
+		s.send(boxNote)
+		s.ticks(time.Minute)
+		if s.got(boxNote) != 1 || s.f.enters.Load() != 3 {
+			t.Fatalf("got it %d times with %d Enters, want once with 3", s.got(boxNote), s.f.enters.Load())
+		}
+		if gap := s.lastEnterGap(); gap < boxEnterGap {
+			t.Fatalf("the last Enter came %v after the one before", gap)
+		}
+	})
+}
+
+func (s *boxSeat) lastEnterGap() time.Duration {
+	s.f.mu.Lock()
+	defer s.f.mu.Unlock()
+	var at []time.Time
+	for _, w := range s.f.writes {
+		if strings.ContainsAny(outsidePaste(w.b), "\r") {
+			at = append(at, w.at)
+		}
+	}
+	return at[len(at)-1].Sub(at[len(at)-2])
+}
+
+func TestBoxText_ThreeEntersAreTheMost(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.ignores = 99
+		s.send(boxNote)
+		s.ticks(6 * time.Minute)
+		if n := s.f.enters.Load(); n != 3 {
+			t.Fatalf("%d Enters, want 3", n)
+		}
+		if b := s.p.boxText; b == nil || !b.left {
+			t.Fatal("the text still stands in the box and nobody knows whose it is")
+		}
+	})
+}
+
+func TestBoxText_APersonsKeyEndsIt(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.late = 3 * time.Second
+		s.send(boxNote)
+		s.p.noteOperatorKey()
+		s.ticks(time.Minute)
+		if n := s.f.enters.Load(); n != 0 || s.p.boxText != nil {
+			t.Fatalf("%d Enters after a person's key, record %v", n, s.p.boxText)
+		}
+	})
+}
+
+func TestBoxText_ADialogAfterThePasteGetsNoEnter(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		s := newBoxSeat(t, "codex")
+		s.late = 3 * time.Second
+		s.send(boxNote)
+		s.set(func() { s.over = goalOverlay(4, 72, 1, "Resume paused goal?", overlayPick) })
+		s.ticks(2 * time.Minute)
+		if n := s.f.enters.Load(); n != 0 {
+			t.Fatalf("%d Enters answered the question", n)
+		}
+		s.set(func() { s.over = nil })
+		s.ticks(30 * time.Second)
+		if s.got(boxNote) != 1 || s.f.enters.Load() != 1 {
+			t.Fatalf("after it closed: got it %d times with %d Enters", s.got(boxNote), s.f.enters.Load())
+		}
+	})
+}
+
+// An agent can put a text back into its box after an error or a stop. It had
+// it once; initech presses nothing.
+func TestBoxText_ATextPutBackAfterItsTurnGetsNoEnter(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.send(boxNote)
+		s.set(func() { s.box = boxNote })
+		s.ticks(time.Minute)
+		if n := s.f.enters.Load(); n != 1 {
+			t.Fatalf("%d Enters, want the first alone", n)
+		}
+	})
+}
+
+func TestBoxText_TheNextMessageWaitsBehindIt(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.late = 3 * time.Second
+		s.send(boxNote)
+		v := s.send("Then feed the hens")
+		if v.Outcome != DeliveryHeld || !strings.Contains(v.Reason, "unsent message from owner") {
+			t.Errorf("the second answer %+v does not say whose text it waits for", v)
+		}
+		s.ticks(5 * time.Second)
+		s.set(func() { s.late = 0 })
+		s.ticks(30 * time.Second)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if got := strings.Join(s.turns, "|"); got != boxNote+"|Then feed the hens" {
+			t.Fatalf("the agent got %q", got)
+		}
+	})
+}
+
+func TestBoxText_NeverSeenEndsWithNoEnter(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.late = time.Hour
+		s.f.pasted = func() { s.f.shows = s.screen() }
+		s.send(boxNote)
+		s.ticks(6 * time.Minute)
+		if s.f.enters.Load() != 0 || s.p.boxText != nil {
+			t.Fatalf("%d Enters, record %v", s.f.enters.Load(), s.p.boxText)
+		}
+	})
+}
+
+// An interrupt changes what the box and the agent hold: initech is out.
+func TestBoxText_AnInterruptEndsIt(t *testing.T) {
+	for name, interrupt := range map[string]func(t *testing.T, p *Pane) bool{
+		"in this window": func(t *testing.T, p *Pane) bool {
+			app := &TUI{panes: []PaneView{p}}
+			return i35wIPC(t, func(c net.Conn) {
+				app.handleIPCInterrupt(c, IPCRequest{Action: "interrupt", Target: p.name})
+			}).OK
+		},
+		"in the daemon": func(_ *testing.T, p *Pane) bool {
+			d := &Daemon{panes: []*Pane{p}}
+			return d.interruptPane(ControlCmd{Target: p.name}).OK
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				s := newBoxSeat(t, "codex")
+				s.late = 3 * time.Second
+				s.send(boxNote)
+				if !interrupt(t, s.p) {
+					t.Fatal("the interrupt was refused")
+				}
+				s.ticks(time.Minute)
+				if n := s.f.enters.Load(); n != 0 || s.p.boxText != nil {
+					t.Fatalf("%d Enters after an interrupt, record %v", n, s.p.boxText)
+				}
+			})
+		})
+	}
+}
+
+// Two reads in a row decide: one look can fall into a repaint.
+func TestBoxText_OneLookDecidesNothing(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.late = 2 * time.Second
+		s.send(boxNote)
+		time.Sleep(3 * time.Second)
+		s.p.tendBoxText()
+		if n := s.f.enters.Load(); n != 0 {
+			t.Fatalf("%d Enters after one look", n)
+		}
+		s.set(func() { s.box = "" })
+		s.p.tendBoxText()
+		if s.p.boxText == nil {
+			t.Fatal("one empty look ended the record")
+		}
+		s.set(func() { s.box = boxNote })
+		s.p.tendBoxText()
+		if n := s.f.enters.Load(); n != 0 {
+			t.Fatalf("%d Enters after one look behind an empty one", n)
+		}
+		s.p.tendBoxText()
+		s.ticks(5 * time.Second)
+		if s.got(boxNote) != 1 || s.f.enters.Load() != 1 {
+			t.Fatalf("got it %d times with %d Enters", s.got(boxNote), s.f.enters.Load())
+		}
+	})
+}
+
+// A dialog has its own, longer wait, and the box's wait starts again after it.
+func TestBoxText_ALongDialogDoesNotEatTheWait(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		s := newBoxSeat(t, "codex")
+		s.late = 3 * time.Second
+		s.send(boxNote)
+		s.set(func() { s.over = goalOverlay(4, 72, 1, "Resume paused goal?", overlayPick) })
+		s.ticks(emptyBoxHoldBound + 2*time.Minute)
+		if s.p.boxText == nil {
+			t.Fatal("the record ended while the question was up")
+		}
+		s.set(func() { s.over, s.box = nil, "" })
+		s.ticks(time.Minute)
+		s.set(func() { s.box = boxNote })
+		s.ticks(10 * time.Second)
+		if s.got(boxNote) != 1 || s.f.enters.Load() != 1 {
+			t.Fatalf("got it %d times with %d Enters", s.got(boxNote), s.f.enters.Load())
+		}
+	})
+}
+
+// The turn shows late, and the same text stands in the box again: the agent
+// had it.
+func TestBoxText_ALateTurnEndsIt(t *testing.T) {
+	for _, family := range []string{"codex", "agy"} { // Grok's reader has no turns
+		t.Run(family, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				s := newBoxSeat(t, family)
+				s.ignores = 99
+				s.send(boxNote)
+				before := s.f.enters.Load()
+				s.set(func() { s.turns = append(s.turns, boxNote) })
+				s.ticks(time.Minute)
+				if n := s.f.enters.Load(); n != before || s.p.boxText != nil {
+					t.Fatalf("%d more Enters behind a turn that is up, record %v", n-before, s.p.boxText)
+				}
+			})
+		})
+	}
+}
+
+// A label stands for our text only in a box that was read empty before.
+func TestBoxText_ALabelNeedsAnEmptyBoxBefore(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.set(func() { s.box = s.foldLabel(boxLong) })
+		f := s.p.readAgentFrame()
+		for draft, want := range map[string]bool{"": true, "a person's words": false} {
+			b := s.p.newBoxText(boxLong, agentFrame{box: true, draft: draft}, s.p.operatorKeys.Load())
+			if got := b.holds(s.p, f); got != want {
+				t.Errorf("before %q: ours=%v, want %v", draft, got, want)
+			}
+		}
+		b := s.p.newBoxText(boxLong, agentFrame{}, s.p.operatorKeys.Load())
+		if b.holds(s.p, f) {
+			t.Error("the box was not read before, and the label counts as ours")
+		}
+	})
+}
+
+// The same words sent before are no proof for the new message.
+func TestBoxText_AnOldTurnWithTheSameWordsDoesNotEndIt(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.set(func() { s.turns = []string{boxNote} })
+		s.late = 3 * time.Second
+		s.send(boxNote)
+		s.ticks(30 * time.Second)
+		if s.got(boxNote) != 2 || s.f.enters.Load() != 1 {
+			t.Fatalf("got it %d times with %d Enters, want the new one too", s.got(boxNote), s.f.enters.Load())
+		}
+	})
+}
+
+// During a Grok turn an emptied box cannot tell a queued text from a
+// submitted one, so its Enter waits for the turn to end.
+func TestBoxText_AWorkingGrokGetsNoEnter(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		s := newBoxSeat(t, "grok")
+		s.late = 2 * time.Second
+		s.send(boxNote)
+		s.set(func() { s.working = true })
+		s.ticks(time.Minute)
+		if n := s.f.enters.Load(); n != 0 {
+			t.Fatalf("%d Enters into a working Grok", n)
+		}
+		s.set(func() { s.working = false })
+		s.ticks(5 * time.Second)
+		if s.got(boxNote) != 1 {
+			t.Fatal("not submitted after the turn")
+		}
+	})
+}

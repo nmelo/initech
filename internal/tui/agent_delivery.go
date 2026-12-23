@@ -97,6 +97,7 @@ func (p *Pane) holdAgentMessage(m QueuedMessage, f agentFrame, reason string) Se
 }
 
 func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
+	p.tendBoxTextLocked()
 	f := p.readAgentFrame()
 	p.mu.Lock()
 	from, backlog := p.sendFrom, len(p.messageQueue) > 0 && !p.dnd
@@ -114,15 +115,18 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 	// An empty composer during a Grok turn cannot distinguish a queued
 	// message from a submission. Hold ordinary sends until idle too.
 	workingSend := f.busy && !p.sendAfter && p.agentReader() != grokReader
-	if workingSend && !f.dialog && !latched && (!f.box || f.draft != "") {
+	if workingSend && p.boxText == nil && !f.dialog && !latched && (!f.box || f.draft != "") {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "cannot read an empty composer in the running task; use --after to hold the message"}
 	}
 	steer := workingSend && f.box && f.draft == "" && !f.dialog
-	if (!f.free() && !steer) || (backlog && !steer) || p.dialogLatched() || p.inputWedged() {
+	unsent := p.boxText
+	if (!f.free() && !steer) || (backlog && !steer) || p.dialogLatched() || p.inputWedged() || unsent != nil {
 		reason := "waiting for an empty input box"
 		switch {
 		case f.dialog || p.dialogLatched():
 			reason = "a dialog is open"
+		case unsent != nil:
+			reason = "its box still holds an unsent message from " + senderName(unsent.msg.From)
 		case p.inputWedged():
 			reason = StuckInputDeferral
 		case f.busy:
@@ -196,6 +200,17 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	if text == "" {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "empty message"}
 	}
+	b := p.newBoxText(text, before, p.operatorKeys.Load())
+	v := p.typeBoxText(b, text, enter, before)
+	if enter && b.typed && (v.Outcome == DeliveryUnconfirmed || v.Outcome == DeliveryNotDelivered) {
+		return p.keepBoxText(b)
+	}
+	return v
+}
+
+// typeBoxText types the text and watches it for about a second. A verdict of
+// not delivered or unconfirmed with b.typed set is not the end of the text.
+func (p *Pane) typeBoxText(b *boxText, text string, enter bool, before agentFrame) SendVerdict {
 	r := p.agentReader()
 	if r == grokReader {
 		// Restored mail may predate the slash refusal.
@@ -209,6 +224,7 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	start := time.Now()
 	defer p.holdOperatorInput()()
 	keys := p.operatorKeys.Load()
+	b.keys = keys
 	var body []byte
 	idleAgy := r == agyReader && !before.busy
 	if idleAgy {
@@ -219,8 +235,7 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	} else {
 		body = bracketedBody(text)
 	}
-	p.untakenText = ""
-	p.untakenOperatorKey = keys
+	b.split = bytes.Count(body, []byte("\x1b[200~")) > 1
 	wrote := p.writeBody(body, "agent-bracketed")
 	if wrote != childWritten {
 		if wrote == childNotReached {
@@ -228,49 +243,16 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 		}
 		return p.unknownAgentSend(start)
 	}
+	b.typed = true
 	notePerfMarkerWritten(p, text)
-	want := strings.TrimSpace(text)
-	proofText := newMessageProof(want)
+	want, proofText := b.want, b.proof
 	seenQueued := proofText.queueIndex(r, before.queued) != -1
 	seenAbove := seenQueued || proofText.userTurn(r, before.transcript)
 	wide := r.usesMessageRows() && hasWideGlyph(want)
-	// A folded or scrolled echo needs evidence from before the paste.
 	ours := func(f agentFrame) bool {
-		if r == grokReader {
-			if keys != p.operatorKeys.Load() {
-				return false
-			}
-			if strings.HasPrefix(f.draft, "[Pasted: ") {
-				// Grok counts a final newline as a terminator. A second
-				// one still represents an empty line in the paste.
-				lines := 1 + strings.Count(strings.TrimSuffix(text, "\n"), "\n")
-				return f.draftHidden == 0 && len(f.visibleRows) == 1 &&
-					f.visibleRows[0] == fmt.Sprintf("[Pasted: %d lines]", lines)
-			}
-		}
-		if (f.codexScrolled || r == grokReader && f.draftHidden > 0) &&
-			(!before.box || before.draft != "" ||
-				keys != p.operatorKeys.Load() || utf8.RuneCountInString(strings.Join(f.draftRows, "")) < 12) {
-			return false
-		}
-		if wide {
-			if f.draft == "" {
-				return false
-			}
-			if f.codexScrolled || f.draftHidden > 0 {
-				return matchesRowTail(f.paddedRows, want, r.matchesUntakenDraft)
-			}
-			// A literal Grok draft shows the final blank row. The
-			// exact wide-cell matcher needs its matching line break.
-			if r == grokReader && strings.HasSuffix(text, "\n") {
-				return r.matchesUntakenDraft(f.paddedRows, text)
-			}
-			return r.matchesUntakenDraft(f.paddedRows, want)
-		}
-		if f.codexScrolled {
-			return matchesDisplayTail(f.draftRows, want)
-		}
-		return f.matchesDraft(want)
+		held := b.holds(p, f)
+		b.seen = b.seen || held
+		return held
 	}
 	notSubmitted := func() SendVerdict {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text is in %s's box", p.name)}
@@ -280,9 +262,6 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 	deadline := time.Now().Add(submitConfirmWindow)
 	for {
 		frame := p.readAgentFrame()
-		if idleAgy && agyFoldedDraft.MatchString(frame.draft) {
-			return p.unknownAgentSend(start)
-		}
 		if r == codexReader && frame.box {
 			state = frame.codexPasteState(state)
 		}
@@ -302,7 +281,7 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 			if !enter {
 				return SendVerdict{Outcome: DeliveryDelivered}
 			}
-			pressed := p.pressEnterOn(frame, keys)
+			pressed := p.enterBoxText(b, frame)
 			if pressed == enterPressed {
 				break
 			}
@@ -315,6 +294,7 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 			// The screen moved between the read and the key: read again.
 		}
 		if r == agyReader && frame.dialogName == agySlashMenu && frame.menuFilter == want && !before.busy && !p.dialogLatched() && !p.isClosing() {
+			b.typed = false // the menu's own end: our text is taken out again
 			return p.leaveAgyMenu(text, want, start)
 		}
 		if (changed && r != codexReader) || frame.dialog || p.isClosing() || !time.Now().Before(deadline) {
@@ -410,10 +390,9 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 						return notSubmitted()
 					}
 					if retried {
-						p.untakenText = text
 						return notSubmitted()
 					}
-					switch pressed := p.pressEnterOn(f, keys); {
+					switch pressed := p.enterBoxText(b, f); {
 					case pressed == enterStale && time.Since(deadline) < submitConfirmWindow:
 						time.Sleep(composerEchoPoll)
 						continue
@@ -427,8 +406,6 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 				if r != grokReader && f.busy != before.busy {
 					return p.unknownAgentSend(start)
 				}
-				// Only a positively observed, unsubmitted send can authorize a later key.
-				p.untakenText = text
 				return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "Enter not taken; the text is still in the composer"}
 			}
 			return p.unknownAgentSend(start)
@@ -546,8 +523,9 @@ func (p *Pane) drainAgentQueue() {
 			p.sendMu.Unlock()
 			release()
 		}
+		p.tendBoxTextLocked()
 		f := p.readAgentFrame()
-		if !f.free() || p.dialogLatched() || p.inputWedged() {
+		if p.boxText != nil || !f.free() || p.dialogLatched() || p.inputWedged() {
 			endTurn()
 			return
 		}
@@ -590,6 +568,9 @@ func (p *Pane) drainAgentQueue() {
 		p.mu.Unlock()
 		p.heldChanged()
 		endTurn()
+		if v.Outcome == DeliveryHeld {
+			return // typed, and its text still stands in the box (boxText)
+		}
 		line := "delivered to " + p.name
 		if v.Outcome != DeliveryDelivered {
 			line = v.Reason
@@ -668,6 +649,9 @@ func (p *Pane) withdrawReceipt(id, from string) (string, error) {
 		}
 		return "", fmt.Errorf("not delivered: the release was refused (%s), nothing to withdraw", r.Why)
 	case ReceiptHeld:
+		if p.boxStands.Load() {
+			return "", fmt.Errorf("receipt %s is in %s's box, not submitted yet; initech goes on with it, cannot withdraw", id, p.name)
+		}
 		return "", fmt.Errorf("receipt %s is being released, cannot withdraw", id)
 	default:
 		return "", fmt.Errorf("receipt %s delivery is unconfirmed, cannot withdraw", id)

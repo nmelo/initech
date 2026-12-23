@@ -311,6 +311,10 @@ func keystrokeLocked(p *Pane, keys []string, o keyOrigin, stillCaller func() boo
 		}
 		if screen.kind == kindComposer {
 			p.untakenText = ""
+			if b := p.boxText; b != nil && key == "enter" {
+				b.enters++ // the sender's own key counts; the text leaving the box ends it
+				b.lastEnter = time.Now()
+			}
 		}
 		wrote = time.Now()
 	}

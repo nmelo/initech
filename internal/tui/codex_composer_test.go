@@ -271,7 +271,7 @@ func TestCodexScrolledDraft(t *testing.T) {
 				// Enter alone does not count as delivery. The child must
 				// show a new turn above the cleared box.
 				child.after = "› " + msg[:24] + "…\n\n" + before
-				verdict := DeliveryUnconfirmed
+				verdict := DeliveryHeld
 				if want == 1 {
 					verdict = DeliverySteered
 					if file == "scroll-5" {
@@ -285,6 +285,7 @@ func TestCodexScrolledDraft(t *testing.T) {
 					child.pasted = func() { p.SendKey(holdKey('y')) }
 				}
 				if scenario == "key" {
+					verdict = DeliveryUnconfirmed // a person typed: initech is out
 					paint := child.screen
 					child.screen = func(s string) string { p.noteOperatorKey(); return paint(s) }
 				}

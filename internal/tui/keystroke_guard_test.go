@@ -296,7 +296,7 @@ func TestKeystrokeRealSendProof(t *testing.T) {
 			f.body, f.shows = msg, strings.Replace(idle, hint, msg, 1)
 			f.takes = func(int) bool { return false }
 			v := v69Send(t, app, p.Name(), msg, true)
-			if v.Delivery != DeliveryNotDelivered {
+			if v.Delivery != DeliveryHeld {
 				t.Fatalf("%s: %+v", family, v)
 			}
 			synctest.Wait()
@@ -386,7 +386,7 @@ func TestKeystrokeWrappedAgentDraft(t *testing.T) {
 					v := v69Send(t, app, p.name, tc.body, true)
 					synctest.Wait()
 					before := child.enters.Load()
-					if v.Delivery != DeliveryNotDelivered || before == 0 || p.untakenText != tc.body {
+					if v.Delivery != DeliveryHeld || before == 0 || p.boxText == nil || p.boxText.msg.Text != tc.body {
 						t.Fatalf("send did not leave its own draft: %+v, %d Enters", v, before)
 					}
 					if !tc.allow {
@@ -399,9 +399,12 @@ func TestKeystrokeWrappedAgentDraft(t *testing.T) {
 					synctest.Wait()
 					got := child.enters.Load() - before
 					if tc.allow {
-						if !first.OK || first.Delivery != DeliveryDelivered || got != 1 {
-							t.Fatalf("untouched draft: %+v, got %d manual Enters", first, got)
+						// The agent ignored the first key: the box still holds
+						// exactly the sender's text, so it may press again.
+						if !first.OK || first.Delivery != DeliveryDelivered || !again.OK || got != 2 {
+							t.Fatalf("untouched draft: %+v then %+v, got %d manual Enters", first, again, got)
 						}
+						return
 					} else if first.OK || first.Delivery != DeliveryNotDelivered || first.Error == "" ||
 						strings.ContainsAny(first.Error, "\r\n") || got != 0 {
 						t.Fatalf("changed draft: %+v, got %d manual Enters", first, got)

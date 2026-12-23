@@ -32,8 +32,8 @@ func wideSend(t *testing.T, family string, cols int, body, echo, turn string, wa
 		if v.Delivery != want || child.enters.Load() != enters {
 			t.Fatalf("%s/%d %q: got %+v with %d Enters, want %s with %d", family, cols, body, v, child.enters.Load(), want, enters)
 		}
-		if want == DeliveryNotDelivered && (v.OK || v.Error != "not submitted: your text is in "+p.name+"'s box" || p.readAgentFrame().draft == "") {
-			t.Fatalf("expected a single not-submitted error and a retained draft, got %+v", v)
+		if want == DeliveryHeld && (!v.OK || !strings.Contains(v.Data, "do not send it again (receipt ")) {
+			t.Fatalf("a held text does not say that initech goes on with it: %+v", v)
 		}
 		if want == DeliveryDelivered && !p.readAgentFrame().free() {
 			t.Fatal("delivery left the box occupied")
@@ -97,7 +97,7 @@ func TestAgentSendWideMarginProbe(t *testing.T) {
 	})
 	t.Run("visible space", func(t *testing.T) {
 		rows[3] = " " + rows[3]
-		wideSend(t, "generic", 100, body, strings.Join(rows, "\n  "), shown, DeliveryUnconfirmed, 0)
+		wideSend(t, "generic", 100, body, strings.Join(rows, "\n  "), shown, DeliveryHeld, 0)
 	})
 }
 
@@ -112,7 +112,7 @@ func TestAgentSendWideMarginOverflow(t *testing.T) {
 	for _, family := range []string{"generic", "codex"} {
 		t.Run(family, func(t *testing.T) {
 			body := strings.Repeat("x", 28) + "日"
-			wideSend(t, family, 32, body, body, body, DeliveryNotDelivered, 0)
+			wideSend(t, family, 32, body, body, body, DeliveryHeld, 0)
 		})
 	}
 }
@@ -129,7 +129,7 @@ func TestAgentSendWideForeignSpace(t *testing.T) {
 			{"a🙂b", "a🙂 \n  b"},
 		} {
 			t.Run(family+"/"+tc.body, func(t *testing.T) {
-				wideSend(t, family, 32, tc.body, tc.echo, tc.body, DeliveryUnconfirmed, 0)
+				wideSend(t, family, 32, tc.body, tc.echo, tc.body, DeliveryHeld, 0)
 			})
 		}
 	}
@@ -138,7 +138,7 @@ func TestAgentSendWideForeignSpace(t *testing.T) {
 func TestAgentSendWideTurn(t *testing.T) {
 	for _, family := range []string{"generic", "codex"} {
 		wideSend(t, family, 32, "a日本b", "a日本b", "a日本b", DeliveryDelivered, 1)
-		wideSend(t, family, 32, "a日本b", "a日本b", "a日木b", DeliveryUnconfirmed, 1)
+		wideSend(t, family, 32, "a日本b", "a日本b", "a日木b", DeliveryHeld, 1)
 	}
 }
 
@@ -156,7 +156,7 @@ func TestAgentSendWideJoined(t *testing.T) {
 			t.Run(family+"/"+glyph, func(t *testing.T) {
 				body := "a" + glyph + "b"
 				wideSend(t, family, 32, body, body, body, DeliveryDelivered, 1)
-				wideSend(t, family, 32, body, "a�b", body, DeliveryNotDelivered, 0)
+				wideSend(t, family, 32, body, "a�b", body, DeliveryHeld, 0)
 			})
 		}
 	}
@@ -164,8 +164,8 @@ func TestAgentSendWideJoined(t *testing.T) {
 
 func TestAgentSendWideMissingEvidence(t *testing.T) {
 	for _, family := range []string{"generic", "codex"} {
-		wideSend(t, family, 32, "a👍🏽b", "", "a👍🏽b", DeliveryUnconfirmed, 0)
-		wideSend(t, family, 32, "a日本b", "a日", "a日本b", DeliveryUnconfirmed, 0)
+		wideSend(t, family, 32, "a👍🏽b", "", "a👍🏽b", DeliveryHeld, 0)
+		wideSend(t, family, 32, "a日本b", "a日", "a日本b", DeliveryHeld, 0)
 	}
 }
 
@@ -197,7 +197,7 @@ func TestAgentSendWideOldTurn(t *testing.T) {
 		child.shows = strings.Replace(idle, codexHint, body, 1)
 		child.after = idle
 		v := v69Send(t, app, p.name, body, true)
-		if v.Delivery != DeliveryUnconfirmed || child.enters.Load() != 1 {
+		if v.Delivery != DeliveryHeld || child.enters.Load() != 1 {
 			t.Fatalf("old turn cannot confirm a new send: %+v, %d Enters", v, child.enters.Load())
 		}
 	})

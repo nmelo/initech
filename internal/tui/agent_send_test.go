@@ -131,13 +131,13 @@ func TestAgentSendProof(t *testing.T) {
 						switch result {
 						case "missing", "already-above":
 							f.after = before
-							outcome = DeliveryUnconfirmed
+							outcome = DeliveryHeld
 						case "still-in-box":
 							f.takes = func(int) bool { return false }
-							outcome = DeliveryNotDelivered
+							outcome = DeliveryHeld
 						case "no-echo":
 							f.shows = idle
-							outcome = DeliveryUnconfirmed
+							outcome = DeliveryHeld
 						}
 						v := v69Send(t, app, p.Name(), msg, true)
 						if v.Delivery != outcome {
@@ -492,7 +492,7 @@ func TestAgentSendWithdrawDuringRelease(t *testing.T) {
 		withdrawDuringRelease(t, true, "already typed, cannot withdraw")
 	})
 	t.Run("refused", func(t *testing.T) {
-		withdrawDuringRelease(t, false, "not delivered: the release was refused (Enter not taken; the text is still in the composer), nothing to withdraw")
+		withdrawDuringRelease(t, false, "is in eng2's box, not submitted yet; initech goes on with it, cannot withdraw")
 	})
 }
 
@@ -870,7 +870,7 @@ func TestAgentSendSteerNeedsNewProof(t *testing.T) {
 				app, p, f := agentCaptureRig(t, "codex", before)
 				f.shows = strings.Replace(before, "› Ask Codex to do anything", "› "+msg, 1)
 				f.after = before
-				want := DeliveryUnconfirmed
+				want := DeliveryHeld
 				switch outcome {
 				case "missing":
 					// The original task is still running. Its previous user turn
@@ -989,13 +989,13 @@ func TestAgentSendMultilineAgyIsOneNativeItem(t *testing.T) {
 				switch ending {
 				case "different preview":
 					f.after = strings.Replace(f.after, "▸ Please remember the first marker....", "▸ A different message...", 1)
-					want = DeliveryUnconfirmed
+					want = DeliveryHeld
 				case "split queue":
 					f.after = strings.Replace(f.after, "▸ Please remember the first marker....", "▸ Please remember the first marker....\n▸ Please remember the second marker.", 1)
-					want = DeliveryUnconfirmed
+					want = DeliveryHeld
 				case "no queue":
 					f.after = "> " + strings.ReplaceAll(body, "\n", "\n  ") + "\n\n" + busy
-					want = DeliveryUnconfirmed
+					want = DeliveryHeld
 				}
 				v := v69Send(t, app, p.name, body, true)
 				writes, _, _ := f.stream()
@@ -1039,7 +1039,7 @@ func TestAgentSendCodexRenderedUserTurn(t *testing.T) {
 				app, p, child := agentCaptureRig(t, "codex", working)
 				child.shows = strings.Replace(working, "› Ask Codex to do anything", "› "+msg, 1)
 				child.after = landed
-				want := DeliveryUnconfirmed
+				want := DeliveryHeld
 				enters := int32(1)
 				switch scenario {
 				case "fresh":
@@ -1273,7 +1273,7 @@ func TestAgentSendCodexNextToolShelf(t *testing.T) {
 					}
 				}
 				reply := v69Send(t, app, p.name, msg, true)
-				want := DeliveryUnconfirmed
+				want := DeliveryHeld
 				// Only the heading may fit. An item visible for one sample
 				// may already have been consumed on the next. Neither is
 				// evidence of queue placement, but both can prove acceptance.

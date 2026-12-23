@@ -201,7 +201,7 @@ func TestNarrowAgySlashMenuIsClosedAndOurTextRemoved(t *testing.T) {
 		{"ours-wide", "/clear", agentCapture(t, "local-agy-1512-w100-idle"), agentCapture(t, "local-agy-1512-w100-menu-clear"), agentCapture(t, "local-agy-1512-w100-menu-after-esc"), DeliveryNotDelivered, 1, 6},
 		{"one-backspace-per-character", "/clé", idle, strings.ReplaceAll(menu, "> /clear", "> /clé"), strings.ReplaceAll(afterEsc, "> /clear", "> /clé"), DeliveryNotDelivered, 1, 4},
 		{"extra-text-after-esc", "/clear", idle, menu, strings.ReplaceAll(afterEsc, "> /clear", "> /clear x"), DeliveryUnconfirmed, 1, 0},
-		{"filter-not-ours", "/clear", idle, strings.ReplaceAll(menu, "> /clear", "> /cle"), afterEsc, DeliveryUnconfirmed, 0, 0},
+		{"filter-not-ours", "/clear", idle, strings.ReplaceAll(menu, "> /clear", "> /cle"), afterEsc, DeliveryHeld, 0, 0},
 		{"menu-stays-open", "/clear", idle, menu, menu, DeliveryUnconfirmed, 1, 0},
 		{"box-not-empty-after-backspaces", "/clear", idle, menu, afterEsc, DeliveryUnconfirmed, 1, 6},
 	} {
@@ -245,7 +245,7 @@ func TestNarrowAgySlashMenuOnASteeredSendPressesNoKey(t *testing.T) {
 		keys.attach(child)
 		v := narrowSend(t, app, p, "", "/clear")
 		synctest.Wait()
-		if keys.esc != 0 || keys.dels != 0 || child.enters.Load() != 0 || v.Delivery != DeliveryUnconfirmed {
+		if keys.esc != 0 || keys.dels != 0 || child.enters.Load() != 0 || v.Delivery != DeliveryHeld {
 			t.Fatalf("reply %+v esc %d dels %d enters %d", v, keys.esc, keys.dels, child.enters.Load())
 		}
 	})
