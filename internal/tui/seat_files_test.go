@@ -129,7 +129,7 @@ func TestCodexFiles_OnlyTheSeatsOwnCodexIsAsked(t *testing.T) {
 	h.proc(13, 12, "codex")
 	mine, inner := h.conversation(1, time.Hour, ownSession), h.conversation(2, 0, ownSession)
 	h.held[11], h.held[13] = []string{mine}, []string{inner}
-	h.want("a wrapper, and a codex below", []seatState{{name: "eng1", pid: 10}}, "", map[string]seatFile{"eng1": {path: mine}})
+	h.want("a wrapper, and a codex below", []seatState{{name: "eng1", engine: EngineCodex, pid: 10}}, "", map[string]seatFile{"eng1": {path: mine}})
 	if fmt.Sprint(h.asks) != "[[11]]" {
 		t.Errorf("asked of %v, want the first codex alone", h.asks)
 	}
@@ -165,7 +165,7 @@ func TestCodexFiles_WhichFileIsTheSeats(t *testing.T) {
 		h := newCodexHome(t)
 		h.proc(10, 1, "codex")
 		h.held[10] = c.held(h)
-		h.want(name, []seatState{{name: "eng1", pid: 10}}, "", map[string]seatFile{"eng1": c.want(h)})
+		h.want(name, []seatState{{name: "eng1", engine: EngineCodex, pid: 10}}, "", map[string]seatFile{"eng1": c.want(h)})
 	}
 }
 
@@ -206,13 +206,13 @@ func TestCodexFiles_AResumedSeatIsInItsConversationAtOnce(t *testing.T) {
 	path := h.conversation(1, time.Hour, ownSession)
 	for _, pid := range []int{10, 20} {
 		name := fmt.Sprint("eng", pid)
-		h.want(name, []seatState{{name: name, pid: pid, resumed: codexTestID(1)}}, "", map[string]seatFile{name: {path: path}})
+		h.want(name, []seatState{{name: name, engine: EngineCodex, pid: pid, resumed: codexTestID(1)}}, "", map[string]seatFile{name: {path: path}})
 	}
-	h.want("its file is gone", []seatState{{name: "eng3", pid: 10, resumed: codexTestID(9)}}, "", map[string]seatFile{"eng3": {}})
+	h.want("its file is gone", []seatState{{name: "eng3", engine: EngineCodex, pid: 10, resumed: codexTestID(9)}}, "", map[string]seatFile{"eng3": {}})
 	next := h.conversation(2, 0, ownSession)
 	h.held[10] = []string{path, next}
 	h.at = h.at.Add(seatFilesKeep)
-	h.want("after a clear", []seatState{{name: "eng10", pid: 10, resumed: codexTestID(1)}}, "", map[string]seatFile{"eng10": {path: next}})
+	h.want("after a clear", []seatState{{name: "eng10", engine: EngineCodex, pid: 10, resumed: codexTestID(1)}}, "", map[string]seatFile{"eng10": {path: next}})
 }
 
 // Asked before its Codex is up, a seat is not known; that stands for a few
@@ -220,7 +220,7 @@ func TestCodexFiles_AResumedSeatIsInItsConversationAtOnce(t *testing.T) {
 func TestCodexFiles_NotKnownIsAskedAgainSoon(t *testing.T) {
 	h := newCodexHome(t)
 	h.proc(10, 1, "sh")
-	seat := []seatState{{name: "eng1", pid: 10, changed: h.at.Add(-time.Hour)}}
+	seat := []seatState{{name: "eng1", engine: EngineCodex, pid: 10, changed: h.at.Add(-time.Hour)}}
 	h.want("before its codex is up", seat, "", map[string]seatFile{"eng1": {}})
 	h.proc(11, 10, "codex")
 	h.held[11] = []string{"/dev/null"}
@@ -241,7 +241,7 @@ func TestCodexFiles_AFailedReadIsNotSaidNothing(t *testing.T) {
 	h.proc(10, 1, "codex")
 	path := h.conversation(1, 0, ownSession)
 	h.held[10] = []string{path}
-	seat := []seatState{{name: "eng1", pid: 10}}
+	seat := []seatState{{name: "eng1", engine: EngineCodex, pid: 10}}
 	h.want("read", seat, "", map[string]seatFile{"eng1": {path: path}})
 	for name, set := range map[string]func(){
 		"failed": func() { h.held, h.err = nil, errors.New("lsof took too long") },
@@ -251,12 +251,12 @@ func TestCodexFiles_AFailedReadIsNotSaidNothing(t *testing.T) {
 		h.at = h.at.Add(2 * time.Minute)
 		h.want(name+", the same process", seat, "", map[string]seatFile{"eng1": {path: path}})
 		h.proc(30, 1, "codex")
-		h.want(name+", a new one", []seatState{{name: "eng2", pid: 30}}, "", map[string]seatFile{"eng2": {}})
-		h.want(name+", its seat started anew", []seatState{{name: "eng1", pid: 30}}, "", map[string]seatFile{"eng1": {}})
+		h.want(name+", a new one", []seatState{{name: "eng2", engine: EngineCodex, pid: 30}}, "", map[string]seatFile{"eng2": {}})
+		h.want(name+", its seat started anew", []seatState{{name: "eng1", engine: EngineCodex, pid: 30}}, "", map[string]seatFile{"eng1": {}})
 		h.files.known["eng1"] = seatKnown{seatFile: seatFile{path: path}, pid: 10}
 	}
 	h.proc(40, 1, "zsh")
-	h.want("no codex under the pane", []seatState{{name: "eng3", pid: 40}}, "", map[string]seatFile{"eng3": {}})
+	h.want("no codex under the pane", []seatState{{name: "eng3", engine: EngineCodex, pid: 40}}, "", map[string]seatFile{"eng3": {}})
 }
 
 // A stopped seat keeps the file known of it. Not known, Codex is asked for it,
@@ -266,7 +266,7 @@ func TestCodexFiles_AStoppedSeatIsLookedForOnlyWhenWanted(t *testing.T) {
 	h.proc(10, 1, "codex")
 	path := h.conversation(1, 0, ownSession)
 	h.held[10] = []string{path}
-	h.files.of([]seatState{{name: "eng1", pid: 10}}, "")
+	h.files.of([]seatState{{name: "eng1", engine: EngineCodex, pid: 10}}, "")
 	stopped := func(names ...string) (out []seatState) {
 		for _, n := range names {
 			out = append(out, seatState{name: n, engine: EngineCodex, cfg: PaneConfig{Name: n, Dir: h.dir}})

@@ -54,7 +54,12 @@ func copyPaneFrame(p *Pane, e *vt.Emulator) paneFrame {
 // other status fields. A nil result means we could not read the whole box.
 // The daemon, unlike the TUI, does not include the latch in its list entry.
 func (p *Pane) statusDraft(f paneFrame) *string {
-	if p.IsSuspended() || p.dialogLatched() || screenShowsModal(f.message) {
+	if p.IsSuspended() || p.dialogLatched() {
+		return nil
+	}
+	// A quoted question has the words of a real one. Codex's reader tells them
+	// apart by how they are painted.
+	if p.agentReader() != codexReader && screenShowsModal(f.message) {
 		return nil
 	}
 	if p.isClaudePane() {

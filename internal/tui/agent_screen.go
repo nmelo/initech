@@ -324,7 +324,12 @@ func readCodexLiveBox(rows []string) agentFrame {
 	if len(rows) < 2 {
 		return agentFrame{}
 	}
-	return readCodexBox(rows, len(rows) < height)
+	if len(rows) == height {
+		return readCodexBox(rows, false)
+	}
+	// With the blank row that ends the box. Without it, and no status under it,
+	// the last paragraph of the text would be taken for one.
+	return readCodexBox(rows[:len(rows)+1], true)
 }
 
 func readCodexBox(rows []string, bottomBlank bool) agentFrame {

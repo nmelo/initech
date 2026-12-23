@@ -132,7 +132,7 @@ func TestCodex_APageOfARealConversation(t *testing.T) {
 		ids[m.ID] = true
 	}
 	for i, w := range map[int]string{1: "{\"command\":\"cat fruit.txt\"}\n\napples 3\npears 5\nplums 8\n",
-		14: "{\"command\":\"printf '%s\\\\n' 'figs 2' \\u003e\\u003e fruit.txt\"}\n\nnot run: declined"} {
+		14: "{\"command\":\"printf '%s\\\\n' 'figs 2' >> fruit.txt\"}\n\nnot run: declined"} {
 		if tool := pg.Messages[i].Tool; tool == nil || tool.Name != "Bash" || tool.Detail != w {
 			t.Errorf("%d: %+v, want its command and output %q", i, tool, w)
 		}
