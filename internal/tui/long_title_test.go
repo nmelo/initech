@@ -10,9 +10,11 @@ import (
 // titledBox is Claude's input box with a long session title, in the shapes
 // measured on Claude Code 2.1.357. The title is made up.
 func titledBox(cols int, title, input string) string {
-	top := " " + string([]rune(title)[:cols-5]) + "… ─"
+	var top string
 	if n := len([]rune(title)); n+3 < cols {
 		top = strings.Repeat("─", cols-n-3) + " " + title + " ─"
+	} else { // cut, so that the line is as wide as the lower border
+		top = " " + string([]rune(title)[:cols-4]) + "… ─"
 	}
 	return strings.Join([]string{top, "❯\u00a0" + input, strings.Repeat("─", cols), "  Model │ 5% │ 40%", "  ⏵⏵ auto mode on (shift+tab to cycle)"}, "\n")
 }
