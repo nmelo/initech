@@ -247,7 +247,7 @@ func (r *grokLines) result(call string, content, output json.RawMessage) {
 	}
 	if q := out.Action.Query; q != "" {
 		// A web search says what it looked for only once it is done.
-		input, _ := json.Marshal(map[string]string{"query": q})
+		input := inputJSON(map[string]string{"query": q})
 		t := r.msgs[i].Tool
 		t.Summary, t.Detail = toolSummary(t.Name, input), string(input)
 		r.msgs[i].Text = t.Summary

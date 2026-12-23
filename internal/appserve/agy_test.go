@@ -36,7 +36,7 @@ func agLine(s, n int, what string, more map[string]any) string {
 	for k, v := range more {
 		rest[k] = v
 	}
-	b, _ := json.Marshal(rest)
+	b := inputJSON(rest)
 	return fmt.Sprintf(`{"step_index":%d,%s`, n, b[1:]) + "\n"
 }
 
@@ -131,6 +131,21 @@ func TestAgy_APageOfARealConversation(t *testing.T) {
 		}
 		if got, _ := json.Marshal(all); string(got) != string(whole) {
 			t.Errorf("pages of %d differ from the whole", size)
+		}
+	}
+}
+
+// A command reads in its details as it was typed, for agy and for Grok.
+func TestAgyAndGrok_ACommandReadsAsItWasTyped(t *testing.T) {
+	c := newCx(t)
+	const command = `make && ./run <in >out 2>&1`
+	for name, path := range map[string]string{
+		"agy":  c.putAgy(1, agSays(1, 0, "", command)),
+		"Grok": c.putGrok(1, "", gkRuns(1, "a", command)),
+	} {
+		pg := c.page(path, 0, 50)
+		if len(pg.Messages) != 1 || pg.Messages[0].Tool.Detail != `{"command":"`+command+`"}` {
+			t.Errorf("%s: %+v", name, pg.Messages)
 		}
 	}
 }

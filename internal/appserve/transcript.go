@@ -468,6 +468,18 @@ func resultText(raw json.RawMessage) string {
 	return ""
 }
 
+// inputJSON is a tool's input as JSON to be read by a person: json.Marshal
+// would write the &, < and > of a command as \u0026 and the like.
+func inputJSON(v any) json.RawMessage {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(v) != nil {
+		return nil
+	}
+	return bytes.TrimSpace(b.Bytes())
+}
+
 func compactJSON(raw json.RawMessage) string {
 	var b bytes.Buffer
 	if json.Compact(&b, raw) != nil {

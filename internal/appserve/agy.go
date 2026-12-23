@@ -167,7 +167,7 @@ func (r *agyLines) line(ln []byte) {
 				}
 				args[k] = v
 			}
-			input, _ := json.Marshal(args)
+			input := inputJSON(args)
 			line := toolSummary(name, input)
 			r.msgs = append(r.msgs, Message{ID: id + "/" + itoaInt(i+1), At: rec.At, Kind: KindTool, Text: line,
 				Tool: &ToolRun{Name: name, Summary: line, Detail: capText(string(input), ToolDetailMax)}})

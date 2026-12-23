@@ -41,7 +41,7 @@ func gkLine(s int, update map[string]any) string {
 	if update["sessionUpdate"] == "turn_completed" {
 		method = "_x.ai/session/update"
 	}
-	b, _ := json.Marshal(map[string]any{"timestamp": cxT0.Unix() + 3600, "timestamp_us": (cxT0.Unix() + 3600) * 1e6, "method": method,
+	b := inputJSON(map[string]any{"timestamp": cxT0.Unix() + 3600, "timestamp_us": (cxT0.Unix() + 3600) * 1e6, "method": method,
 		"params": map[string]any{"update": update, "_meta": map[string]any{"eventId": fmt.Sprintf("e-%d", s), "agentTimestampMs": cxT0.UnixMilli() + int64(s)*1000}}})
 	return string(b) + "\n"
 }

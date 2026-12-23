@@ -218,7 +218,7 @@ func (r *codexLines) line(ln []byte) {
 			r.msgs = append(r.msgs, Message{ID: it.ID, At: rec.At, Kind: KindAgent, Text: body, Footer: footer})
 		}
 	case "CommandExecution":
-		input, _ := json.Marshal(map[string]string{"command": it.command()})
+		input := inputJSON(map[string]string{"command": it.command()})
 		detail := string(input) + "\n\n" + it.Output
 		switch {
 		case it.Status == "declined":
@@ -229,7 +229,7 @@ func (r *codexLines) line(ln []byte) {
 		r.tool(it.ID, rec.At, "Bash", input, detail)
 	case "SubAgentActivity":
 		if it.Kind == "started" {
-			input, _ := json.Marshal(map[string]string{"description": strings.TrimPrefix(it.Agent, "/root/")})
+			input := inputJSON(map[string]string{"description": strings.TrimPrefix(it.Agent, "/root/")})
 			r.tool(it.ID, rec.At, "Agent", input, string(input))
 		}
 	case "FileChange":
@@ -242,14 +242,14 @@ func (r *codexLines) line(ln []byte) {
 		}
 		r.tool(it.ID, rec.At, name, it.Arguments, detail)
 	case "ImageView":
-		input, _ := json.Marshal(map[string]string{"path": strings.TrimPrefix(it.Path, "file://")})
+		input := inputJSON(map[string]string{"path": strings.TrimPrefix(it.Path, "file://")})
 		r.tool(it.ID, rec.At, "Read", input, string(input))
 	case "Extension":
 		if it.Kind != "web.search" {
 			r.tool(it.ID, rec.At, it.Kind, rec.Payload.Item, compactJSON(rec.Payload.Item))
 			break
 		}
-		input, _ := json.Marshal(map[string]string{"query": it.Query})
+		input := inputJSON(map[string]string{"query": it.Query})
 		detail := string(input) + "\n"
 		for _, found := range it.Results {
 			detail += "\n" + found.Title + "\n" + found.URL + "\n"
@@ -304,7 +304,7 @@ func (r *codexLines) edits(it codexItem, at time.Time) {
 		if it.Status != "completed" {
 			detail = "not applied: " + it.Status + "\n" + detail
 		}
-		input, _ := json.Marshal(map[string]string{"path": what})
+		input := inputJSON(map[string]string{"path": what})
 		r.tool(id, at, name, input, path+"\n\n"+detail)
 	}
 }

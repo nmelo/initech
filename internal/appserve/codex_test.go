@@ -141,6 +141,16 @@ func TestCodex_APageOfARealConversation(t *testing.T) {
 
 // Paging a long conversation back reaches its start with every message once,
 // in order, past lines far longer than a read.
+// A command reads in its details as it was typed.
+func TestCodex_ACommandReadsAsItWasTyped(t *testing.T) {
+	c := newCx(t)
+	const command = `make && ./run <in >out 2>&1`
+	pg := c.page(c.put(1, cxHead(1, "")+cxLine(1, map[string]any{"type": "CommandExecution", "id": "a", "status": "completed", "command": []string{"zsh", "-lc", command}, "aggregated_output": "ok"})), 0, 50)
+	if len(pg.Messages) != 1 || pg.Messages[0].Tool.Detail != `{"command":"`+command+`"}`+"\n\nok" || pg.Messages[0].Text != "Bash: "+command {
+		t.Errorf("%+v", pg.Messages)
+	}
+}
+
 func TestCodex_PagingALongConversationReachesItsStart(t *testing.T) {
 	c := newCx(t)
 	var b strings.Builder
