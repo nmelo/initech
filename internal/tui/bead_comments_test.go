@@ -3,6 +3,8 @@ package tui
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +19,7 @@ import (
 
 // answerComments is a bdBeadComments that answers from a rig's comments as the
 // reader does: a bead the rig holds fewer comments of than its list counted is
-// not in the answer.
+// not in the answer, and a closed one has each author's newest, without text.
 func answerComments(rig func() (beadcomments.All, error)) func(context.Context, *beadcomments.Reader, []beadcomments.Need) (beadcomments.All, error) {
 	return func(_ context.Context, _ *beadcomments.Reader, needs []beadcomments.Need) (beadcomments.All, error) {
 		has, err := rig()
@@ -26,9 +28,20 @@ func answerComments(rig func() (beadcomments.All, error)) func(context.Context, 
 		}
 		all := beadcomments.All{}
 		for _, n := range needs {
-			if cs := has[n.ID]; len(cs) >= n.Count {
-				all[n.ID] = cs
+			cs := has[n.ID]
+			if len(cs) < n.Count {
+				continue
 			}
+			if n.Closed {
+				newest := map[string]progress.Comment{}
+				for _, c := range cs {
+					if had, ok := newest[c.Author]; !ok || c.CreatedAt.After(had.CreatedAt) {
+						newest[c.Author] = progress.Comment{Author: c.Author, CreatedAt: c.CreatedAt}
+					}
+				}
+				cs = slices.Collect(maps.Values(newest))
+			}
+			all[n.ID] = cs
 		}
 		return all, nil
 	}
@@ -72,7 +85,7 @@ func (c *pollComments) at(s int, counts map[string]int) *pollComments {
 		}
 		beads = append(beads, b)
 	}
-	c.begin("", beads, s4uvT0.Add(time.Duration(s)*time.Second))
+	c.begin("", beads, nil, s4uvT0.Add(time.Duration(s)*time.Second))
 	return c
 }
 
@@ -172,7 +185,7 @@ func TestPollComments_ABeadThatReopensIsAskedForAgain(t *testing.T) {
 	r := useCommentRig(t)
 	r.all = beadcomments.All{"a": comments(2)}
 	var c pollComments
-	c.at(0, map[string]int{"ax": 2}).want(t, 2, true, "a")
+	c.at(0, map[string]int{"ax": 2}).want(t, 1, true, "a") // its one author's newest
 	c.at(10, map[string]int{"a": 2})
 	if _, ok := c.of("a"); ok {
 		t.Error("the closed bead's summary reads as the reopened bead's comments")
@@ -358,5 +371,30 @@ func TestCrossing_AFailedReadLogsOneLine(t *testing.T) {
 				t.Errorf("the line does not say why:\n%s", logs)
 			}
 		})
+	}
+}
+
+// A comment watch looks for its author's first comment after it was set. The
+// author wrote on a closed bead a minute before the deadline and a minute
+// after it, and the window reads it only then: the watch fires, by the first.
+// A closed bead's summary holds the newest alone, and would end it missed.
+func TestWatchWiring_AClosedBeadsWatchTakesTheFirstCommentNotTheNewest(t *testing.T) {
+	stubAfter(t)
+	tu, path := wiredTUI(t, wcT0)
+	deadline := wcT0.Add(10 * time.Minute)
+	r := useCommentRig(t)
+	r.all = beadcomments.All{"ini-a": {{Author: "qa2", CreatedAt: deadline.Add(-time.Minute)}, {Author: "qa2", CreatedAt: deadline.Add(time.Minute)}}}
+	stubBeads(t, func() []bdBead { return []bdBead{{ID: "ini-a", Status: "closed", CommentCount: 2}} })
+	id, err := tu.watches.Add(watch.Watch{Owner: "eng4", Kind: watch.KindBeadComment, Why: "verdict", Deadline: deadline,
+		Params: map[string]string{"bead": "ini-a", "author": "qa2"}}, wcT0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tu.pollBeadsOnce(deadline.Add(2 * time.Minute))
+	if got := storedState(t, path, id); got != watch.Fired {
+		t.Fatalf("%s, want fired: the first comment came before the deadline", got)
+	}
+	if cs := tu.watchComments["ini-a"].cs; len(cs) != 2 {
+		t.Errorf("the watch read %d comments, want both", len(cs))
 	}
 }

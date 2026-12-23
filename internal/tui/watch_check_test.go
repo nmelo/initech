@@ -385,7 +385,7 @@ func TestWatchCheck_CommentsAreReadOnlyWhenTheCountRose(t *testing.T) {
 	var read pollComments
 	poll := func(watched map[string]bool, count int, prev map[string]cachedComments) map[string]cachedComments {
 		beads := []bdBead{{ID: "ini-a", CommentCount: count}}
-		read.begin("", beads, wcT0)
+		read.begin("", beads, watched, wcT0)
 		if watched["ini-a"] {
 			read.ask([]string{"ini-a"})
 		}

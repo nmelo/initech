@@ -45,14 +45,16 @@ type keptComments struct {
 }
 
 // current reports whether k answers for the bead as n lists it: the same
-// count, and not a closed bead's summary for one that reopened.
+// count, and not a closed bead's summary for one that reopened or is watched.
 func (k keptComments) current(n beadcomments.Need) bool {
 	return k.ok && k.need.Count == n.Count && (n.Closed || !k.need.Closed)
 }
 
 // begin takes one poll's list, read before any comment of this poll, and
-// forgets the beads that left it.
-func (c *pollComments) begin(dir string, beads []bdBead, now time.Time) {
+// forgets the beads that left it. A closed bead's summary is enough but for
+// the watched: a comment watch looks for its author's first comment after it
+// was set, and a summary holds the newest.
+func (c *pollComments) begin(dir string, beads []bdBead, watched map[string]bool, now time.Time) {
 	if c.reader == nil || c.reader.Dir != dir {
 		c.reader = &beadcomments.Reader{Runner: &iexec.DefaultRunner{}, Dir: dir}
 		c.kept = map[string]keptComments{}
@@ -60,7 +62,7 @@ func (c *pollComments) begin(dir string, beads []bdBead, now time.Time) {
 	c.now = now
 	c.listed = make(map[string]beadcomments.Need, len(beads))
 	for _, b := range beads {
-		c.listed[b.ID] = beadcomments.Need{ID: b.ID, Count: b.CommentCount, Closed: b.Status == "closed"}
+		c.listed[b.ID] = beadcomments.Need{ID: b.ID, Count: b.CommentCount, Closed: b.Status == "closed" && !watched[b.ID]}
 	}
 	for id := range c.kept {
 		if _, ok := c.listed[id]; !ok {
@@ -69,8 +71,8 @@ func (c *pollComments) begin(dir string, beads []bdBead, now time.Time) {
 	}
 }
 
-// ask reads, with one bd, those of ids that are new, whose count changed or
-// that reopened, and starts none when there are none. A bead a read did not
+// ask reads, with one bd, those of ids that current does not answer for, and
+// starts none when there are none. A bead a read did not
 // give is not asked for again within commentRetryAfter; no other bead waits
 // for it.
 func (c *pollComments) ask(ids []string) {
