@@ -90,6 +90,14 @@ test draws:
 | `blockers` | the Blockers list, one row of each kind | `InitechAppTests/ScreenshotTests` |
 | `progress` | the Progress list, one effort | `InitechAppTests/ScreenshotTests` |
 
+`InitechAppUITests/WalkTests` adds a walk of the whole app for a look at every
+screen under the conditions a person meets: long names, ninety efforts, a slow,
+broken and returning connection, answers the app cannot read, the largest text,
+light mode, an iPad on its side. Each `try stop("<name>")` in it is a screen a
+run can name (`WalkFixtures` is its made-up world). It judges nothing and skips
+in a run that names no screen. `InitechAppTests/ScreenshotTests` draws the app in
+a narrow iPad window (`narrow-pinned`, `narrow-pane`).
+
 `sim-test.sh` takes each picture with `xcrun simctl io screenshot` while the
 test waits at the stop, one second after the test has checked what is on
 screen. The run's summary lists each screen with its file name. A named screen

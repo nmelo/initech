@@ -39,6 +39,8 @@ final class FixtureServer: @unchecked Sendable {
     private var _requests: [Request] = []
     private var _feedsPaused = false
     private var _answerDelay: TimeInterval = 0
+    private var _offline = false
+    private var _noConversation: [String: (code: Int, error: String)] = [:] // "rig/pane" -> the service's refusal
     private var _rawGET: [String: Data] = [:] // "blockers" -> the JSON GET /v1/blockers answers
     private var _rawPages: [String: [String: Data]] = [:] // "rig/pane" -> ?before value ("" for none) -> page JSON
     private var _devices: [String] = []
@@ -132,8 +134,9 @@ final class FixtureServer: @unchecked Sendable {
 
     func setSendVerdict(rig: String, pane: String, _ r: SendResult) { locked { _sendVerdict["\(rig)/\(pane)"] = r } }
     func setKeyVerdict(rig: String, pane: String, _ r: SendResult) { locked { _keyVerdict["\(rig)/\(pane)"] = r } }
-    /// setRawGET makes GET /v1/<name> answer this JSON; for a route whose shape
-    /// the test target does not compile. Until it is set, the route is a 404.
+    /// setRawGET makes GET /v1/<name> answer this JSON, before any typed answer:
+    /// for a route whose shape the test target does not compile, and for an
+    /// answer the app cannot read. Until it is set, such a route is a 404.
     func setRawGET(_ name: String, _ json: String) { locked { _rawGET[name] = Data(json.utf8) } }
 
     /// servePages makes GET /v1/conversation/<rig>/<pane> answer the service's
@@ -183,6 +186,22 @@ final class FixtureServer: @unchecked Sendable {
     /// change what was missed before the client is let back in.
     var feedsPaused: Bool { get { locked { _feedsPaused } } set { locked { _feedsPaused = newValue } } }
 
+    /// offline hangs up on every connection while true, open feeds included, as
+    /// a Mac that dropped off the network would; false lets the app back in.
+    var offline: Bool {
+        get { locked { _offline } }
+        set {
+            locked { _offline = newValue }
+            if newValue { dropFeeds() }
+        }
+    }
+
+    /// refuseConversation makes a pane's conversation answer code with the
+    /// service's own refusal body, {"error": ...}.
+    func refuseConversation(rig: String, pane: String, code: Int, error: String) {
+        locked { _noConversation["\(rig)/\(pane)"] = (code, error) }
+    }
+
     /// chunk wraps bytes as one HTTP/1.1 chunk: the feed streams with chunked
     /// transfer encoding, as Go's server does for a flushed response.
     private static func chunk(_ d: Data) -> Data {
@@ -198,6 +217,7 @@ final class FixtureServer: @unchecked Sendable {
     // MARK: HTTP
 
     private func accept(_ c: NWConnection) {
+        guard !offline else { return c.cancel() }
         c.start(queue: queue)
         read(c, buffer: Data())
     }
@@ -264,6 +284,11 @@ final class FixtureServer: @unchecked Sendable {
         guard r.headers["authorization"] == "Bearer \(token)" else { return respond(c, 401) }
         let parts = r.path.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
         switch (r.method, parts.count > 1 ? parts[1] : "") {
+        case ("GET", let name) where parts.count == 2 && locked({ _rawGET[name] }) != nil:
+            respond(c, 200, locked { _rawGET[name] })
+        case ("GET", "conversation") where parts.count == 4 && locked({ _noConversation["\(parts[2])/\(parts[3])"] }) != nil:
+            let no = locked { _noConversation["\(parts[2])/\(parts[3])"] }!
+            json(c, ["error": no.error], code: no.code)
         case ("GET", "rigs"): json(c, rigs)
         case ("GET", "status"): json(c, status)
         case ("GET", "pins"): json(c, pins)
@@ -310,8 +335,6 @@ final class FixtureServer: @unchecked Sendable {
             }
             had ? json(c, ["devices": devices.count])
                 : json(c, SendResult(verdict: "refused", words: "that device is not registered"), code: 404)
-        case ("GET", let name) where locked({ _rawGET[name] }) != nil:
-            respond(c, 200, locked { _rawGET[name] })
         case ("GET", "feed") where feedsPaused:
             respond(c, 503)
         case ("GET", "feed"):

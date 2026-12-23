@@ -39,10 +39,37 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertFalse(png.isEmpty)
     }
 
-    /// shot hosts the view full screen, lets it load, and returns its PNG.
-    func shot<V: View>(_ name: String, _ view: V) async throws -> Data {
+    /// An iPad gives the app a narrow window in Split View, where the list and
+    /// the pane stack as on a phone. No test can drag the divider, so the whole
+    /// app is hosted in a window of that width: with the list, then a pane.
+    func testANarrowIPadWindowRenders() async throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "only an iPad gives the app a narrow window")
+        let server = try FixtureServer()
+        try await server.start()
+        defer { server.stop() }
+        server.status = StatusReply(rigs: [Fx.rig("initech", [Fx.agent("super", state: "running", beads: ["ini-r0q"], context: 65)])])
+        server.pins = [Pin(rig: "initech", pane: "super", name: "initech super", order: 0)]
+        server.setTranscript(rig: "initech", pane: "super", [Message(id: "1", at: nil, kind: .agent, text: "The narrow window shows one screen at a time.", footer: nil, tool: nil)], pageSize: 50)
+        let home = HomeModel(service: HTTPService(pairing: server.pairing, retryDelay: .milliseconds(50)))
+        defer { home.stopFeed() }
+        func app() -> MainView {
+            MainView(home: home, push: PushRegistrar(asking: FakeAsking(.allowed), memory: MemoryTokens()) { _ in }, inbox: PushInbox()) {}
+        }
+        let list = try await shot("narrow-pinned", app(), narrow: true)
+        home.open(PaneRef(rig: "initech", pane: "super"))
+        let pane = try await shot("narrow-pane", app(), narrow: true)
+        XCTAssertFalse(list.isEmpty || pane.isEmpty)
+    }
+
+    /// shot hosts the view full screen, or as wide as a third of an iPad, lets
+    /// it load, and returns its PNG.
+    func shot<V: View>(_ name: String, _ view: V, narrow: Bool = false) async throws -> Data {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
+        if narrow {
+            window.frame.size.width = 375
+            window.traitOverrides.horizontalSizeClass = .compact
+        }
         window.rootViewController = UIHostingController(rootView: view)
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
