@@ -135,7 +135,8 @@ final class PaneModel: ObservableObject {
     /// reach pages back until the message is held, for his return to where he
     /// was reading; false when it is not in the last `pages` pages.
     func reach(_ id: String, pages: Int = 20) async -> Bool {
-        for _ in 0..<pages where !messages.contains(where: { $0.id == id }) {
+        // A message he sent from here is on no page: it is held, or it is gone.
+        for _ in 0..<(id.hasPrefix("local-") ? 0 : pages) where !messages.contains(where: { $0.id == id }) {
             guard loaded, !startReached, problem == nil else { break }
             await loadOlder()
         }

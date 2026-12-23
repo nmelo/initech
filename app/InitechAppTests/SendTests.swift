@@ -112,6 +112,19 @@ final class SendTests: XCTestCase {
         XCTAssertEqual(box.texts[ref]?.map(\.text), ["one"], "what the conversation shows, or the Mac has, is still in memory")
     }
 
+    /// The place he read at can be a message the outbox no longer holds: no page has it, so none is read.
+    func testGoingBackToAMessageThatLeftTheOutbox_ReadsNoOlderPages() async {
+        let mac = StubMac()
+        mac.pages = [Conversation(session: "s", messages: [entry("m2", .agent, "new")], startReached: false, before: 2),
+                     Conversation(session: "s", messages: [entry("m1", .agent, "old")], startReached: true, before: 0)]
+        let pane = await opened(mac)
+        let there = await pane.reach("local-9")
+        XCTAssertFalse(there)
+        XCTAssertEqual(pane.messages.map(\.id), ["m2"])
+        let found = await pane.reach("m1")
+        XCTAssertTrue(found, "control: an entry on an older page is reached")
+    }
+
     /// Two lost answers and one entry: one arrived, of the other it is not known.
     func testTwoEqualTextsLost_OneEntryStandsForOnlyOneOfThem() async {
         let mac = StubMac()
