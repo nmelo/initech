@@ -343,6 +343,27 @@ func TestDraftClaude357(t *testing.T) {
 	}
 }
 
+// The box of a session with a long title is read like any other, at every width
+// its title is drawn in: whole, empty, and unread when it is full.
+func TestDraftUnderALongTitle(t *testing.T) {
+	for _, cols := range []int{34, 51, 80, 200} {
+		for input, want := range map[string]string{
+			"":                                `""`,
+			"half a thought":                  `"half a thought"`,
+			"1st\n  2nd":                      `"1st\n2nd"`,
+			"1\n  2\n  3\n  4\n  5\n  6\n  7": "",
+		} {
+			p := newEmuPane("one", cols, 24)
+			lvxwPaint(p, strings.Split("⏺ Done.\n\n"+titledBox(cols, longTitle, input), "\n"))
+			got := draftList(t, newTestTUI(p), true)["one"]
+			if string(got["draft"]) != want {
+				t.Errorf("%d columns, %q: draft %s, want %s", cols, input, got["draft"], want)
+			}
+			p.emu.Close()
+		}
+	}
+}
+
 // An agent at rest whose box initech cannot frame is one log line for each
 // version, with the pane's size and no word of its screen. A dialog, a box
 // that is scrolled, full or cut off, and an agent just gone idle are none.
@@ -374,12 +395,14 @@ func TestDraftLogsAnUnknownBoxOnce(t *testing.T) {
 		tall = append(tall, "  more")
 	}
 	for name, rows := range map[string][]string{
-		"a box":         {"", rule, "❯ hello", rule},
-		"cut off":       tall,
-		"scrolled":      {"", "─── ↑ 3 more ───────────────────────────────", "  tail"},
-		"a full box":    {"", rule, "❯ 1st", "  2", "  3", "  4", "  5", "  6", "  7", rule},
-		"a modal":       {"", "Do you want to proceed?", "❯ 1. Yes", "  2. No", "Enter to confirm"},
-		"a named frame": {"", strings.Repeat("─", 40) + " name ─", "❯ a"},
+		"a box":                 {"", rule, "❯ hello", rule},
+		"cut off":               tall,
+		"scrolled":              {"", "─── ↑ 3 more ───────────────────────────────", "  tail"},
+		"a full box":            {"", rule, "❯ 1st", "  2", "  3", "  4", "  5", "  6", "  7", rule},
+		"a modal":               {"", "Do you want to proceed?", "❯ 1. Yes", "  2. No", "Enter to confirm"},
+		"a named frame":         {"", strings.Repeat("─", 40) + " name ─", "❯ a"},
+		"a long title, full":    strings.Split("\n"+titledBox(48, longTitle, "1\n  2\n  3\n  4\n  5\n  6\n  7"), "\n"),
+		"a long title, cut off": strings.Split("\n"+titledBox(48, longTitle, "a"), "\n")[:3],
 	} {
 		if got := lines(rows, "t-"+name, nil); got != 0 {
 			t.Errorf("%s: %d lines, want none", name, got)

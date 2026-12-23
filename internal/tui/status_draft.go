@@ -174,7 +174,13 @@ func (p *Pane) noteUnframedBox(f paneFrame) {
 		return
 	}
 	for i, row := range f.message {
-		if isScrolledBoxRule(row) || i > 0 && isComposerPromptRow(row) && isComposerTopRule(f.message[i-1], f.width) {
+		if isScrolledBoxRule(row) {
+			return
+		}
+		if i == 0 || !isComposerPromptRow(row) {
+			continue
+		}
+		if top := f.message[i-1]; isComposerTopRule(top, f.width) || longTitleRule.MatchString(strings.TrimRight(top, " ")) {
 			return
 		}
 	}
