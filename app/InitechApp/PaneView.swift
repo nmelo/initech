@@ -695,7 +695,6 @@ final class SendBox: ObservableObject {
         draft.wrappedValue = ""
         send(text)
         keyboard = typing
-        fresh += 1
         watch?.cancel()
         watch = Task {
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
