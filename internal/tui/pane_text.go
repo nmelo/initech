@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/charmbracelet/x/vt"
 )
 
 // PaneTextAction is the question's IPC action. A TUI that does not know it
@@ -56,7 +58,6 @@ type paneDrawn struct {
 	writes                    uint64
 	alive, suspended, latched bool
 	cols, rows                int
-	version                   string // Claude Code's: its box is read only by the versions measured
 }
 
 // paneSeen is a pane as the main loop has it when the question comes.
@@ -128,7 +129,7 @@ func (c *paneTexts) since(mark string, seen []paneSeen) PaneTextAnswer {
 // drawnNow is read before the screen is, so what is drawn while the screen is
 // read counts as drawn after it, and is read next time.
 func drawnNow(p *Pane) paneDrawn {
-	d := paneDrawn{pane: p, writes: p.writes.Load(), alive: p.IsAlive(), suspended: p.IsSuspended(), latched: p.dialogLatched(), version: p.ClaudeCodeVersion()}
+	d := paneDrawn{pane: p, writes: p.writes.Load(), alive: p.IsAlive(), suspended: p.IsSuspended(), latched: p.dialogLatched()}
 	d.cols, d.rows = p.emuSize()
 	return d
 }
@@ -140,10 +141,10 @@ func unsentText(p *Pane, d paneDrawn) (draft *string, ok bool) {
 	if !d.alive || p.Emulator() == nil {
 		return nil, true
 	}
-	rows, ok := tryScreenRows(p)
-	if !ok {
+	var f paneFrame
+	if !p.withScreen(func(e *vt.Emulator) { f = copyPaneFrame(e) }) {
 		return nil, false
 	}
-	_, draft = paneBannerAndDraft(p, rows, d.cols, d.latched)
+	_, draft = paneBannerAndDraft(p, f, d.latched)
 	return draft, true
 }

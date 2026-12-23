@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Haiku 5.5 with medium effort · Claude Ultra
+ ▝▝   ▝▝   /home/user/made/up/demo/files
+
+
+❯ Run the shell command: sleep 12
+
+  Pause for 12 seconds · 8s
+  ⎿  $ sleep 12 (8s)
+     (ctrl+b to run in background)
+
+
+
+
+
+
+✢ Dilly-dallying… (9s · ↓ 81 tokens)
+
+────────────────────────────────────────────────────────────────────────────────
+❯ and then say plum
+────────────────────────────────────────────────────────────────────────────────
+  Haiku 5.5 medium │ Other │ 6% │ 57% ▓▓┃▓▓▓░░░░
+  ⏵⏵ auto mode on (shift+tab to cycle)

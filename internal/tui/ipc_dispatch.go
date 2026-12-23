@@ -161,13 +161,16 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 	if emu == nil {
 		return
 	}
-	rows := emuRowsBlocking(emu)
+	emu.Lock()
+	frame := copyPaneFrame(emu.Emulator)
+	emu.Unlock()
+	// The footer and the banner keep a space for each blank column.
+	rows, width := frame.rows, frame.width
 	p, _ := pv.(*Pane)
 	if p != nil && p.agentReader() == grokReader {
 		info.ContextPercent, info.Banner = grokStatus(rows, info.ModalLatched)
 		return
 	}
-	width := emu.Width()
 	f := parseFooter(rows, width)
 	ctx, user, model := paneContext(f, p)
 	if !KeepsClaudeTranscript(info.Engine) {
@@ -180,13 +183,14 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 	if user != nil || model != nil {
 		info.Account = &PaneAccount{User: user, Model: model}
 	}
-	info.Banner, info.Draft = paneBannerAndDraft(p, rows, width, info.ModalLatched)
+	info.Banner, info.Draft = paneBannerAndDraft(p, frame, info.ModalLatched)
 }
 
 // paneBannerAndDraft is a live pane's banner and the text left unsent in its
 // box, from one copy of its screen; p is nil for a pane another process runs.
 // The list and the question for changed texts (pane_text.go) both read here.
-func paneBannerAndDraft(p *Pane, rows []string, width int, latched bool) (banner string, draft *string) {
+func paneBannerAndDraft(p *Pane, f paneFrame, latched bool) (banner string, draft *string) {
+	rows := f.rows
 	if p != nil && p.agentReader() == grokReader {
 		_, banner = grokStatus(rows, latched)
 		return banner, nil
@@ -201,7 +205,7 @@ func paneBannerAndDraft(p *Pane, rows []string, width int, latched bool) (banner
 		}
 	}
 	if banner == bannerNone {
-		draft = p.statusDraft(rows, width)
+		draft = p.statusDraft(f)
 	}
 	return banner, draft
 }

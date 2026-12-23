@@ -139,7 +139,6 @@ func TestPaneTexts_AQuietPaneIsNotReadAgain(t *testing.T) {
 	for name, change := range map[string]func(){
 		"drew":         p.markFrameChanged,
 		"a dialog":     func() { p.mu.Lock(); p.dialogOpen = !p.dialogOpen; p.mu.Unlock() },
-		"its version":  func() { p.noteSessionUsage([]JournalEntry{{Version: "2.1.326"}}) },
 		"it stopped":   func() { p.mu.Lock(); p.alive = !p.alive; p.mu.Unlock() },
 		"it suspended": func() { p.SetSuspended(true) },
 	} {

@@ -1,0 +1,14 @@
+
+           Claude Code v2.1.357
+ ▐▛███▛█   Haiku 5.5 with medi…
+▝▜██████▀  Claude Ultra
+ ▝▝   ▝▝   /…/users/demo/files
+
+
+
+───────────────────────────────────
+❯ l1
+  l2
+  l3
+───────────────────────────────────
+  Haiku 5.5 medium │ Other │ 0% …

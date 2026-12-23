@@ -317,14 +317,7 @@ func composerFrame(rows []string, width int) (top, bottom int, ok bool) {
 		n := utf8.RuneCountInString(t)
 		return n > 0 && n >= minRunes && strings.Trim(t, "\u2500") == ""
 	}
-	isTopRule := func(row string) bool {
-		if isRule(row) || isScrolledBoxRule(row) {
-			return true
-		}
-		t := strings.TrimSpace(row)
-		m := labelledRule.FindStringSubmatch(t)
-		return m != nil && utf8.RuneCountInString(t) >= minRunes && utf8.RuneCountInString(m[1]) >= utf8.RuneCountInString(t)/2
-	}
+	isTopRule := func(row string) bool { return isComposerTopRule(row, width) }
 	for bottom := len(rows) - 1; bottom >= 2; bottom-- {
 		if !isRule(rows[bottom]) {
 			continue
@@ -342,6 +335,19 @@ func composerFrame(rows []string, width int) (top, bottom int, ok bool) {
 		return top, bottom, true
 	}
 	return 0, 0, false
+}
+
+// isComposerTopRule reports a rule that can open the input box of a pane this
+// wide: dashes, a scrolled box's mark, or a named session's label (composerFrame).
+func isComposerTopRule(row string, width int) bool {
+	minRunes := min(composerRuleMinRunes, width)
+	t := strings.TrimSpace(row)
+	n := utf8.RuneCountInString(t)
+	if n > 0 && n >= minRunes && strings.Trim(t, "\u2500") == "" || isScrolledBoxRule(row) {
+		return true
+	}
+	m := labelledRule.FindStringSubmatch(t)
+	return m != nil && n >= minRunes && utf8.RuneCountInString(m[1]) >= n/2
 }
 
 // answerRowJustAbove reports whether the last non-blank row above row index
