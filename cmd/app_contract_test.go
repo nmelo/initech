@@ -54,6 +54,7 @@ const contractToken = "contract-device-token"
 type contractTUI struct {
 	mu    sync.Mutex
 	panes string
+	typed bool // eng1's changed texts were asked for, after the first ones
 }
 
 func (c *contractTUI) setPanes(p string) { c.mu.Lock(); c.panes = p; c.mu.Unlock() }
@@ -64,6 +65,12 @@ func (c *contractTUI) answer(req tui.IPCRequest) tui.IPCResponse {
 	switch req.Action {
 	case "list":
 		return tui.IPCResponse{OK: true, Data: c.panes}
+	case tui.PaneTextAction:
+		c.typed = req.Mark != ""
+		if c.typed {
+			return tui.IPCResponse{OK: true, Data: `{"mark":"m:2","panes":[{"name":"eng1","strip":["Approve the v2.55 release"],"draft":"ship it af"}]}`}
+		}
+		return tui.IPCResponse{OK: true, Data: `{"mark":"m:1","panes":[{"name":"eng1","strip":[],"draft":null}]}`}
 	case "peek":
 		return tui.IPCResponse{OK: true, Data: "Bash command\n\n  make check-fast\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No"}
 	case "send", "keystroke":
@@ -294,6 +301,26 @@ func TestAppContract_FixturesAreWhatTheServiceWrites(t *testing.T) {
 	got["push-pane"], _ = json.Marshal(appserve.NewPayload("demo", "eng1", "stuck"))
 	got["push-bead"], _ = json.Marshal(appserve.NewBeadPayload("demo", "fx-1"))
 
+	// eng1's strip and unsent text change while a phone is on the feed. A round
+	// can find the one before still asking, so they go on until both were asked.
+	hs := httptest.NewServer(h)
+	defer hs.Close()
+	phone, leave := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(phone, "GET", hs.URL+"/v1/feed", nil)
+	req.Header.Set("Authorization", "Bearer "+contractToken)
+	stream, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for typed := false; !typed; {
+		step.once(srv.RunPaneText)
+		tu.mu.Lock()
+		typed = tu.typed
+		tu.mu.Unlock()
+	}
+	leave()
+	stream.Body.Close()
+
 	// The changes every feed event announces: eng1 stops at a dialog, a bead
 	// enters waiting_on_nelson (and so the blockers list changes), and eng1's
 	// transcript gains a reply.
@@ -311,9 +338,7 @@ func TestAppContract_FixturesAreWhatTheServiceWrites(t *testing.T) {
 	step.once(srv.RunWaiting)
 	step.once(srv.RunTail)
 
-	hs := httptest.NewServer(h)
-	defer hs.Close()
-	events := readFeed(t, hs.URL+"/v1/feed?since=0", []string{"pane_state", "stuck", "waiting_item", "transcript", "blockers"})
+	events := readFeed(t, hs.URL+"/v1/feed?since=0", []string{"pane_state", "stuck", "waiting_item", "transcript", "blockers", "pane_text"})
 	for typ, data := range events {
 		got["feed-"+typ] = data
 	}

@@ -670,3 +670,34 @@ func TestConversationWanted_IsNamedToTheTUI(t *testing.T) {
 		}
 	}
 }
+
+// A TUI that does not know the question is asked once, until its socket is
+// another one; the answer of one that does is passed on whole.
+func TestAppServePaneTexts_AnOlderTUIIsAskedOnce(t *testing.T) {
+	skipWindows(t)
+	dir := shortProjectDir(t)
+	writeBasicConfig(t, dir, "demo")
+	sock := tui.SocketPath(dir, "demo")
+	rig := appserve.Rig{Name: "demo", Root: dir, Socket: sock}
+	b := &appBackend{runner: &iexec.DefaultRunner{}}
+	n := serveFakeTUI(t, sock, tui.IPCResponse{Error: `unknown action "pane_text"`})
+	for range 3 {
+		if _, _, err := b.PaneTexts(rig, ""); !errors.Is(err, appserve.ErrNoPaneText) {
+			t.Fatalf("err %v, want ErrNoPaneText", err)
+		}
+	}
+	if n.Load() != 1 {
+		t.Errorf("an older TUI was asked %d times, want once", n.Load())
+	}
+	if err := os.Remove(sock); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.PaneTexts(rig, ""); err == nil || errors.Is(err, appserve.ErrNoPaneText) {
+		t.Errorf("no TUI: %v", err)
+	}
+	serveFakeTUI(t, sock, tui.IPCResponse{OK: true, Data: `{"mark":"m:1","panes":[{"name":"eng1","strip":["a"],"draft":"x\ny"},{"name":"eng2","strip":null,"draft":null}]}`})
+	next, panes, err := b.PaneTexts(rig, "")
+	if err != nil || next != "m:1" || len(panes) != 2 || (*panes[0].Strip)[0] != "a" || *panes[0].Draft != "x\ny" || panes[1].Strip != nil || panes[1].Draft != nil {
+		t.Errorf("mark %q, panes %+v, %v", next, panes, err)
+	}
+}

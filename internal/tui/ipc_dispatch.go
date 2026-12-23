@@ -180,15 +180,30 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 	if user != nil || model != nil {
 		info.Account = &PaneAccount{User: user, Model: model}
 	}
-	info.Banner = bannerKind(rows, info.ModalLatched)
-	if p != nil && !KeepsClaudeTranscript(info.Engine) && (info.Banner == bannerNone || info.Banner == bannerUnknown) {
+	info.Banner, info.Draft = paneBannerAndDraft(p, rows, width, info.ModalLatched)
+}
+
+// paneBannerAndDraft is a live pane's banner and the text left unsent in its
+// box, from one copy of its screen; p is nil for a pane another process runs.
+// The list and the question for changed texts (pane_text.go) both read here.
+func paneBannerAndDraft(p *Pane, rows []string, width int, latched bool) (banner string, draft *string) {
+	if p != nil && p.agentReader() == grokReader {
+		_, banner = grokStatus(rows, latched)
+		return banner, nil
+	}
+	banner = bannerKind(rows, latched)
+	if p == nil {
+		return banner, nil
+	}
+	if !KeepsClaudeTranscript(p.Engine()) && (banner == bannerNone || banner == bannerUnknown) {
 		if b := agentBanner(p.agentFrameFrom(rows)); b != "" {
-			info.Banner = b
+			banner = b
 		}
 	}
-	if p != nil && info.Banner == bannerNone {
-		info.Draft = p.statusDraft(rows, width)
+	if banner == bannerNone {
+		draft = p.statusDraft(rows, width)
 	}
+	return banner, draft
 }
 
 // beadStaleOf reports pv's stale-bead mark; false for a pane without one.
@@ -306,6 +321,20 @@ func dispatchIPC(h IPCHost, conn net.Conn, req IPCRequest, rawJSON []byte) {
 			response.Fleet = source.FleetSnapshot()
 		}
 		writeIPCResponse(conn, response)
+
+	case PaneTextAction:
+		t, isTUI := h.(*TUI)
+		if !isTUI {
+			writeIPCResponse(conn, IPCResponse{Error: fmt.Sprintf("unknown action %q", req.Action)})
+			return
+		}
+		answer, ok := t.paneTextsSince(req.Mark)
+		if !ok {
+			writeIPCResponse(conn, IPCResponse{Error: "shutting down"})
+			return
+		}
+		data, _ := json.Marshal(answer)
+		writeIPCResponse(conn, IPCResponse{OK: true, Data: string(data)})
 
 	case "dnd":
 		handleIPCDND(h, conn, req)

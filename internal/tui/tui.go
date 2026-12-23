@@ -233,6 +233,8 @@ type TUI struct {
 	codexFiles     codexFiles
 	codexFilesOnce sync.Once
 	codexModels    codexModels
+	// paneTexts answers which strips and unsent texts changed (ini-py2b).
+	paneTexts paneTexts
 	// The waits (ini-agq): each waiting bead's judged wait (main loop), the
 	// lines already sent to super by bead and target (main loop), and the
 	// answers about tags and runs (the poll goroutine's alone).

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -305,6 +306,7 @@ func runAppServe(cmd *cobra.Command, args []string) error {
 	go srv.Run(ctx)
 	go srv.RunProgress(ctx)
 	go srv.RunTail(ctx)
+	go srv.RunPaneText(ctx)
 	go srv.RunWaiting(ctx)
 	go appServePushes(ctx, srv, backend, errw)
 
@@ -458,6 +460,9 @@ type appBackend struct {
 	runner iexec.Runner
 	report func(dir, why string) // told once when a rig folder does not answer or is refused
 
+	textMu   sync.Mutex
+	textOlds map[string]os.FileInfo // by rig root: the socket of a TUI too old for PaneTexts
+
 	readersMu sync.Mutex
 	readers   map[string]*beadcomments.Reader // by rig folder
 
@@ -597,6 +602,7 @@ func (b *appBackend) PanesFor(r appserve.Rig, pane string) ([]appserve.PaneState
 	out := make([]appserve.PaneState, 0, len(panes))
 	for _, pi := range panes {
 		ps := appserve.PaneState{Name: pi.Name, Banner: pi.Banner, SessionFile: transcriptOf(pi, r.Root),
+			Strip: pi.Strip, Draft: pi.Draft,
 			OtherEngine: !tui.KeepsClaudeTranscript(engineOf(pi)), SaidNothing: pi.SessionNone}
 		if s := agentState(pi); s != nil {
 			ps.State = *s
@@ -604,6 +610,46 @@ func (b *appBackend) PanesFor(r appserve.Rig, pane string) ([]appserve.PaneState
 		out = append(out, ps)
 	}
 	return out, nil
+}
+
+// PaneTexts asks the rig's TUI whose strip or unsent text changed since mark. A
+// TUI that does not know the question is asked once: a restarted one, and so
+// perhaps a newer one, has another socket.
+func (b *appBackend) PaneTexts(r appserve.Rig, mark string) (string, []appserve.PaneText, error) {
+	sock, err := os.Stat(r.Socket)
+	if err != nil {
+		return "", nil, err
+	}
+	b.textMu.Lock()
+	old := b.textOlds[r.Root]
+	b.textMu.Unlock()
+	if old != nil && os.SameFile(old, sock) && old.ModTime().Equal(sock.ModTime()) {
+		return "", nil, appserve.ErrNoPaneText
+	}
+	resp, err := ipcCallSocket(r.Socket, tui.IPCRequest{Action: tui.PaneTextAction, Mark: mark})
+	if err != nil {
+		return "", nil, err
+	}
+	if strings.HasPrefix(resp.Error, "unknown action") {
+		b.textMu.Lock()
+		if b.textOlds == nil {
+			b.textOlds = map[string]os.FileInfo{}
+		}
+		b.textOlds[r.Root] = sock
+		b.textMu.Unlock()
+		return "", nil, appserve.ErrNoPaneText
+	}
+	if !resp.OK {
+		return "", nil, fmt.Errorf("%s", resp.Error)
+	}
+	var answer struct {
+		Mark  string              `json:"mark"`
+		Panes []appserve.PaneText `json:"panes"`
+	}
+	if err := json.Unmarshal([]byte(resp.Data), &answer); err != nil {
+		return "", nil, errors.New("the TUI's answer could not be read") // without its words
+	}
+	return answer.Mark, answer.Panes, nil
 }
 
 // Status is initech status --json for the rig, bd read in its root.

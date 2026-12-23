@@ -35,6 +35,11 @@ type PaneState struct {
 	OtherEngine bool
 	// SaidNothing marks such a seat known to hold no conversation yet.
 	SaidNothing bool
+	// Strip and Draft are the pane's list strip and unsent text, nil when they
+	// were not read. The poll compares them only for a TUI too old to say itself
+	// whose changed.
+	Strip *[]string
+	Draft *string
 }
 
 // Backend is what the service reads from initech; cmd implements it over
@@ -52,6 +57,10 @@ type Backend interface {
 	// Status is initech status --json's objects for r, bd's bead answer
 	// included.
 	Status(r Rig) ([]map[string]any, error)
+	// PaneTexts is the panes of r whose strip or unsent text changed since mark,
+	// "" for all of them, and the mark to give next time: one short question to
+	// the TUI. ErrNoPaneText for a TUI that does not know it.
+	PaneTexts(r Rig, mark string) (next string, changed []PaneText, err error)
 	// Screen is the last lines of a pane's screen, as initech peek reads
 	// them.
 	Screen(r Rig, pane string, lines int) ([]string, error)
@@ -119,6 +128,8 @@ type Server struct {
 	waiting   map[string][]WaitingBead // by rig root: the beads in waiting_on_nelson at the last bd read
 	firstPoll chan struct{}            // closed when the first poll has finished
 	nextPoll  chan struct{}            // closed when the poll running or next to run finishes, then replaced
+
+	texts paneTextState // what pane_text events last said
 
 	blockersMu   sync.Mutex
 	lastBlockers []byte                  // the list last compared, as JSON; nil before the first

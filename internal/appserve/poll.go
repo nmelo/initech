@@ -102,6 +102,7 @@ func (s *Server) Poll() {
 			cur[ps.Name] = ps
 		}
 		seen[rg.Root] = cur
+		s.comparePolledTexts(rg, panes)
 		s.mu.Lock()
 		prev, known := s.panes[rg.Root]
 		s.mu.Unlock()
