@@ -38,7 +38,8 @@ final class StubMac: Service, BlockersSource, ProgressSource, @unchecked Sendabl
     private(set) var sentTexts: [String] = []
     func send(rig: String, pane: String, text: String) async throws -> SendResult { sentTexts.append(text); return try await answer() }
     func key(rig: String, pane: String, key: PaneKey) async throws -> SendResult { SendResult(verdict: "delivered", words: "") }
-    func feed() -> AsyncStream<FeedEvent> { events.stream }
+    private(set) var feeds = 0
+    func feed() -> AsyncStream<FeedEvent> { feeds += 1; return events.stream }
     func blockers() async throws -> [RigBlockers] { blockerReads += 1; try up(); return waitingNow }
     func progress() async throws -> [ProgressReport] { try up(); return [] }
 }

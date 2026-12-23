@@ -15,6 +15,57 @@ final class ComingBackTests: XCTestCase {
         return all(window).filter { $0.bounds.height > 200 && $0.contentSize.height > 1500 }.max { $0.contentSize.height < $1.contentSize.height }
     }
 
+    /// shown puts the app in a window, as the unlock does.
+    private func shown(_ home: HomeModel, _ inbox: PushInbox, _ place: Place) throws -> (UIWindow, UIHostingController<AnyView>) {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: AnyView(MainView(
+            home: home, push: PushRegistrar(asking: FakeAsking(.denied), memory: MemoryTokens()) { _ in }, inbox: inbox, place: place) {}
+            .environment(\.scenePhase, .active)))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        return (window, host)
+    }
+
+    /// The first look after the unlock could not read his rig: he stays in the
+    /// pane he was in, and nothing says it stopped. Read and gone, it does.
+    func testAKeptPane_StaysOpen_WhenItsRigCouldNotBeRead() async throws {
+        for unread in [true, false] {
+            let mac = StubMac(), place = Place(), inbox = PushInbox()
+            var rig = Fx.rig("rig-a", [])
+            rig.error = unread ? "initech status: context deadline exceeded" : nil
+            mac.rigsNow = [rig]
+            mac.pages = [Conversation(session: "s", messages: [Fx.msg("m1", .agent, "hi")], startReached: true, before: 0)]
+            place.opened(ref)
+            let home = HomeModel(service: mac)
+            let (window, _) = try shown(home, inbox, place)
+            defer { window.isHidden = true }
+            try await waitForMain { mac.feeds > 0 && (unread || inbox.notice != nil) }
+            for _ in 0..<50 { await Task.yield() }
+            XCTAssertEqual(home.selection, unread ? ref : nil)
+            XCTAssertEqual(inbox.notice, unread ? nil : "eng1 is no longer running in rig-a.")
+        }
+    }
+
+    /// The app locks while the first read is still out: the view is gone, so it
+    /// opens no feed behind the lock and leaves a tapped push for the next one.
+    func testALockDuringTheFirstRead_OpensNoFeed_AndKeepsATappedPush() async throws {
+        let mac = StubMac(), inbox = PushInbox()
+        mac.rigsNow = [Fx.rig("rig-a", [Fx.agent("eng1", state: "idle", beads: nil, context: 5)])]
+        mac.holdStatus = true
+        inbox.tap(.pane(ref))
+        let (window, host) = try shown(HomeModel(service: mac), inbox, Place())
+        defer { window.isHidden = true }
+        try await waitForMain { mac.statusReads == 1 }
+        host.rootView = AnyView(Color.black) // the lock
+        for _ in 0..<50 { await Task.yield() }
+        window.layoutIfNeeded()
+        mac.letGo()
+        for _ in 0..<500 { await Task.yield() }
+        XCTAssertEqual(mac.feeds, 0, "a feed runs behind the lock")
+        XCTAssertEqual(inbox.tapped, .pane(ref), "the locked app used up the push he tapped")
+    }
+
     /// A half-typed message comes back in a line of its own height. Filled before
     /// the screen has its width, the field measured itself for a narrow one and
     /// stood four lines tall over one line of text.
