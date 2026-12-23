@@ -56,6 +56,7 @@ func TestOpen_OnlyAConversationByItsPlaceAndName(t *testing.T) {
 		"every prompt":         put(t, filepath.Join(Dir(), "history.jsonl")),
 		"the database":         put(t, filepath.Join(Dir(), "conversations", idA+".db")),
 		"the shortened one":    put(t, filepath.Join(logs, "transcript.jsonl")),
+		"a copy beside it":     put(t, filepath.Join(logs, "transcript_full.jsonl.bak")),
 		"a piece":              put(t, filepath.Join(logs, "chunks", "transcript_full", "00000000.jsonl")),
 		"another id":           put(t, Path("notes")),
 		"an id not agy's":      put(t, Path("01a2a32f-0000-7000-8000-00000000000a")),

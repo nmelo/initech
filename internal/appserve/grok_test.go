@@ -310,6 +310,11 @@ func TestGrok_TheFeedSendsEachMessageOnce(t *testing.T) {
 	appendLine(t, later, strings.TrimSpace(undated(gkSays(at(91), "user", "new, and does not say when"))))
 	r.s.tailOnce()
 	r.want("the first", "Bash: make", "in the fork", "in the next", "new, and does not say when")
+	for _, e := range eventsOf(r.s, 0, "transcript") {
+		if m := e.Data.(TranscriptEvent).Message; m.At.IsZero() {
+			t.Errorf("%q reaches the phone without a time", m.Text)
+		}
+	}
 }
 
 // A line that does not say when it was said takes its neighbour's time on a

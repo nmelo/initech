@@ -239,7 +239,8 @@ func TestCodexMenu_AUsersTurnIsNoBoxOverAnApproval(t *testing.T) {
 
 // In a tile that shows only part of a menu, what is there of its paint counts.
 func TestCodexMenu_InALowTile(t *testing.T) {
-	menu := strings.Split(menuOf(80, 2, "Hooks need review", "enter confirm · esc skip", overlayPick, "1. Review hooks", "2. Trust all and continue", "3. Go on"), "\n")
+	// No name, no known words: the paint alone tells.
+	menu := strings.Split(menuOf(80, 2, "Paint the shed?", "words of another Codex", overlayPick, "1. Paint it green", "2. Paint it red", "3. Leave it"), "\n")
 	for name, rows := range map[string][]string{
 		"from the cursor on":  menu[4:],
 		"down to the cursor":  menu[1:5],
@@ -251,6 +252,42 @@ func TestCodexMenu_InALowTile(t *testing.T) {
 		codexDraws(p, strings.Join(rows, "\n"))
 		if state, _, draft, _ := codexSays(t, p); state != StateWaitingInput || draft != "none" {
 			t.Errorf("%s: state %v, draft %q", name, state, draft)
+		}
+	}
+}
+
+// A box right under a turn has another fill above it, and that alone makes no
+// menu of it: with the status under it, and in a tile that ends there.
+func TestCodexMenu_ABoxRightUnderATurnIsNone(t *testing.T) {
+	turn, box := cellRow(0, 80, "", turnFill, "› Mend the fence"), cellRow(0, 80, "", overlayFill, "› half a thought")
+	p := codexShowing(t, 80, strings.Join([]string{turn, box, "  main · 3% used", "  ? for shortcuts"}, "\n"))
+	if state, banner, draft, _ := codexSays(t, p); state != StateIdle || banner != bannerNone || draft != "half a thought" {
+		t.Errorf("state %v, banner %q, draft %q", state, banner, draft)
+	}
+	low := newEmuPane("eng1", 80, 2)
+	defer low.emu.Close()
+	low.agentType = config.AgentTypeCodex
+	codexDraws(low, turn+"\n"+box)
+	if f := low.readAgentFrame(); f.dialog {
+		t.Errorf("in a tile of two rows it is a dialog: %+v", f)
+	}
+}
+
+// A key row is whole rows from their start, wrapped or not. A sentence that ends
+// with its words is none.
+func TestCodexMenu_TheKeyRowIsWhole(t *testing.T) {
+	const keys = "enter confirm · esc skip"
+	for text, want := range map[string]bool{
+		"  3. Go on\n\n  " + keys:                     true,
+		"  3. Go on\n\n  enter confirm ·\n  esc skip": true,
+		"  3. Go on\n  " + keys:                       true,
+		"  3. Go on\n\n  then " + keys:                false,
+		"  3. Go on\n\n  " + keys + " it":             false,
+		"  " + keys + "\n\n  main":                    false,
+		"":                                            false,
+	} {
+		if got := codexEndsWith(strings.Split(text, "\n"), keys); got != want {
+			t.Errorf("%q: %v", text, got)
 		}
 	}
 }
@@ -323,6 +360,36 @@ func TestCodexMenu_TheWaitFollowsTheReader(t *testing.T) {
 		codexDraws(p, s.screen)
 		if state, _, _, _ := codexSays(t, p); state != s.state {
 			t.Errorf("%s: %v, want %v", s.name, state, s.state)
+		}
+	}
+}
+
+// The words of a screen the reader cannot tell count after two seconds on end, and
+// a look that reads the box starts them anew.
+func TestCodexMenu_TheWordsWaitTwoSeconds(t *testing.T) {
+	orig, at := paneClock, time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	t.Cleanup(func() { paneClock = orig })
+	paneClock = func() time.Time { return at }
+	unknown, box := strings.Join(codexTrustDialog, "\n"), codexOver()
+	p := codexShowing(t, 80, box)
+	for i, s := range []struct {
+		later  time.Duration
+		screen string
+		want   bool
+	}{
+		{0, unknown, false},
+		{codexUnreadAfter - time.Millisecond, unknown, false},
+		{time.Millisecond, box, false},
+		{time.Second, unknown, false},
+		{codexUnreadAfter - time.Millisecond, unknown, false},
+		{time.Millisecond, unknown, true},
+		{time.Millisecond, box, false},
+	} {
+		at = at.Add(s.later)
+		codexDraws(p, s.screen)
+		p.refreshTier2WaitingState()
+		if got, _, _ := p.WaitingInput(); got != s.want {
+			t.Errorf("look %d: waiting %v, want %v", i+1, got, s.want)
 		}
 	}
 }

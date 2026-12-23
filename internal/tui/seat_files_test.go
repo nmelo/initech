@@ -365,6 +365,8 @@ func TestCodexModels_TheLastTurnsModel(t *testing.T) {
 	want("one turn", "gpt-a")
 	add(long)
 	want("a long answer", "gpt-a")
+	add(`{"type":"response_item","payload":{"model":"no","name":"turn_context"}}` + "\n")
+	want("a line that only speaks of a turn", "gpt-a")
 	add(turn("gpt-b") + long + long)
 	want("another model, two long answers on", "gpt-b")
 	add(turn("gpt-c")[:30])
@@ -536,7 +538,7 @@ func TestSeatFiles_TheLockAnAgyHoldsNamesItsConversation(t *testing.T) {
 	step := func(model string) string {
 		return `{"step_index":1,"type":"PLANNER_RESPONSE","model":"` + model + `","content":"hi"}` + "\n"
 	}
-	mine := put(agylog.Path(id(1)), step("gemini-a")+`{"step_index":2,"type":"USER_INPUT","model":"no","content":"\"PLANNER_RESPONSE\""}`+"\n")
+	mine := put(agylog.Path(id(1)), step("gemini-a")+`{"step_index":2,"type":"USER_INPUT","model":"no","name":"PLANNER_RESPONSE"}`+"\n")
 	put(agylog.Path(id(2)), step("gemini-b"))
 	database := put(filepath.Join(agylog.Dir(), "conversations", id(2)+".db"), "")
 	away := put(filepath.Join(h.dir, "own-home", "presence", id(2)+".lock"), "")

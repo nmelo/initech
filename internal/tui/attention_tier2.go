@@ -139,13 +139,13 @@ const codexUnreadAfter = 2 * time.Second
 // for the operator is open. A quoted question has the words of a real one, and
 // agents here quote such screens; the reader tells them apart by how Codex paints
 // them. When it cannot, known is false, and open says that the words may decide:
-// not in a frame that is only half drawn or cut by a narrow pane, and not before
-// the screen was unreadable for codexUnreadAfter.
+// not on a working seat whose timer a narrow pane cuts, and not before the screen
+// was unreadable for codexUnreadAfter, which outlasts a half drawn frame.
 func (p *Pane) codexDialogNow(rows []string, now time.Time) (known, open bool) {
 	f := p.agentFrameFrom(rows)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if f.dialog || f.box || f.codexCut || f.overlay {
+	if f.dialog || f.box || f.codexCut {
 		p.codexUnreadSince = time.Time{}
 		return f.dialog || f.box, f.dialog && f.dialogName != codexShortcuts
 	}

@@ -161,10 +161,13 @@ func TestAgy_AResultGoesToItsTool(t *testing.T) {
 		"in order":         {agResult(3, 2, "DONE", "1st") + agResult(3, 3, "DONE", "2nd"), "\n\n1st", "\n\n2nd"},
 		"the second first": {agResult(3, 3, "DONE", "2nd") + agResult(3, 2, "DONE", "1st"), "\n\n1st", "\n\n2nd"},
 		"one still runs":   {agResult(3, 3, "DONE", "2nd"), "", "\n\n2nd"},
-		"stopped":          {agResult(3, 2, "CANCELED", "Step was canceled") + agResult(3, 3, "DONE", "2nd"), "\n\ncut off", "\n\n2nd"},
-		"refused":          {agLine(3, 2, "GENERIC", map[string]any{"status": "ERROR", "error": "denied", "content": "Created At: x\nlong words: denied"}), "\n\ndenied", ""},
-		"notes in between": {agLine(3, 9, "SYSTEM_MESSAGE", nil) + agResult(3, 2, "DONE", "1st"), "\n\n1st", ""},
-		"behind a message": {agUser(3, 4, "on") + agSays(4, 5, "yes") + agResult(5, 2, "DONE", "late"), "\n\nlate", ""},
+		// The first waits for an approval while the second runs, and so begins
+		// later.
+		"the first begins later": {agResult(3, 3, "DONE", "2nd") + agResult(9, 2, "DONE", "1st"), "\n\n1st", "\n\n2nd"},
+		"stopped":                {agResult(3, 2, "CANCELED", "Step was canceled") + agResult(3, 3, "DONE", "2nd"), "\n\ncut off", "\n\n2nd"},
+		"refused":                {agLine(3, 2, "GENERIC", map[string]any{"status": "ERROR", "error": "denied", "content": "Created At: x\nlong words: denied"}), "\n\ndenied", ""},
+		"notes in between":       {agLine(3, 9, "SYSTEM_MESSAGE", nil) + agResult(3, 2, "DONE", "1st"), "\n\n1st", ""},
+		"behind a message":       {agUser(3, 4, "on") + agSays(4, 5, "yes") + agResult(5, 2, "DONE", "late"), "\n\nlate", ""},
 	} {
 		path := c.putAgy(1, ask+w.after)
 		for where, before := range map[string]int64{"in one page": 0, "after the page": int64(len(ask))} {
@@ -230,10 +233,11 @@ func TestAgy_WhatIsNotShown(t *testing.T) {
 		agLine(3, 2, "CHECKPOINT", map[string]any{"content": "x"})+agSays(4, 3, " ")+agSays(5, 4, "done\n\n▶ your call")+
 		"not json\n"+agLine(6, 5, "A_NEW_TYPE", nil)+agUser(7, 6, "a </USER_REQUEST> b")+agUser(8, 7, " ")+
 		agLine(9, 8, "USER_INPUT", map[string]any{"source": "USER_EXPLICIT", "content": "without marks"})+
-		agLine(10, 9, "PLANNER_RESPONSE", map[string]any{"tool_calls": []any{map[string]any{"name": "a_new_tool", "args": map[string]any{"Path": "x.go"}}}})+
-		`{"step_index":10,"half`), 0, 50)
-	if got := texts(pg); got != "hello | done | a </USER_REQUEST> b | without marks | a_new_tool: x.go" || pg.Skipped != 2 {
-		t.Errorf("%q with %d skipped, want 2", got, pg.Skipped)
+		agLine(9, 9, "USER_INPUT", map[string]any{"source": "SYSTEM", "content": "from nobody"})+
+		agLine(10, 10, "PLANNER_RESPONSE", map[string]any{"tool_calls": []any{map[string]any{"name": "a_new_tool", "args": map[string]any{"Path": "x.go"}}}})+
+		`{"step_index":11,"half`), 0, 50)
+	if got := texts(pg); got != "hello | done | a </USER_REQUEST> b | without marks | a_new_tool: x.go" || pg.Skipped != 3 {
+		t.Errorf("%q with %d skipped, want 3", got, pg.Skipped)
 	}
 	if m := pg.Messages[0]; m.Kind != KindMessage || m.From != "eng1" {
 		t.Errorf("another agent's message reads as %s from %q", m.Kind, m.From)
@@ -258,6 +262,12 @@ func TestAgy_TheFeedSendsEachMessageOnce(t *testing.T) {
 		r.s.tailOnce()
 	}
 	r.want("the first", "Bash: make", "again", "again")
+	// An event and the page name a message alike, and no other conversation's.
+	pg := c.page(path, 0, 50)
+	last := eventsOf(r.s, 0, "transcript")[3].Data.(TranscriptEvent).Message.ID
+	if want := pg.Messages[len(pg.Messages)-1].ID; last != want || !strings.HasPrefix(want, agID(1)+"-") {
+		t.Errorf("the feed names it %q, the page %q", last, want)
+	}
 	first, second := &agyLines{session: "s"}, &agyLines{session: "s"}
 	first.line([]byte(agUser(33, 3, "again")))
 	second.line([]byte(agUser(35, 3, "again")))
