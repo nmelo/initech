@@ -142,7 +142,7 @@ func unsentText(p *Pane, d paneDrawn) (draft *string, ok bool) {
 		return nil, true
 	}
 	var f paneFrame
-	if !p.withScreen(func(e *vt.Emulator) { f = copyPaneFrame(e) }) {
+	if !p.withScreen(func(e *vt.Emulator) { f = copyPaneFrame(p, e) }) {
 		return nil, false
 	}
 	_, draft = paneBannerAndDraft(p, f, d.latched)

@@ -164,9 +164,16 @@ func (p *Pane) surfaceHeldMail(msgs []QueuedMessage, why string, now time.Time) 
 		}
 		LogInfo("inject", "held message NOT DELIVERED", "pane", p.name, "reason", why,
 			"waited", waited, "text", preview)
+		from, toSender := givenUpSender(m.From), fmt.Sprintf("your message to %s%s was not delivered, nothing was typed: %s", p.name, receiptLine(m.Receipt), why)
+		if len(m.WatchIDs) > 0 {
+			toSender = "" // the watch tells of its own line, from the receipt
+		}
 		p.reportEvent(AgentEvent{
 			Type: EventAgentStalled,
 			Pane: p.name,
+			// The sender was told that it goes in: he hears that it did not.
+			From:     from,
+			ToSender: toSender,
 			Detail: undeliveredSubmitPrefix + "held " + waited.String() + ", " + why +
 				"), re-send it: " + preview,
 			Time: now,
@@ -267,4 +274,19 @@ func later(a, b time.Time) time.Time {
 		return a
 	}
 	return b
+}
+
+// givenUpSender names the sender for the line about mail that is given up. The
+// app, a terminal and a sender with no name have no pane to tell: under a name
+// that is no pane's the line goes to super, who is the one to act.
+func givenUpSender(from string) string {
+	switch from {
+	case operatorSender:
+		return "the operator"
+	case outsideSender:
+		return "a sender outside the rig"
+	case "":
+		return "an unnamed sender"
+	}
+	return from
 }

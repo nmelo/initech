@@ -307,6 +307,8 @@ type Pane struct {
 	untakenText           string            // Exact message left unsubmitted on this pane. Guarded by sendMu.
 	untakenOperatorKey    uint64            // Last operator input at the start of that send. Guarded by sendMu.
 	outputPending         atomic.Bool       // PTY bytes read but not yet applied to the emulator.
+	cursorHidden          atomic.Bool       // The child hid the terminal cursor (watchCursor).
+	overlay               codexOverlayState // A Codex question over its input box, as last read. Guarded by mu.
 	closingOnce           sync.Once         // Makes closingCh.
 	closedOnce            sync.Once         // Closes closingCh once.
 	closingCh             chan struct{}     // Closed when the pane starts closing; use closingC.
@@ -670,6 +672,7 @@ func NewPane(cfg PaneConfig, rows, cols int) (*Pane, error) {
 		attn:             &attentionSignal{},
 	}
 
+	p.watchCursor() // before Start, like the handler below
 	// Wire tier-1 attention detection (ini-2x8.2) BEFORE Start() spins up
 	// readLoop. Registering an OSC handler mutates the emulator's handler map,
 	// which Write reads -- doing it on a pane that is already reading is a data
@@ -1738,6 +1741,9 @@ func (p *Pane) isCodexReadyForSend() bool {
 		// opens for it and every direct send would wait out codexReadyTimeout
 		// (ini-lnnk). The screen signature IS the ready check: composer at
 		// rest, no Working line, no startup screen.
+		if p.codexQuestionOpen() {
+			return false // the box below a question reads free, and is not
+		}
 		p.renderMu.Lock()
 		rows := emuRowsBlocking(p.emu)
 		p.renderMu.Unlock()
