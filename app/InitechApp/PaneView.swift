@@ -29,6 +29,8 @@ struct PaneView: View {
     /// sending says the next message of his is one he just sent from here: only
     /// that one takes him to the end.
     @State private var sending = false
+    /// settling is the last look at the end once a change is over (EndKeeper.owes).
+    @State private var settling: Task<Void, Never>?
     /// frames is where the rows stand on screen.
     @State private var frames = RowFrames()
     /// returning is where he was reading when the app locked, until the view is back there.
@@ -165,6 +167,13 @@ struct PaneView: View {
                     if now.room > 0 { frames.room = now.room }
                     let pull = keeper.changed(from: old, to: now)
                     if pull, !going { proxy.scrollTo(Self.end, anchor: .bottom) }
+                    if keeper.owes(from: old, to: now) {
+                        settling?.cancel()
+                        settling = Task {
+                            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                            if keeper.atEnd, !going { proxy.scrollTo(Self.end, anchor: .bottom) }
+                        }
+                    }
                     if keeper.atEnd, let last = rows.last?.id { follow.sawBottom(last) } else { follow.leftBottom() }
                     keepPlace()
                 }

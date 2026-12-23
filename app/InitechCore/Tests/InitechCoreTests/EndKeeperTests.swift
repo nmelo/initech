@@ -38,6 +38,20 @@ final class EndKeeperTests: XCTestCase {
         XCTAssertFalse(keeper.changed(from: shapes[1], to: shapes[2]))
     }
 
+    /// The keyboard comes up in steps, and a view sent to the end on the way can
+    /// stop short of it. Once all is quiet it is owed one more look; a finger's
+    /// own scroll owes nothing, nor does anything while he reads higher up.
+    func testAfterTheRoomChanged_TheEndIsOwedOneMoreLook() {
+        var keeper = EndKeeper()
+        let less = Shape(room: 250, content: 640, offset: 240)
+        _ = keeper.changed(from: Shape(room: 600, content: 640, offset: 40), to: less)
+        XCTAssertTrue(keeper.owes(from: Shape(room: 600, content: 640, offset: 40), to: less))
+        XCTAssertTrue(keeper.owes(from: less, to: Shape(room: 250, content: 700, offset: 240)), "an entry came in")
+        XCTAssertFalse(keeper.owes(from: less, to: Shape(room: 250, content: 640, offset: 250)), "only the view moved")
+        keeper.leaves()
+        XCTAssertFalse(keeper.owes(from: Shape(room: 600, content: 640, offset: 0), to: less), "he reads higher up")
+    }
+
     func testScrolledUp_NothingMovesHim() {
         var keeper = EndKeeper()
         let up = Shape(room: 600, content: 2000, offset: 1300)
