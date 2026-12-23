@@ -46,6 +46,28 @@ final class SendTests: XCTestCase {
         } }
     }
 
+    /// He leaves the pane while a send is on its way and comes back: the Mac's
+    /// answer reaches the model that sent, and the one on screen says it too.
+    func testAnAnswerThatComesAfterHeIsBack_IsShown() async throws {
+        for r in [SendResult(verdict: "held", words: "it waits for the dialog"), SendResult(verdict: "unconfirmed", words: "not confirmed"),
+                  SendResult(verdict: "delivered", words: "")] {
+            let mac = StubMac(), box = Outbox()
+            mac.pages = page([entry("m1", .agent, "hi")])
+            let gate = AsyncStream<Void>.makeStream()
+            mac.answer = { for await _ in gate.stream { break }; return r }
+            let old = await opened(mac, box)
+            let sending = Task { await old.send("carry on") }
+            for _ in 0..<2000 where mac.sentTexts.isEmpty { await Task.yield() }
+            let new = await opened(mac, box)
+            gate.continuation.yield()
+            await sending.value
+            XCTAssertEqual(new.verdict(of: try XCTUnwrap(new.messages.last).id), r, "\(r.verdict): nothing says what the Mac answered")
+            new.apply(.transcript(rig: "rig-a", pane: "eng1", message: entry("m2", .nelson, "carry on")))
+            XCTAssertEqual(new.messages.map(\.id), ["m1", "m2"])
+            XCTAssertEqual(new.verdict(of: "m2"), r, "\(r.verdict): lost as the entry came")
+        }
+    }
+
     /// The conversation was replaced while the feed was down: what was held is of the old one.
     func testAConversationReplacedMeanwhile_LeavesNothingOfTheOldOne() async {
         let mac = StubMac()

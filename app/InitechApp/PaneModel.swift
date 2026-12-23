@@ -58,6 +58,13 @@ final class PaneModel: ObservableObject {
         }
     }
 
+    /// verdict is what the Mac answered for a message, also when the answer came
+    /// to another model of this pane, whose send he left on its way.
+    func verdict(of id: String) -> SendResult? {
+        if case .answered(let r)? = sent(id)?.state { return verdicts[id] ?? r }
+        return verdicts[id]
+    }
+
     private static func shown(_ t: SentText) -> Message {
         Message(id: t.id, at: nil, kind: .nelson, text: t.text, footer: nil, tool: nil)
     }
@@ -260,7 +267,7 @@ final class PaneModel: ObservableObject {
     private func dropSentCopy(_ text: SentText, became m: Message) {
         let verdict = verdicts.removeValue(forKey: text.id)
         switch text.state {
-        case .answered: verdicts[m.id] = verdict
+        case .answered(let r): verdicts[m.id] = verdict ?? r
         case .lost, .unknown, .unsure: verdicts[m.id] = SendResult(verdict: "delivered", words: "")
         case .going, .notIn: break
         }

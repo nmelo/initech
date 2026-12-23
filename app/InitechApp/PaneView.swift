@@ -129,7 +129,7 @@ struct PaneView: View {
                             Group {
                                 switch row.kind {
                                 case .message(let m):
-                                    MessageView(message: m, verdict: model.verdicts[m.id], sent: model.sent(m.id),
+                                    MessageView(message: m, verdict: model.verdict(of: m.id), sent: model.sent(m.id),
                                                 again: { sending = true; Task { await model.sendAgain(m.id) } },
                                                 remove: { model.remove(m.id) })
                                 case .tools(let run): ToolRunView(tools: run)
