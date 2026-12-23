@@ -608,3 +608,32 @@ func TestBoxText_UrgentIsNotHeldBehindMailInDoNotDisturb(t *testing.T) {
 		}
 	})
 }
+
+// SEEN on a real seat: the same words to a sleeping Claude and again while it
+// woke went in twice. The wake holds them in its hand, not on the queue.
+func TestClaudeBox_TheWordsThatWokeItAreNotTypedTwice(t *testing.T) {
+	claudeSeat(t, func(t *testing.T, s *boxSeat) {
+		m := newMessage(boxNote, "eng1", true)
+		s.p.beginSend(m)
+		s.p.endSend(m, SendVerdict{Outcome: DeliveryHeld, Receipt: m.Receipt})
+		woke := []QueuedMessage{waitingFrom(m, time.Now())}
+		s.p.typeInHand(woke)
+		again, joined := s.p.queueNew(boxNote, true, sendOrigin{From: "eng1"}, func(o sendOrigin) SendVerdict {
+			return s.p.holdWhileStarting(boxNote, true, o)
+		})
+		if !joined || again.Receipt != m.Receipt {
+			t.Errorf("while it starts: joined %v, %+v", joined, again)
+		}
+		if v := s.resend(boxNote, "eng1", true, false); v.Receipt != m.Receipt {
+			t.Errorf("a direct send: %+v", v)
+		}
+		if other := s.resend(boxNote, "eng2", true, false); other.Receipt == m.Receipt || s.p.QueueLen() != 1 {
+			t.Errorf("another sender's same words: %+v, %d waiting", other, s.p.QueueLen())
+		}
+		newTestTUI(s.p).typeWakeMail(s.p, woke)
+		s.ticks(time.Minute)
+		if s.got(boxNote) != 2 {
+			t.Fatalf("the agent has it %d times, want eng1's once and eng2's once", s.got(boxNote))
+		}
+	})
+}

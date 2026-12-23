@@ -110,6 +110,26 @@ func (p *Pane) joinWaiting(text string, o *sendOrigin) (v SendVerdict, joined bo
 			at = i
 		}
 	}
+	if at < 0 {
+		// A drain or a wake has taken his newest off the queue to type it.
+		var hand []QueuedMessage
+		for _, m := range []*QueuedMessage{p.redelivering, p.heldTyping} {
+			if m != nil {
+				hand = append(hand, *m)
+			}
+		}
+		hand = append(hand, p.heldInHand...)
+		for i, m := range slices.Backward(hand) {
+			if m.From != o.From || len(m.WatchIDs) > 0 {
+				continue
+			}
+			if m.Text != text || (newest != nil && newest.Text != text) {
+				break
+			}
+			p.mu.Unlock()
+			return p.waitsOnce(m, i), true, nil
+		}
+	}
 	if at < 0 || p.messageQueue[at].Text != text || (newest != nil && newest.Text != text) {
 		p.mu.Unlock()
 		return SendVerdict{}, false, nil
@@ -124,8 +144,13 @@ func (p *Pane) joinWaiting(text string, o *sendOrigin) (v SendVerdict, joined bo
 		return SendVerdict{}, false, &m
 	}
 	p.mu.Unlock()
+	return p.waitsOnce(m, at), true, nil
+}
+
+// waitsOnce answers a resend of m, which waits behind ahead others.
+func (p *Pane) waitsOnce(m QueuedMessage, ahead int) SendVerdict {
 	return SendVerdict{Outcome: DeliveryHeld, Receipt: m.Receipt,
-		Reason: fmt.Sprintf("held for %s: the same message already waits, %d ahead, and goes in once. You hear only if it fails; do not send it again (receipt %s)", p.name, at, m.Receipt)}, true, nil
+		Reason: fmt.Sprintf("held for %s: the same message already waits, %d ahead, and goes in once. You hear only if it fails; do not send it again (receipt %s)", p.name, ahead, m.Receipt)}
 }
 
 // putBack returns a waiting message to its place in the queue.
