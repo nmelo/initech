@@ -77,14 +77,19 @@ func (b *boxText) turnShown(p *Pane, f agentFrame) bool {
 // box in a way initech does not know would otherwise take one message in five
 // minutes. The record stays: its sender still hears of it, and a box that shows
 // up again stops the mail behind it. With no Enter out the text does stand in
-// the box, and the mail waits.
+// the box, and the mail waits. It also waits in the first minute of a pane: a
+// waking Claude ignores the Enter and draws the text only later, and a second
+// message in the record's place would leave the first one there for good.
 func (p *Pane) noteBlind(b *boxText, f agentFrame, now time.Time) {
-	if b.claude == nil || b.left {
-		return
+	if b.claude == nil || b.left || f.screen == nil {
+		return // a look that failed says nothing about the box
 	}
+	p.mu.Lock()
+	started := p.startedAt
+	p.mu.Unlock()
 	if f.box || f.dialog || p.dialogLatched() || p.inputWedged() {
 		b.boxAt, b.blind = now, false
-	} else if b.enters > 0 && now.Sub(later(b.lastEnter, b.boxAt)) >= boxEnterGap {
+	} else if b.enters > 0 && now.Sub(later(b.lastEnter, b.boxAt)) >= boxEnterGap && now.Sub(started) >= startupGateWindow {
 		b.blind = true
 	}
 	p.boxWaits.Store(!b.blind)

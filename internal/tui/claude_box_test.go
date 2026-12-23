@@ -211,6 +211,7 @@ func TestClaudeBox_TheSameWordsAtADialogWaitOnce(t *testing.T) {
 func TestClaudeBox_ABoxInAnUnknownShapeDoesNotStopTheMail(t *testing.T) {
 	claudeSeat(t, func(t *testing.T, s *boxSeat) {
 		s.set(func() { s.odd = true })
+		s.startedAgo(time.Hour) // in its first minute the mail waits
 		all := []string{boxNote, "Then feed the hens again", "Last, lock the garden gate"}
 		for _, text := range all {
 			if v := s.send(text); v.Outcome != DeliveryHeld {
@@ -327,6 +328,50 @@ func TestClaudeBox_APersonsPasteNeverWaits(t *testing.T) {
 		s.p.SendOperatorText("a person's own paste", false)
 		if all, _, _ := s.f.stream(); !strings.Contains(all, "a person's own paste") || s.p.QueueLen() != 1 {
 			t.Fatalf("the paste was not typed, %d waiting", s.p.QueueLen())
+		}
+	})
+}
+
+func (s *boxSeat) startedAgo(d time.Duration) {
+	s.p.mu.Lock()
+	defer s.p.mu.Unlock()
+	s.p.startedAt, s.p.startupSettled = time.Now().Add(-d), true
+}
+
+// SEEN LIVE: a waking Claude shows no box, ignores the blind Enter and draws
+// the text later. Nothing may take the first message's place meanwhile.
+func TestClaudeBox_AWakingClaudeKeepsItsFirstMessage(t *testing.T) {
+	claudeSeat(t, func(t *testing.T, s *boxSeat) {
+		s.startedAgo(10 * time.Second)
+		s.set(func() { s.odd, s.ignores = true, 1 })
+		s.send(boxNote)
+		s.send("Then feed the hens again")
+		s.ticks(20 * time.Second)
+		if n := s.p.QueueLen(); n != 1 {
+			t.Fatalf("%d waiting with no box drawn yet, want 1", n)
+		}
+		s.set(func() { s.odd = false })
+		s.ticks(time.Minute)
+		if got := s.sent(); got != boxNote+"|Then feed the hens again" {
+			t.Fatalf("the agent got %q", got)
+		}
+	})
+}
+
+// A screen that cannot be read is no screen without a box.
+func TestClaudeBox_ALockedScreenLetsNoMailPass(t *testing.T) {
+	claudeSeat(t, func(t *testing.T, s *boxSeat) {
+		s.startedAgo(time.Hour)
+		s.set(func() { s.ignores = 99 })
+		s.send(boxNote)
+		s.p.emu.Lock()
+		for range 12 {
+			time.Sleep(time.Second)
+			s.p.tendBoxText()
+		}
+		s.p.emu.Unlock()
+		if !s.p.boxWaits.Load() {
+			t.Fatal("ten seconds without a reading let the mail pass a text that stands in the box")
 		}
 	})
 }
