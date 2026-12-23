@@ -49,21 +49,40 @@ final class SentTextTests: XCTestCase {
 
     // MARK: the line after Send
 
-    func testTheTextTheKeyboardPutsBack_IsDropped() {
-        var line = SentLine()
-        line.sending("move it to teh")
-        for back in ["move it to teh", "move it to the", "move it to the "] { XCTAssertTrue(line.cameBack(back), back) }
-        line.sending("teh")
-        XCTAssertTrue(line.cameBack("the"))
-        line.sending("k")
-        XCTAssertTrue(line.cameBack("k"))
+    private func line(_ sent: String) -> SentLine { var l = SentLine(); l.sending(sent); return l }
+
+    func testTheTextTheKeyboardOrDictationPutsBack_IsTakenOut() {
+        for (sent, back) in [("move it to teh", "move it to teh"), ("move it to teh", "move it to the"), ("move it to teh", "Move it to the. "),
+                             ("teh", "the"), ("and label it", "And label it.")] {
+            var l = line(sent)
+            _ = l.left(in: "", from: sent)
+            XCTAssertEqual(l.left(in: back, from: ""), "", back)
+        }
+        // The correction lands before the line was drawn empty: from the sent text to its correction.
+        var l = line("move it to teh")
+        XCTAssertEqual(l.left(in: "move it to the", from: "move it to teh"), "")
+    }
+
+    func testWhatHeSaysAfterSend_IsKeptWithoutTheSentText() {
+        var l = line("move it")
+        _ = l.left(in: "", from: "move it")
+        XCTAssertEqual(l.left(in: "Move it to bay three", from: ""), "to bay three")
     }
 
     func testWhatHeTypesNext_Stays() {
-        var line = SentLine()
-        line.sending("move it to teh")
-        for next in ["", "a", "an", "and one more thing for bay two"] { XCTAssertFalse(line.cameBack(next), next) }
-        line.settled()
-        XCTAssertFalse(line.cameBack("move it to the"), "later, the same words are his")
+        for sent in ["move it to teh", "yes", "no", "no and", "go on"] {
+            var old = "", l = line(sent)
+            _ = l.left(in: "", from: sent)
+            for c in "no, and one more thing for bay two" {
+                let new = old + String(c)
+                XCTAssertNil(l.left(in: new, from: old), "\(sent) then \(new)")
+                old = new
+            }
+        }
+        var l = line("yes")
+        XCTAssertNil(l.left(in: "yep do it", from: ""), "pasted or spoken, another text")
+        l.sending("move it to teh")
+        l.settled()
+        XCTAssertNil(l.left(in: "move it to the", from: ""), "later, the same words are his")
     }
 }

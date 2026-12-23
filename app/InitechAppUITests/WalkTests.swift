@@ -80,7 +80,7 @@ final class WalkTests: XCTestCase {
         launch()
         element("Rig A").tap()
         see("Say cut or move")
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
         let film = Film("film-reading")
         film.roll(1)
         func come(_ id: String, _ kind: String, _ text: String) {
@@ -109,7 +109,7 @@ final class WalkTests: XCTestCase {
         let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
         field.tap()
         field.typeText("move it to bay")
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
         let film = Film("film-back")
         film.roll(2)
         XCUIDevice.shared.press(.home)

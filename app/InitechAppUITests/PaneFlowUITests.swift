@@ -192,17 +192,17 @@ final class PaneFlowUITests: XCTestCase {
             // Older entries load on a tap of "Show older messages" at the top: the
             // first tap brings in entries 21-70 above entry 71, which stays on screen.
             let older = app.buttons["Show older messages"]
-            for _ in 0..<20 where !older.isHittable { app.scrollViews.firstMatch.swipeDown(velocity: .fast) }
+            for _ in 0..<20 where !older.isHittable { conversation.swipeDown(velocity: .fast) }
             XCTAssertTrue(older.isHittable, "no Show older messages at the top")
             XCTAssertFalse(app.staticTexts["entry 70 of the transcript"].exists, "an older page came in before the tap")
             older.tap()
             XCTAssertTrue(olderPagesRead(1), "the tap brought no older page")
             for _ in 0..<10 where !start.exists {
-                for _ in 0..<20 where !older.isHittable { app.scrollViews.firstMatch.swipeDown(velocity: .fast) }
+                for _ in 0..<20 where !older.isHittable { conversation.swipeDown(velocity: .fast) }
                 if older.exists { older.tap() }
                 _ = start.waitForExistence(timeout: 3)
             }
-            for _ in 0..<20 where !start.isHittable { app.scrollViews.firstMatch.swipeDown(velocity: .fast) }
+            for _ in 0..<20 where !start.isHittable { conversation.swipeDown(velocity: .fast) }
             XCTAssertTrue(start.exists, "scrolling up did not reach the transcript start")
 
             // A new entry must not pull him away from what he is reading.
@@ -242,9 +242,15 @@ final class PaneFlowUITests: XCTestCase {
         return read() >= n
     }
 
+    /// conversation is the open pane's scroll: the largest, since a list can sit
+    /// beside it and the keyboard's suggestions are a scroll view too.
+    private var conversation: XCUIElement {
+        app.scrollViews.allElementsBoundByIndex.max { $0.frame.height * $0.frame.width < $1.frame.height * $1.frame.width } ?? app.scrollViews.firstMatch
+    }
+
     /// topEntry is the first entry line on screen and where it sits.
     private func topEntry() -> (label: String, y: CGFloat)? {
-        let top = app.scrollViews.firstMatch.frame.minY
+        let top = conversation.frame.minY
         return app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'entry '")).allElementsBoundByIndex
             .filter { $0.isHittable && $0.frame.minY >= top }
             .map { ($0.label, $0.frame.minY) }
@@ -273,8 +279,8 @@ final class PaneFlowUITests: XCTestCase {
     func testNewEntries_KeepHisPlace_AndSayNewBelow() throws {
         try XCTSkipIf(server == nil, "fixture only")
         try openPaneA()
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
         let before = try XCTUnwrap(topEntry(), "no entry on screen two screens up")
         emit(3, from: 121)
         XCTAssertTrue(element("3 new below").waitForExistence(timeout: 10), "no new-below line")
@@ -300,13 +306,13 @@ final class PaneFlowUITests: XCTestCase {
     func testABurstOf50_IsOneLine_AndScrollingDownClearsIt() throws {
         try XCTSkipIf(server == nil, "fixture only")
         try openPaneA()
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
         let before = try XCTUnwrap(topEntry())
         emit(50, from: 121)
         Thread.sleep(forTimeInterval: 3)
         XCTAssertTrue(element("50 new below").waitForExistence(timeout: 15), "no single line with the count")
         XCTAssertEqual(try XCTUnwrap(topEntry()).label, before.label, "the burst moved the view")
-        for _ in 0..<30 where element("new below").exists { app.scrollViews.firstMatch.swipeUp(velocity: .fast) }
+        for _ in 0..<30 where element("new below").exists { conversation.swipeUp(velocity: .fast) }
         XCTAssertFalse(element("new below").exists, "reaching the bottom by hand did not clear the line")
     }
 
@@ -354,7 +360,7 @@ final class PaneFlowUITests: XCTestCase {
     func testReopening_OpensAtTheBottom() throws {
         try XCTSkipIf(server == nil, "fixture only")
         try openPaneA(toReopen: true)
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
         reopenPaneA()
         XCTAssertTrue(entry(120).waitForExistence(timeout: 15), "the reopened pane shows nothing")
         XCTAssertTrue(entry(120).isHittable, "reopening did not open at the bottom")
@@ -365,7 +371,7 @@ final class PaneFlowUITests: XCTestCase {
     func testAReset_KeepsHisPlace_AndReopeningOpensAtTheBottom() throws {
         try XCTSkipIf(server == nil, "fixture only")
         try openPaneA(toReopen: true)
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
         let before = try XCTUnwrap(topEntry())
         server?.emit("reset", "{}")
         Thread.sleep(forTimeInterval: 2)
@@ -383,7 +389,7 @@ final class PaneFlowUITests: XCTestCase {
         try XCTSkipIf(server == nil, "fixture only")
         try openPaneA()
         let older = app.buttons["Show older messages"]
-        for _ in 0..<20 where !older.isHittable { app.scrollViews.firstMatch.swipeDown(velocity: .fast) }
+        for _ in 0..<20 where !older.isHittable { conversation.swipeDown(velocity: .fast) }
         XCTAssertTrue(older.isHittable, "no Show older messages at the top")
         emit(2, from: 121)
         XCTAssertTrue(element("2 new below").waitForExistence(timeout: 10), "no new-below line before the page")
@@ -403,7 +409,8 @@ final class PaneFlowUITests: XCTestCase {
     /// end. Whatever comes in, the line he reads stays where it is.
     func testWhileHeReads_NothingMovesHim() throws {
         try XCTSkipIf(server == nil, "fixture only")
-        let reply = (1...45).map { "Shelf \($0) carries its label." }.joined(separator: "\n\n")
+        // One paragraph, so that it is one text on screen whatever draws it.
+        let reply = (1...60).map { "Shelf \($0) carries its label." }.joined(separator: "\n")
         server?.setTranscript(rig: "initech", pane: paneA, [
             Message(id: "t1", at: nil, kind: .agent, text: "a short one first", footer: nil, tool: nil),
             Message(id: "t2", at: nil, kind: .agent, text: reply, footer: nil, tool: nil)], pageSize: 50)
@@ -412,24 +419,20 @@ final class PaneFlowUITests: XCTestCase {
         pinFromRigs([paneA])
         XCTAssertTrue(row(paneA).waitForExistence(timeout: 10))
         row(paneA).tap()
-        XCTAssertTrue(element("Shelf 45").waitForExistence(timeout: 15), "the pane did not open")
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
+        let long = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Shelf 60 carries'")).firstMatch
+        XCTAssertTrue(long.waitForExistence(timeout: 15), "the pane did not open")
+        Thread.sleep(forTimeInterval: 1)
+        let end = long.frame.minY
+        conversation.swipeDown(velocity: .slow)
         Thread.sleep(forTimeInterval: 1.5)
-        XCTAssertFalse(element("Shelf 45").isHittable, "control: he is still at the end")
-        func shelf() -> (label: String, y: CGFloat)? {
-            let top = app.scrollViews.firstMatch.frame.minY
-            return app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Shelf '")).allElementsBoundByIndex
-                .filter { $0.frame.minY >= top && $0.isHittable }.map { ($0.label, $0.frame.minY) }.min { $0.1 < $1.1 }
-        }
-        let before = try XCTUnwrap(shelf(), "no line of the reply on screen")
+        let reading = long.frame.minY
+        XCTAssertGreaterThan(reading, end + 100, "control: he is still at the end")
         func come(_ id: String, _ kind: String, _ text: String) {
             server?.emit("transcript", #"{"rig":"initech","pane":"\#(paneA)","message":{"id":"\#(id)","kind":"\#(kind)","text":"\#(text)"}}"#)
         }
         func holds(_ what: String) {
             Thread.sleep(forTimeInterval: 1.5)
-            let now = shelf()
-            XCTAssertEqual(now?.label, before.label, "\(what) moved him")
-            XCTAssertEqual(now?.y ?? 0, before.y, accuracy: 2, "\(what) moved the line he reads")
+            XCTAssertEqual(long.frame.minY, reading, accuracy: 2, "\(what) moved the reply he reads")
         }
         come("x1", "agent", "one more reply")
         holds("a new reply")
@@ -462,8 +465,8 @@ final class PaneFlowUITests: XCTestCase {
         app.buttons["Send"].tap()
         XCTAssertTrue(element("carry on").waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1)
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
         Thread.sleep(forTimeInterval: 1.5)
         let before = try XCTUnwrap(topEntry())
         server?.emit("transcript", #"{"rig":"initech","pane":"\#(paneA)","message":{"id":"m121","kind":"nelson","text":"carry on"}}"#)
@@ -489,6 +492,17 @@ final class PaneFlowUITests: XCTestCase {
             XCTAssertFalse(send.isEnabled, "after sending \"\(text)\" the line can still be sent")
             let left = field.value as? String ?? ""
             XCTAssertTrue(["", "message", "Message"].contains(left), "after sending \"\(text)\" the line holds \"\(left)\"")
+        }
+        // Typed on the keys themselves, as a finger does, which is when the keyboard corrects.
+        for word in ["teh", "adn", "waht"] {
+            for c in word {
+                let key = app.keys[String(c)].exists ? app.keys[String(c)] : app.keys[String(c).uppercased()]
+                key.tap()
+            }
+            send.tap()
+            Thread.sleep(forTimeInterval: 0.7)
+            let left = field.value as? String ?? ""
+            XCTAssertTrue(["", "message", "Message"].contains(left), "after the keys \"\(word)\" the line holds \"\(left)\"")
         }
         // What he types straight after a send is his next message.
         field.typeText("one")
@@ -530,7 +544,7 @@ final class PaneFlowUITests: XCTestCase {
         try XCTSkipIf(server == nil, "fixture only")
         try openPaneA()
         let older = app.buttons["Show older messages"]
-        for _ in 0..<20 where !older.isHittable { app.scrollViews.firstMatch.swipeDown(velocity: .fast) }
+        for _ in 0..<20 where !older.isHittable { conversation.swipeDown(velocity: .fast) }
         XCTAssertTrue(older.isHittable, "no Show older messages at the top")
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(topEntry()?.label, entry(71).label, "control: the first entry held is not at the top")
@@ -538,7 +552,7 @@ final class PaneFlowUITests: XCTestCase {
         XCTAssertTrue(olderPagesRead(1), "the tap brought no older page")
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(topEntry()?.label, "entry 71 of the transcript", "the older page threw him off the message he was on")
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
         Thread.sleep(forTimeInterval: 1)
         let above = try XCTUnwrap(topEntry()?.label.split(separator: " ").dropFirst().first.flatMap { Int($0) })
         XCTAssertTrue((40...70).contains(above), "above entry 71 stands entry \(above), not the older page's end")
@@ -558,9 +572,10 @@ final class PaneFlowUITests: XCTestCase {
         XCTAssertTrue(row(paneA).waitForExistence(timeout: 10))
         row(paneA).tap()
         XCTAssertTrue(element("Shelf 160").waitForExistence(timeout: 15), "the pane did not open")
-        // Scrolling a little and back is what tells the view what is on screen.
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
-        for _ in 0..<3 { app.scrollViews.firstMatch.swipeUp(velocity: .fast) }
+        // Up to the short message, which can be in view whole, and down again to the end.
+        for _ in 0..<20 where !element("a short one first").isHittable { conversation.swipeDown(velocity: .fast) }
+        XCTAssertTrue(element("a short one first").isHittable, "control: he never left the tall reply")
+        for _ in 0..<8 { conversation.swipeUp(velocity: .fast) }
         Thread.sleep(forTimeInterval: 1)
         emit(1, from: 1)
         XCTAssertTrue(entry(1).waitForExistence(timeout: 10), "the new entry is not in the conversation's view")
@@ -578,8 +593,8 @@ final class PaneFlowUITests: XCTestCase {
         let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
         field.tap()
         field.typeText("move it to bay")
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
         Thread.sleep(forTimeInterval: 1)
         let before = try XCTUnwrap(topEntry(), "no entry on screen before leaving")
         XCTAssertNotEqual(before.label, entry(120).label, "control: he is still at the end")
@@ -605,7 +620,7 @@ final class PaneFlowUITests: XCTestCase {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "the list and the pane share the screen only on iPad")
         try XCTSkipIf(server == nil, "fixture only")
         try openPaneA(toReopen: true)
-        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
         Thread.sleep(forTimeInterval: 1)
         let before = try XCTUnwrap(topEntry(), "no entry on screen before Edit: the test would show nothing")
         let reorder = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'"))

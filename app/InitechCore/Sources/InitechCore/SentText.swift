@@ -96,25 +96,48 @@ public struct SentText: Equatable, Sendable, Identifiable {
     public var waits: Bool { if case .answered = state { false } else { true } }
 }
 
-/// SentLine keeps the message line empty after Send. The keyboard can put its
-/// pending correction into the line just after it was emptied, and the text he
-/// sent is back; for a moment after Send such a text is dropped. What he types
-/// next is not that text and stays.
+/// SentLine keeps the message line empty after Send. The keyboard and dictation
+/// write into the line on their own: a pending correction just after it was
+/// emptied, a dictated text once more when the dictation ends. Then the text he
+/// sent is back. That text is taken out again; what he types or says next stays.
 public struct SentLine: Equatable, Sendable {
-    private var words: Int?
-    private var sent = ""
+    private var sent: [String]?
+    /// emptied says the line has been seen empty since Send.
+    private var emptied = false
 
     public init() {}
 
-    public mutating func sending(_ text: String) { (sent, words) = (text, Self.count(text)) }
-    public mutating func settled() { words = nil }
+    public mutating func sending(_ text: String) { (sent, emptied) = (Self.words(text), false) }
+    /// settled ends the watch: from here on the same words are his.
+    public mutating func settled() { sent = nil }
 
-    /// cameBack says the line holds the sent text again, as it was or corrected.
-    public func cameBack(_ text: String) -> Bool {
-        guard let words, !text.isEmpty else { return false }
-        if text.trimmingCharacters(in: .whitespacesAndNewlines) == sent.trimmingCharacters(in: .whitespacesAndNewlines) { return true }
-        return text.count >= 2 && abs(Self.count(text) - words) <= 1 && text.count * 2 >= sent.count
+    /// left is what the line should hold after it changed from old to new, nil
+    /// when new is his and stays. A person types a character at a time; the
+    /// sent text comes back whole, in one change.
+    public mutating func left(in new: String, from old: String) -> String? {
+        if new.isEmpty { emptied = true }
+        guard let sent, !sent.isEmpty, !new.isEmpty else { return nil }
+        guard new.count >= old.count + 2 || !emptied else { return nil }
+        let now = Self.words(new)
+        if now == sent { return "" }
+        // The whole text again and more of it: he sent while still speaking. The rest is his.
+        if now.starts(with: sent) {
+            return new.split(whereSeparator: \.isWhitespace).filter { !Self.words(String($0)).isEmpty }
+                .dropFirst(sent.count).joined(separator: " ")
+        }
+        // The last word corrected.
+        if now.count == sent.count, now.dropLast() == sent.dropLast(), Self.near(now[now.count - 1], sent[sent.count - 1]) { return "" }
+        return nil
     }
 
-    private static func count(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
+    /// words is the text as it is compared: no case, no punctuation.
+    private static func words(_ text: String) -> [String] {
+        text.lowercased().split(whereSeparator: \.isWhitespace)
+            .map { String($0.unicodeScalars.filter(CharacterSet.alphanumerics.contains)) }.filter { !$0.isEmpty }
+    }
+
+    /// near says b can be a's correction: the same letters but for two.
+    private static func near(_ a: String, _ b: String) -> Bool {
+        abs(a.count - b.count) <= 2 && a.first == b.first && Array(a).difference(from: Array(b)).count <= 4
+    }
 }

@@ -655,8 +655,9 @@ struct InputBar: View {
     let send: (String) -> Void
     private var empty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @FocusState private var typing: Bool
-    /// line keeps the box empty after Send, against a late correction.
+    /// line keeps the box empty after Send, against a late correction or dictation; watch ends it.
     @State private var line = SentLine()
+    @State private var watch: Task<Void, Never>?
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -681,13 +682,10 @@ struct InputBar: View {
                 line.sending(text)
                 draft = ""
                 send(text)
-                // The keyboard's late write can reach the box without a change
-                // of the text held here, so it is looked at again as well.
-                Task {
-                    for pause in [20, 80, 200] {
-                        try? await Task.sleep(for: .milliseconds(pause))
-                        if line.cameBack(draft) { draft = "" }
-                    }
+                // Dictation can end some seconds after Send, and writes its text again.
+                watch?.cancel()
+                watch = Task {
+                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
                     line.settled()
                 }
             } label: {
@@ -706,6 +704,6 @@ struct InputBar: View {
         .frame(minHeight: Theme.barHeight)
         .background(Theme.bar.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
-        .onChange(of: draft) { _, now in if line.cameBack(now) { draft = "" } }
+        .onChange(of: draft) { old, now in if let left = line.left(in: now, from: old) { draft = left } }
     }
 }
