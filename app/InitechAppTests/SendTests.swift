@@ -112,6 +112,40 @@ final class SendTests: XCTestCase {
         XCTAssertEqual(box.texts[ref]?.map(\.text), ["one"], "what the conversation shows, or the Mac has, is still in memory")
     }
 
+    /// Two lost answers and one entry: one arrived, of the other it is not known.
+    func testTwoEqualTextsLost_OneEntryStandsForOnlyOneOfThem() async {
+        let mac = StubMac()
+        mac.pages = page([entry("m1", .agent, "hi")])
+        let pane = await opened(mac)
+        mac.answer = { [gone] in throw gone }
+        mac.down = gone
+        await pane.send("yes")
+        await pane.send("yes")
+        mac.down = nil
+        mac.pages = page([entry("m1", .agent, "hi"), entry("m2", .nelson, "yes")])
+        await pane.load()
+        XCTAssertEqual(pane.messages.map(\.text), ["hi", "yes", "yes"], "one entry was taken for both")
+        XCTAssertEqual(pane.messages.compactMap { pane.sent($0.id)?.state }, [.unknown])
+    }
+
+    /// The read after a lost answer can itself be cancelled, which shows no
+    /// problem; the connection's return still settles the message.
+    func testALostAnswer_WhoseReadWasCancelled_IsJudgedWhenTheConnectionIsBack() async throws {
+        let mac = StubMac()
+        mac.pages = page([entry("m1", .agent, "hi")])
+        let pane = await opened(mac)
+        mac.answer = { [gone] in throw gone }
+        mac.down = CancellationError()
+        await pane.send("move it")
+        let id = try XCTUnwrap(pane.messages.last).id
+        XCTAssertEqual(pane.sent(id)?.state, .lost)
+        XCTAssertNil(pane.problem, "control: the cancelled read showed a problem")
+        mac.down = nil
+        pane.apply(.back)
+        for _ in 0..<2000 where pane.sent(id)?.state == .lost { await Task.yield() }
+        XCTAssertEqual(pane.sent(id)?.state, .unknown)
+    }
+
     /// One entry stands for one text: the second "yes" is not the first one's entry.
     func testTwoEqualTexts_EachNeedTheirOwnEntry() async {
         let mac = StubMac()
