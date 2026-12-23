@@ -1,6 +1,22 @@
 import InitechCore
 import SwiftUI
 
+/// Trace writes what the conversation measures to the file a test names (throwaway).
+@MainActor
+enum Trace {
+    static var lines: [String] = []
+    static var settle: Task<Void, Never>?
+    private static func argument(_ name: String) -> String? {
+        CommandLine.arguments.firstIndex(of: name).flatMap { $0 + 1 < CommandLine.arguments.count ? CommandLine.arguments[$0 + 1] : nil }
+    }
+    static let variant = argument("-variant").flatMap(Int.init) ?? 0
+    static func add(_ s: String) {
+        lines.append(s)
+        guard let path = argument("-trace") else { return }
+        try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+    }
+}
+
 /// RowFrames is where the conversation's rows stand on screen, and the
 /// screen's room. It is measured on every scroll and draws nothing.
 @MainActor
@@ -88,17 +104,7 @@ struct PaneView: View {
     /// rows is the conversation as shown: each run of tool calls joined into one row.
     var rows: [ConversationRow] { ConversationRow.group(model.messages) }
 
-    var body: some View {
-        // The bands under the conversation take their share of the height in the
-        // same step as it changes. Given it a step later, they took all of it as
-        // the keyboard came up on an iPad on its side, and the conversation,
-        // left with nothing for a moment, came back empty.
-        GeometryReader { space in
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                  VStack(spacing: 0) {
-                    LazyVStack(alignment: .leading, spacing: 14) {
+    @ViewBuilder var stackContent: some View {
                         // Older entries load on a tap, never by scrolling: a lazy
                         // stack builds its first rows whatever is on screen, so
                         // scroll-triggered paging chained pages in by itself.
@@ -137,9 +143,24 @@ struct PaneView: View {
                                 }
                             }
                             .id(row.id)
-                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { frames.of[row.id] = $0; keepPlace() }
-                            .onDisappear { frames.of[row.id] = nil }
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { frames.of[row.id] = $0; Trace.add("row \(row.id) y \(Int($0.minY)) h \(Int($0.height))"); keepPlace() }
+                            .onDisappear { frames.of[row.id] = nil; Trace.add("row \(row.id) gone") }
                         }
+                        }
+
+    var body: some View {
+        // The bands under the conversation take their share of the height in the
+        // same step as it changes. Given it a step later, they took all of it as
+        // the keyboard came up on an iPad on its side, and the conversation,
+        // left with nothing for a moment, came back empty.
+        GeometryReader { space in
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                  VStack(spacing: 0) {
+                    Group {
+                        if Trace.variant == 3 { VStack(alignment: .leading, spacing: 14) { stackContent } }
+                        else { LazyVStack(alignment: .leading, spacing: 14) { stackContent } }
                     }
                     .scrollTargetLayout()
                     .padding()
@@ -155,6 +176,7 @@ struct PaneView: View {
                 // next entry then moved the view to it. Without one, an entry
                 // added below never moves the view.
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(Trace.variant == 2 && keeper.atEnd ? .bottom : nil, for: .sizeChanges)
                 // At the end he stays at the end, whatever grows or takes room (an
                 // entry, the keyboard, a band under the conversation): the last lines
                 // are never left under it. Scrolled up, he reads, and nothing moves
@@ -164,7 +186,15 @@ struct PaneView: View {
                 } action: { old, now in
                     if now.room > 0 { frames.room = now.room }
                     let pull = keeper.changed(from: old, to: now)
-                    if pull, !going { proxy.scrollTo(Self.end, anchor: .bottom) }
+                    if pull, !going { proxy.scrollTo(Trace.variant == 4 ? (rows.last?.id ?? Self.end) : Self.end, anchor: .bottom) }
+                    Trace.add("room \(Int(old.room))>\(Int(now.room)) content \(Int(old.content))>\(Int(now.content)) offset \(Int(old.offset))>\(Int(now.offset)) below \(Int(now.content - now.offset - now.room)) atEnd \(keeper.atEnd) pull \(pull) going \(going)")
+                    if Trace.variant == 1 {
+                        Trace.settle?.cancel()
+                        Trace.settle = Task {
+                            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                            if keeper.atEnd { Trace.add("settle"); proxy.scrollTo(Self.end, anchor: .bottom) }
+                        }
+                    }
                     if keeper.atEnd, let last = rows.last?.id { follow.sawBottom(last) } else { follow.leftBottom() }
                     keepPlace()
                 }
