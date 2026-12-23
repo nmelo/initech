@@ -483,6 +483,24 @@ final class WalkTests: XCTestCase {
         try stop("light-pairing")
     }
 
+    /// The list folded away on iPad, upright and on its side.
+    func testFoldedList() throws {
+        try XCTSkipIf(!pad, "iPad only")
+        launch()
+        element("Rig A").tap()
+        see("Say cut or move")
+        try stop("fold-open")
+        app.buttons["FoldKey"].tap()
+        pause(2)
+        try stop("fold-away")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pause(2)
+        try stop("fold-away-side")
+        app.buttons["FoldKey"].tap()
+        pause(2)
+        try stop("fold-open-side")
+    }
+
     func testAnIPadOnItsSide() throws {
         try XCTSkipIf(!pad, "the iPhone app is upright only")
         XCUIDevice.shared.orientation = .landscapeLeft

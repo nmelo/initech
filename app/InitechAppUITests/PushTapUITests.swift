@@ -207,6 +207,26 @@ final class PushTapUITests: XCTestCase {
         XCTAssertTrue(banner.waitForExistence(timeout: 15), "no banner for another pane")
     }
 
+    /// A question's push while the list is folded away: its banner shows, and
+    /// tapped it brings the list back at the question's row.
+    func testATappedBeadPush_BringsAFoldedListBack() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "the iPhone has no list beside the pane")
+        launchAllowingNotifications()
+        app.buttons["Waiting"].tap()
+        app.buttons["Pinned"].tap()
+        element("eng1 pinned").tap()
+        XCTAssertTrue(element("eng1 transcript line").waitForExistence(timeout: 10))
+        app.buttons["FoldKey"].tap()
+        XCTAssertTrue(app.buttons["Pinned"].waitForNonExistence(timeout: 5), "control: the list is still there")
+        try deliver(Self.beadPush)
+        XCTAssertTrue(banner.waitForExistence(timeout: 15), "no banner, though the list is not on the screen")
+        banner.tap()
+        let row = app.descendants(matching: .any).matching(identifier: "waiting-initech-fx-2").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "the question's list did not come back")
+        XCTAssertTrue(row.isHittable)
+        XCTAssertTrue(element("eng1 transcript line").exists, "the open pane closed")
+    }
+
     /// A tapped bead push takes him to its row whatever is open: on iPhone an
     /// open pane covers the list, so it closes; on iPad it stays beside it.
     func testATappedBeadPush_ShowsItsRow_ThoughAPaneIsOpen() throws {

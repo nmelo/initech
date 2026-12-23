@@ -107,6 +107,27 @@ final class EndKeeperTests: XCTestCase {
         } } } }
     }
 
+    /// The pane gets another width and the text wraps anew. A row whose top shows
+    /// goes back to where it stood; in one that began above the screen he reads at
+    /// a share of it, and stays at that share.
+    func testOnANewWidth_HeKeepsHisShareOfALongReply() {
+        func place(_ y: Double, was: Double, now: Double) -> Double {
+            var put = RowPut(wanted: y, height: was), seen = 0.0
+            for _ in 0..<RowPut.steps {
+                switch put.next(seen: seen, height: now, room: 600) {
+                case .done: return seen
+                case .again: seen = 0
+                case .anchor(let a): seen = a * (600 - now)
+                }
+            }
+            return seen
+        }
+        XCTAssertEqual(place(44, was: 300, now: 180), 44, accuracy: 1)
+        XCTAssertEqual(place(-1000, was: 2000, now: 1200), -600, accuracy: 1, "half of the reply was above him")
+        XCTAssertEqual(place(-600, was: 1200, now: 2000), -1000, accuracy: 1, "and back")
+        XCTAssertEqual(place(-1000, was: 2000, now: 2000), -1000, accuracy: 1)
+    }
+
     func testOnItsWayToTheEnd_AnotherEntryDoesNotStopIt() {
         var keeper = EndKeeper()
         keeper.leaves()

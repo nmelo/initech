@@ -18,14 +18,21 @@ struct MainView: View {
     /// Read here, outside the split view: regular is the list beside the pane.
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var stacked: Bool { sizeClass == .compact }
+    /// folded is his choice to have the list away beside an open pane, on this device.
+    @AppStorage(ListFold.key) private var folded = false
+    private var columns: Binding<NavigationSplitViewVisibility> {
+        Binding(get: { ListFold.columns(folded: folded, paneOpen: home.selection != nil) },
+                set: { if !stacked { folded = ListFold.folded(by: $0, was: folded, paneOpen: home.selection != nil) } })
+    }
 
     var body: some View {
         // The list draws its own header and bottom bar, so its navigation bar is
-        // hidden. On iPad the list always sits beside the pane (balanced, all
-        // columns): with no bar there is no button to bring a hidden list back.
+        // hidden, and with it the system's button for the list. On iPad the list
+        // sits beside the pane or is folded away (ListFold); the key for it is in
+        // the pane's own header.
         // Stacked (iPhone), the pane covers the list whenever one is open, from
         // whichever screen of the bar it was opened; going back closes it.
-        NavigationSplitView(columnVisibility: .constant(.all), preferredCompactColumn: Binding(
+        NavigationSplitView(columnVisibility: columns, preferredCompactColumn: Binding(
             get: { home.selection == nil ? .sidebar : .detail },
             set: { if $0 != .detail { home.selection = nil } })) {
             HomeList(home: home, push: push, inbox: inbox, tab: $place.tab,
@@ -34,7 +41,8 @@ struct MainView: View {
                 .navigationSplitViewColumnWidth(Theme.sidebarWidth)
         } detail: {
             if let ref = home.selection {
-                PaneView(model: PaneModel(service: home.service, ref: ref, outbox: place.outbox), home: home, place: place, back: place.tab.rawValue)
+                PaneView(model: PaneModel(service: home.service, ref: ref, outbox: place.outbox), home: home, place: place, back: place.tab.rawValue,
+                         folded: stacked ? nil : $folded)
                     .id(ref)
             } else {
                 ZStack {
@@ -74,7 +82,7 @@ struct MainView: View {
             place.opened(now)
             if now != nil { inbox.notice = nil } // he moved on: the line about the last push has been read
         }
-        .onChange(of: OnScreen.now(tab: place.tab, pane: home.selection, stacked: stacked), initial: true) { _, now in inbox.onScreen = now }
+        .onChange(of: OnScreen.now(tab: place.tab, pane: home.selection, stacked: ListFold.covers(folded: folded, stacked: stacked)), initial: true) { _, now in inbox.onScreen = now }
         .onDisappear { home.stopFeed() }
         .alert("Pair again", isPresented: .constant(home.needsPairing)) {
             Button("Pair") { forget() }
@@ -90,6 +98,7 @@ extension MainView {
         inbox.tapped = nil
         if case .pane(let ref) = route, !home.hasPane(ref) { await home.reload() }
         let notice = place.go(to: route, running: home.mayRun, stacked: stacked)
+        folded = ListFold.folded(after: route, was: folded)
         home.selection = place.pane
         inbox.notice = notice
     }

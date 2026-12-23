@@ -61,14 +61,20 @@ public struct RowPut: Equatable, Sendable {
     /// steps is how many looks it may take.
     public static let steps = 10
     private let wanted: Double
+    private let was: Double?
     private var asked = 0.0
 
-    public init(wanted: Double) { self.wanted = wanted }
+    /// height is how tall the row was when it stood there, given when its text
+    /// may have wrapped anew since: what was above the screen is then the same
+    /// share of it, not the same number of points.
+    public init(wanted: Double, height: Double? = nil) { (self.wanted, was) = (wanted, height) }
 
     /// next takes where the row's top is seen (nil when it is not drawn), its
     /// height, and the screen's room.
     public mutating func next(seen: Double?, height: Double, room: Double) -> Step {
         guard let seen else { return .again }
+        var wanted = wanted
+        if wanted < 0, let was, was > 0 { wanted *= height / was }
         guard abs(seen - wanted) > 0.5 else { return .done }
         let spare = room - height
         guard abs(spare) > 1 else { return .done } // as tall as the screen: no share of it moves it

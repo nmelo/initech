@@ -660,6 +660,63 @@ final class PaneFlowUITests: XCTestCase {
         XCTAssertFalse(element("new below").exists, "\"new below\" shows at the end of the conversation")
     }
 
+    // MARK: the list folded away (iPad)
+
+    private var foldKey: XCUIElement { app.buttons["FoldKey"] }
+
+    /// One tap gives the pane the whole width, one brings the list back, upright
+    /// and on its side; the open pane, the half-typed text and the line he reads stay.
+    func testFoldingTheList_GivesThePaneTheWidth_AndLosesNothing() throws {
+        try XCTSkipIf(server == nil, "fixture only")
+        if UIDevice.current.userInterfaceIdiom != .pad {
+            try openPaneA()
+            XCTAssertFalse(foldKey.exists, "the iPhone has no list beside the pane")
+            throw XCTSkip("the rest is the iPad's")
+        }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try openPaneA(toReopen: true)
+        let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
+        field.tap()
+        field.typeText("move it to bay")
+        conversation.swipeDown(velocity: .slow)
+        Thread.sleep(forTimeInterval: 1.5)
+        for side in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            XCUIDevice.shared.orientation = side
+            Thread.sleep(forTimeInterval: 2)
+            let before = try XCTUnwrap(topEntry(), "no entry on screen"), narrow = conversation.frame.width
+            XCTAssertNotEqual(before.label, "entry 120 of the transcript", "control: he is still at the end")
+            foldKey.tap()
+            Thread.sleep(forTimeInterval: 2)
+            XCTAssertFalse(app.buttons["Rigs"].exists && app.buttons["Rigs"].isHittable, "the list is still there")
+            XCTAssertEqual(conversation.frame.width, app.windows.firstMatch.frame.width, accuracy: 2, "the pane does not have the whole width")
+            XCTAssertGreaterThan(conversation.frame.width, narrow + 100)
+            XCTAssertEqual(topEntry()?.label, before.label, "folding moved him")
+            XCTAssertEqual(field.value as? String, "move it to bay", "folding lost the half-typed text")
+            foldKey.tap()
+            Thread.sleep(forTimeInterval: 2)
+            XCTAssertTrue(app.buttons["Rigs"].isHittable, "the list did not come back")
+            XCTAssertEqual(topEntry()?.label, before.label, "bringing it back moved him")
+            XCTAssertEqual(field.value as? String, "move it to bay")
+        }
+    }
+
+    /// The choice stays after the app was closed; with no pane open the list is there all the same.
+    func testAFoldedList_StaysFolded_AndIsThereWithNoPaneOpen() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "the iPhone has no list beside the pane")
+        try XCTSkipIf(server == nil, "fixture only")
+        try openPaneA()
+        foldKey.tap()
+        XCTAssertTrue(app.buttons["Rigs"].waitForNonExistence(timeout: 5), "the list is still there")
+        app.terminate()
+        launch() // waits for the list's bar: with no pane open it must be there
+        XCTAssertTrue(row(paneA).waitForExistence(timeout: 10))
+        row(paneA).tap()
+        XCTAssertTrue(entry(120).waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Rigs"].waitForNonExistence(timeout: 5), "his choice did not stay")
+        foldKey.tap() // and back, for the tests after this one
+        XCTAssertTrue(app.buttons["Rigs"].waitForExistence(timeout: 5), "no way back to the list")
+    }
+
     /// Leaving locks the app and coming back unlocks it: he is where he was, in
     /// the pane he opened from Rigs, on the message he was reading, with the
     /// half-typed message still in the line. Another pane has its own line.

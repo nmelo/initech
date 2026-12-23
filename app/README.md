@@ -226,6 +226,8 @@ longer than 15 bytes, or an optimised build would hide it from that check.
   slid row settles is `InitechCore/.../SwipeSettle.swift`), and renaming asks in the app's own prompt
   (`RenamePrompt`), not a system alert. Pinned ends with the build line:
   version, build, commit. No screen opens as a sheet.
+- `InitechApp/ListFold.swift`: when the list beside the pane on iPad is folded away; its key (`FoldKey`) is in
+  the pane's header, because the system's bar is hidden.
 - `InitechApp/RigsView.swift`: Rigs. Every rig's header always shows; scrolling opens one rig at a time
   (`InitechCore/.../RigStack.swift` is the arithmetic), and a row slides left to pin or unpin. Tapping a row
   opens that pane, pinned or not: beside the list on iPad, over it on iPhone, where the way back returns to Rigs.
