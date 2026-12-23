@@ -217,8 +217,8 @@ func TestCodexShortSendAfterRelease(t *testing.T) {
 						report += ev.ToSender
 					}
 				}
-				if report != "delivered to "+p.name {
-					t.Errorf("release report %q", report)
+				if report != "" {
+					t.Errorf("a good end is told: %q", report)
 				}
 				const next = "Check the next example."
 				c.shows = strings.Replace(shortCodexIdle, codexHint, next, 1)

@@ -114,7 +114,7 @@ func TestSameAgain_AlreadySubmittedIsSaidOnce(t *testing.T) {
 		said    bool
 	}{
 		"the app":                   {operatorSender, true, true},
-		"an agent, told by a line":  {"eng1", true, false},
+		"an agent":                  {"eng1", true, true},
 		"a sender nobody can check": {operatorSender, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -278,9 +278,9 @@ func TestSameAgain_JoinsASendStillOnItsWay(t *testing.T) {
 					if a.Outcome != DeliveryHeld || !strings.Contains(a.Reason, "on its way") {
 						t.Fatalf("the one that joined is answered %+v", a)
 					}
-					// It was promised the end, and its receipt knows it.
+					// It hears only of a failure; its receipt knows the end.
 					_, id := SplitReceipt(a.Reason)
-					if got := s.told(); len(got) != 1 || !strings.Contains(got[0].ToSender, "went in at") || s.p.book().state("", id).State != ReceiptTyped {
+					if got := s.told(); len(got) != 0 || s.p.book().state("", id).State != ReceiptTyped {
 						t.Fatalf("told %+v, receipt %+v", got, s.p.book().state("", id))
 					}
 				})
@@ -429,4 +429,24 @@ func TestSameAgain_IsAnsweredWhileTheFirstHoldsTheLock(t *testing.T) {
 		}
 		s.p.sendMu.Unlock()
 	})
+}
+
+// Out of doubt he sends it again within minutes. An hour later the same words
+// are a new order.
+func TestSameAgain_AlreadySubmittedHoldsForTenMinutes(t *testing.T) {
+	for wait, joins := range map[time.Duration]bool{alreadyInFor - 30*time.Second: true, alreadyInFor + 30*time.Second: false} {
+		t.Run(wait.String(), func(t *testing.T) {
+			eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+				s.late = 3 * time.Second
+				s.resend(boxNote, "eng1", true, false)
+				s.ticks(20 * time.Second)
+				s.set(func() { s.late = 0 })
+				time.Sleep(wait)
+				v := s.resend(boxNote, "eng1", true, false)
+				if strings.Contains(v.Reason, "already submitted at ") != joins || (s.got(boxNote) == 1) != joins {
+					t.Fatalf("answer %+v, the agent has it %d times", v, s.got(boxNote))
+				}
+			})
+		})
+	}
 }

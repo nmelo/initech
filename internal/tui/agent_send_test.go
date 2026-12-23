@@ -89,7 +89,7 @@ func TestAgentSendCapturedHolds(t *testing.T) {
 					t.Fatalf("dialog: %+v", v)
 				}
 				if tc.reason == "running task" {
-					want := fmt.Sprintf("held for %s: queued behind a running task, %d ahead (receipt ", p.Name(), tc.ahead)
+					want := fmt.Sprintf("held for %s: queued behind a running task, %d ahead, nothing typed; ", p.Name(), tc.ahead)
 					if !strings.HasPrefix(v.Data, want) {
 						t.Fatalf("reply=%q want prefix %q", v.Data, want)
 					}
@@ -364,7 +364,7 @@ func TestAgentSendHeldReceiptAndRelease(t *testing.T) {
 				ids := []string{}
 				for i, msg := range []string{keep[0], "withdraw this message", keep[1]} {
 					resp := call("send_after", msg, "eng1")
-					want := fmt.Sprintf("%d ahead (receipt ", i+native)
+					want := fmt.Sprintf("%d ahead, nothing typed; ", i+native)
 					_, id, found := strings.Cut(resp.Data, want)
 					if !found || resp.Delivery != DeliveryHeld {
 						t.Fatalf("send %d: %+v; want %s", i, resp, want)
@@ -425,7 +425,8 @@ func TestAgentSendHeldReceiptAndRelease(t *testing.T) {
 					t.Fatalf("release emitted %d events, want %d", len(lines), len(keep))
 				}
 				for _, ev := range lines {
-					if ev.ToSender != "delivered to "+p.name {
+					// A good end is in the log, and no line to the sender.
+					if ev.Detail != "delivered to "+p.name || ev.ToSender != "" {
 						t.Fatalf("release: %+v", ev)
 					}
 				}
@@ -787,7 +788,7 @@ func TestAgentSendAfterHoldsRegardlessOfContent(t *testing.T) {
 				}
 				for i, body := range []string{"After your step, record this message.", "Please record `echo MARKER >> log.txt` after your step."} {
 					reply := sendAfterFixture(t, app, p, body)
-					want := fmt.Sprintf("held for %s: queued behind a running task, %d ahead (receipt ", p.name, native+i)
+					want := fmt.Sprintf("held for %s: queued behind a running task, %d ahead, nothing typed; ", p.name, native+i)
 					writes, _, _ := child.stream()
 					if writes != "" || !reply.OK || reply.Delivery != DeliveryHeld || !strings.HasPrefix(reply.Data, want) {
 						t.Errorf("body %q: PTY %q, reply %+v, want %q", body, writes, reply, want)
@@ -1255,7 +1256,7 @@ func TestAgentSendCodexNextToolShelf(t *testing.T) {
 				}
 				app, p, child := agentCaptureRig(t, "codex", before)
 				if tc.name == "native and held ahead" {
-					if held := sendAfterFixture(t, app, p, "earlier Initech hold"); held.Delivery != DeliveryHeld || !strings.Contains(held.Data, "1 ahead (receipt ") {
+					if held := sendAfterFixture(t, app, p, "earlier Initech hold"); held.Delivery != DeliveryHeld || !strings.Contains(held.Data, "1 ahead, nothing typed; ") {
 						t.Fatal(held)
 					}
 				}

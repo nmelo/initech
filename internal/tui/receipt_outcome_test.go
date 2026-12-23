@@ -175,7 +175,7 @@ func TestReceiptLateProof(t *testing.T) {
 				p.maybeRetryWithheldSubmit()
 				p.maybeRetryWithheldSubmit()
 				reports := repaintReports(events)
-				if len(reports) != 1 || reports[0].From != "eng4" || !strings.Contains(reports[0].ToSender, id) || f.enters.Load() != 2 {
+				if len(reports) != 1 || reports[0].ToSender != "" || !strings.Contains(reports[0].Detail, id) || f.enters.Load() != 2 {
 					t.Errorf("late reports %+v, Enters %d", reports, f.enters.Load())
 				}
 				// A retry can win sendMu before the drain publishes its verdict.

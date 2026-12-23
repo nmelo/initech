@@ -56,7 +56,7 @@ func TestStartingSend_IsHeldWithAReceipt(t *testing.T) {
 		tu := newTestTUI(p)
 		r := dndSend(t, tu, "eng1", false, "[from eng1] hello")
 		id := receiptOf(r.Data)
-		if !r.OK || r.Delivery != DeliveryHeld || !strings.HasPrefix(r.Data, "held for a: still starting, 0 ahead (receipt ") || id == "" {
+		if !r.OK || r.Delivery != DeliveryHeld || !strings.HasPrefix(r.Data, "held for a: still starting, 0 ahead, nothing typed; ") || id == "" {
 			t.Fatalf("reply %+v, want the held line with a receipt", r)
 		}
 		if q := dndQueue(p); len(q) != 1 || q[0].Receipt != id || q[0].From != "eng1" {

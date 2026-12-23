@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -35,13 +36,13 @@ func oneLine(t *testing.T, s *boxSeat, v SendVerdict, want string) {
 	}
 }
 
-// "Held ... tells you" is a promise: the end reaches the sender, once.
-func TestBoxText_TheSenderIsToldTheEndOnce(t *testing.T) {
+// No news is good news: a failed end reaches the sender, once, a good one is
+// on the receipt.
+func TestBoxText_TheSenderIsToldAFailedEndOnce(t *testing.T) {
 	for name, tc := range map[string]struct {
 		prepare func(s *boxSeat)
 		want    string
 	}{
-		"went in":         {func(s *boxSeat) { s.late = 3 * time.Second }, "went in at "},
 		"every Enter off": {func(s *boxSeat) { s.ignores = 99 }, "not submitted: your text is in eng2's box"},
 		"not provable":    {func(s *boxSeat) { s.extra = " and mine" }, "cannot prove is yours"},
 	} {
@@ -51,6 +52,44 @@ func TestBoxText_TheSenderIsToldTheEndOnce(t *testing.T) {
 				v := s.send(boxNote)
 				s.ticks(12 * time.Minute)
 				oneLine(t, s, v, tc.want)
+			})
+		})
+	}
+}
+
+func TestBoxText_AGoodEndIsSilent(t *testing.T) {
+	for name, prepare := range map[string]func(s *boxSeat){
+		"drawn late":          func(s *boxSeat) { s.late = 3 * time.Second },
+		"an Enter ignored":    func(s *boxSeat) { s.ignores = 2 },
+		"held for a busy box": func(s *boxSeat) { s.set(func() { s.box = "a person's words" }) },
+		"held for do-not-disturb": func(s *boxSeat) {
+			s.p.mu.Lock()
+			s.p.dnd, s.p.dndSince = true, time.Now()
+			s.p.mu.Unlock()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+				prepare(s)
+				v := s.send(boxNote)
+				if v.Outcome != DeliveryHeld || !strings.Contains(v.Reason, "only if it fails; do not send it again (receipt ") {
+					t.Errorf("answer %+v", v)
+				}
+				s.ticks(20 * time.Second)
+				s.p.mu.Lock()
+				s.p.dnd = false
+				s.p.mu.Unlock()
+				if name == "held for a busy box" {
+					s.set(func() { s.box = "" })
+				}
+				s.p.drainAgentQueue()
+				s.ticks(20 * time.Second)
+				if state, _ := s.end(v); state != ReceiptTyped || s.got(boxNote) != 1 {
+					t.Fatalf("receipt %s, the agent has it %d times", state, s.got(boxNote))
+				}
+				if got := s.told(); len(got) != 0 {
+					t.Fatalf("told of a good end: %+v", got)
+				}
 			})
 		})
 	}
@@ -113,23 +152,24 @@ func TestBoxText_ClosingThePaneEndsTheRecord(t *testing.T) {
 // Who hears of a late end, by sender. A failed one reaches somebody, once: an
 // agent here itself, super for anyone with no pane here, the app and a
 // terminal above all, since nothing else will ever tell them. Never the pane
-// that failed. A good one is news for an agent of this rig only.
+// that failed. A good one has no event.
 func TestAgentEvent_WhoHearsOfALateEnd(t *testing.T) {
 	const line = "your message to eng2 (receipt R1): x"
 	for _, tc := range []struct {
-		name, from, pane, failed, good string
+		name, from, pane, failed string
 	}{
-		{"an agent here", "eng1", "eng2", "eng1|initech|[from initech] " + line, "eng1|initech|[from initech] " + line},
-		{"an agent that is gone", "eng9", "eng2", "super|initech|[from initech] for eng9: " + line, ""},
-		{"the app or this window", operatorSender, "eng2", "super|initech|[from initech] for the operator: " + line, ""},
-		{"a terminal or a script", outsideSender, "eng2", "super|initech|[from initech] for a sender outside the rig: " + line, ""},
-		{"no name", "", "eng2", "super|initech|[from initech] for an unnamed sender: " + line, ""},
-		{"initech itself", initechSender, "eng2", "super|initech|[from initech] for initech: " + line, ""},
-		{"an agent to itself", "eng1", "eng1", "super|initech|[from initech] for eng1: " + line, ""},
-		{"the app to super", operatorSender, "super", "", ""},
-		{"super to super", "super", "super", "", ""},
+		{"an agent here", "eng1", "eng2", "eng1|initech|[from initech] " + line},
+		{"an agent that is gone", "eng9", "eng2", "super|initech|[from initech] for eng9: " + line},
+		{"the app or this window", operatorSender, "eng2", "super|initech|[from initech] for the operator: " + line},
+		{"a terminal or a script", outsideSender, "eng2", "super|initech|[from initech] for a sender outside the rig: " + line},
+		{"no name", "", "eng2", "super|initech|[from initech] for an unnamed sender: " + line},
+		{"initech itself", initechSender, "eng2", "super|initech|[from initech] for initech: " + line},
+		{"an agent to itself", "eng1", "eng1", "super|initech|[from initech] for eng1: " + line},
+		{"the app to super", operatorSender, "super", ""},
+		{"super to super", "super", "super", ""},
 	} {
-		for end, want := range map[lateEnd]string{endFailed: tc.failed, endCorrected: tc.failed, endGood: tc.good} {
+		want := tc.failed
+		for _, end := range []lateEnd{endFailed, endCorrected} {
 			t.Run(fmt.Sprintf("%s/%d", tc.name, end), func(t *testing.T) {
 				r := recordInitechLines(t)
 				tui := newTestTUI(testPane("eng1"), testPane("eng2"), testPane("super"))
@@ -145,7 +185,7 @@ func TestAgentEvent_WhoHearsOfALateEnd(t *testing.T) {
 					t.Fatalf("lines %q, want %q", got, want)
 				}
 				// Super's own pane failed: the operator's notice is what is left.
-				if notice := len(tui.notifications) > 0; notice != (end != endGood && tc.failed == "") {
+				if notice := len(tui.notifications) > 0; notice != (tc.failed == "") {
 					t.Fatalf("notice %v", notice)
 				}
 			})
@@ -153,31 +193,38 @@ func TestAgentEvent_WhoHearsOfALateEnd(t *testing.T) {
 	}
 }
 
-// A line that reports an end can itself fail to go in. It makes no other line.
-func TestBoxText_AFailedLineAboutAnEndMakesNoOther(t *testing.T) {
-	for text, quiet := range map[string]bool{
-		"[from initech] your message to eng1 (receipt R1): went in at 09:41":         true,
-		"[from initech] for eng9: your message to eng1 (receipt R1): not submitted":  true,
-		"[from initech, watch w1] FIRED: your message to eng1 (receipt R1) is there": false,
+// Silence means "it went in", so a line about a failure may not get lost. One
+// that cannot reach its reader goes to super once, in its own words. One that
+// cannot reach super is a notice, and nobody gets a line about a line.
+func TestBoxText_AFailedLineAboutAnEndGoesOnToSuper(t *testing.T) {
+	const line = "your message to eng1 (receipt R1): not submitted"
+	for _, tc := range []struct{ name, text, pane, want string }{
+		{"meant for an agent", "[from initech] " + line, "eng2", "super|initech|[from initech] for eng2: " + line},
+		{"held mail given up", "[from initech] the message to eng1 held since 09:41 was not delivered: x", "eng2", "super|initech|[from initech] for eng2: the message to eng1 held since 09:41 was not delivered: x"},
+		{"refused when typed", "[from initech] not delivered to eng1: x", "eng2", "super|initech|[from initech] for eng2: not delivered to eng1: x"},
+		{"meant for super", "[from initech] for eng9: " + line, "super", ""},
+		{"another line of initech's", "[from initech] something else", "eng2", "super|initech|[from initech] for initech: your message to eng2"},
 	} {
-		t.Run(text, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			sendBubble(t, func(t *testing.T) {
 				s := newBoxSeat(t, "codex")
+				s.p.name = tc.pane
 				s.ignores = 99
-				s.p.SendTextVerdictFrom(text, true, sendOrigin{From: initechSender})
+				s.p.SendTextVerdictFrom(tc.text, true, sendOrigin{From: initechSender})
 				s.ticks(2 * time.Minute)
 				got := s.told()
-				if len(got) != 1 || (got[0].End == endQuiet) != quiet {
-					t.Fatalf("events %+v, want one, quiet %v", got, quiet)
+				if len(got) != 1 {
+					t.Fatalf("events %+v, want one", got)
 				}
 				r := recordInitechLines(t)
 				tui := newTestTUI(testPane("eng2"), testPane("super"))
 				tui.handleAgentEvent(got[0])
-				if !quiet {
-					<-r.seen
+				synctest.Wait()
+				if all := strings.Join(r.all(), "\n"); !strings.HasPrefix(all, tc.want) || (all == "") != (tc.want == "") || len(r.all()) > 1 {
+					t.Fatalf("lines %q, want %q", all, tc.want)
 				}
-				if n := len(r.all()); (n == 0) != quiet || (len(tui.notifications) > 0) != quiet {
-					t.Fatalf("%d lines, %d notices, want quiet %v", n, len(tui.notifications), quiet)
+				if (len(tui.notifications) > 0) != (tc.want == "") {
+					t.Fatalf("%d notices", len(tui.notifications))
 				}
 			})
 		})
@@ -239,18 +286,18 @@ func TestBoxText_AKeyDuringTheSendIsAnsweredOnly(t *testing.T) {
 }
 
 // A line about an end can also wait as held mail and be given up there.
-func TestHeldMail_AGivenUpLineAboutAnEndMakesNoOther(t *testing.T) {
+func TestHeldMail_AGivenUpLineAboutAnEndGoesOnToSuper(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		s := newBoxSeat(t, "codex")
 		s.set(func() { s.box = "a person's words" })
-		s.p.SendTextVerdictFrom("[from initech] your message to eng1 (receipt R1): went in at 09:41", true, sendOrigin{From: initechSender})
+		s.p.SendTextVerdictFrom("[from initech] your message to eng1 (receipt R1): not submitted", true, sendOrigin{From: initechSender})
 		now := time.Now()
 		s.p.mu.Lock()
 		s.p.boxWaitSince = now
 		s.p.mu.Unlock()
 		s.p.endEmptyBoxHolds(now.Add(emptyBoxHoldBound))
-		if got := s.told(); len(got) != 1 || got[0].End != endQuiet {
-			t.Fatalf("events %+v, want one that makes no line", got)
+		if got := s.told(); len(got) != 1 || got[0].End != endPassedOn || got[0].ToSender != "your message to eng1 (receipt R1): not submitted" {
+			t.Fatalf("events %+v, want the line itself passed on", got)
 		}
 	})
 }

@@ -71,7 +71,7 @@ func (p *Pane) holdWhileStarting(text string, enter bool, o sendOrigin) SendVerd
 	ahead := p.QueuedMessageCount() - 1
 	LogInfo("inject", "held: the agent is still starting", "pane", p.name, "queued", ahead+1)
 	p.startModalDrain() // it waits for the pane to be ready, off this goroutine
-	return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("held for %s: still starting, %d ahead (receipt %s)", p.name, ahead, receipt), Receipt: receipt}
+	return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("held for %s: still starting, %d ahead, %s (receipt %s)", p.name, ahead, heldWords, receipt), Receipt: receipt}
 }
 
 // waitUntilReady waits, at most max, for the pane to stop reading starting:

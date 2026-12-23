@@ -368,44 +368,43 @@ func (t *TUI) pruneNotifications() {
 	t.notifications = alive
 }
 
-// lateEnd is how a message ended whose sender was already answered "held".
+// lateEnd is how a message ended whose sender was already answered "held". A
+// good end has no event for its sender: no news is good news.
 type lateEnd uint8
 
 const (
 	notLate      lateEnd = iota
-	endGood              // it went in
-	endFailed            // it did not, or that is not known
+	endFailed            // it did not go in, or that is not known
 	endCorrected         // it was said to have failed, and went in after all
-	endQuiet             // it failed, and is itself a line about an end: no line about it
+	endPassedOn          // a line about an end that did not reach its reader
 )
 
-// tellLateEnd tells one recipient of a late end, once. A good end is news for
-// an agent of this rig; for anyone else it stays on the receipt. A failed one
-// goes to the agent itself, or to super for a sender with no pane here: the
-// app, a terminal, an agent that is gone. Never into the pane that failed;
-// when no pane is left, the operator's notice says it. Main goroutine.
+// tellLateEnd tells one recipient of a failed or corrected end, once: the agent
+// itself, or super for a sender with no pane here (the app, a terminal, an
+// agent that is gone). Never into the pane that failed. When no pane is left,
+// the operator's notice says it. Main goroutine.
 func (t *TUI) tellLateEnd(ev AgentEvent) {
-	here := ev.From != ev.Pane && t.hasLocalPane(ev.From)
+	who := ev.From
 	switch {
-	case ev.End != endQuiet && here:
+	case ev.End == endPassedOn:
+		who = ev.Pane // the one it was meant for
+	case ev.From != ev.Pane && t.hasLocalPane(ev.From):
 		t.sendInitechLineTo(ev.From, ev.ToSender)
-	case ev.End == endGood:
-	case (ev.End == endFailed || ev.End == endCorrected) && ev.Pane != superPaneName && t.hasLocalPane(superPaneName):
-		who := ev.From
-		switch who {
-		case operatorSender:
-			who = "the operator"
-		case outsideSender:
-			who = "a sender outside the rig"
-		case "":
-			who = "an unnamed sender"
-		}
-		t.sendInitechLine("for " + who + ": " + ev.ToSender)
-	default:
-		LogInfo("inject", "a failed end is told by notice only", "pane", ev.Pane, "from", ev.From)
-		t.notifications = append(t.notifications, notification{
-			event:   AgentEvent{Type: EventAgentStalled, Pane: ev.Pane, Detail: ev.ToSender, Time: time.Now()},
-			expires: time.Now().Add(notificationTTL),
-		})
+		return
+	case ev.From == operatorSender:
+		who = "the operator"
+	case ev.From == outsideSender:
+		who = "a sender outside the rig"
+	case ev.From == "":
+		who = "an unnamed sender"
 	}
+	if ev.Pane != superPaneName && t.hasLocalPane(superPaneName) {
+		t.sendInitechLine("for " + who + ": " + ev.ToSender)
+		return
+	}
+	LogInfo("inject", "a failed end is told by notice only", "pane", ev.Pane, "from", ev.From)
+	t.notifications = append(t.notifications, notification{
+		event:   AgentEvent{Type: EventAgentStalled, Pane: ev.Pane, Detail: ev.ToSender, Time: time.Now()},
+		expires: time.Now().Add(notificationTTL),
+	})
 }

@@ -178,7 +178,7 @@ func TestHandleIPCSend_HoldsAnAgentStillStartingAndWritesNothing(t *testing.T) {
 	resp := i35wIPC(t, func(c net.Conn) {
 		tui.handleIPCSend(c, IPCRequest{Target: "eng4", Text: "MARKER_I35W", Enter: true})
 	})
-	if !resp.OK || resp.Delivery != DeliveryHeld || !strings.HasPrefix(resp.Data, "held for eng4: still starting, 0 ahead (receipt ") {
+	if !resp.OK || resp.Delivery != DeliveryHeld || !strings.HasPrefix(resp.Data, "held for eng4: still starting, 0 ahead, nothing typed; ") {
 		t.Fatalf("send to a booting agent: %+v, want the still-starting hold", resp)
 	}
 	if got := i35wDrain(t, p, r); got != "" {

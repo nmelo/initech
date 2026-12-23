@@ -13,12 +13,10 @@ import (
 // same words from the same sender join his newest message to that agent. Only
 // the newest: A, B, A is three messages.
 
-// reachedByLine reports whether a line about an end gets to from. The app, a
-// terminal and a sender with no name are answered, but never sent a line of
-// success.
-func reachedByLine(from string) bool {
-	return from != "" && from != operatorSender && from != outsideSender
-}
+// alreadyInFor is how long after a message went in the same words are taken
+// for it. Its sender was not told that it went in, so he may send it again out
+// of doubt, but an hour later "continue" is a new order.
+const alreadyInFor = 10 * time.Minute
 
 // beginSend enters m as its sender's newest message, before the send waits for
 // anything, or joins it to the same words of his that are on their way at this
@@ -44,7 +42,7 @@ func (p *Pane) joinRunningLocked(mail *newestMail, text, from string) (SendVerdi
 	}
 	m.joined = true
 	return SendVerdict{Outcome: DeliveryHeld, Receipt: m.Receipt,
-		Reason: fmt.Sprintf("held: the same message is on its way to %s and goes in once; do not send it again (receipt %s)", p.name, m.Receipt)}, true
+		Reason: fmt.Sprintf("held: the same message is on its way to %s and goes in once. You hear only if it fails; do not send it again (receipt %s)", p.name, m.Receipt)}, true
 }
 
 // endSend records how the send answered. A resend that joined it was promised
@@ -88,17 +86,6 @@ func (p *Pane) noteAnswered(from, text string) {
 	}
 }
 
-// noteTold marks a message whose end went to its sender in a line.
-func (p *Pane) noteTold(m *Message) {
-	if !reachedByLine(m.From) {
-		return
-	}
-	mail := p.mailbox()
-	mail.mu.Lock()
-	defer mail.mu.Unlock()
-	m.told = time.Now()
-}
-
 // joinWaiting answers a resend of from's newest message while that one is on
 // its way or waits untyped: no second copy. An urgent resend takes the waiting
 // one's place instead, under the same receipt; taken is then that copy, to be
@@ -135,7 +122,7 @@ func (p *Pane) joinWaiting(text string, o *sendOrigin) (v SendVerdict, joined bo
 	}
 	p.mu.Unlock()
 	return SendVerdict{Outcome: DeliveryHeld, Receipt: m.Receipt,
-		Reason: fmt.Sprintf("held for %s: the same message already waits, %d ahead; it goes in once (receipt %s)", p.name, at, m.Receipt)}, true, nil
+		Reason: fmt.Sprintf("held for %s: the same message already waits, %d ahead, and goes in once. You hear only if it fails; do not send it again (receipt %s)", p.name, at, m.Receipt)}, true, nil
 }
 
 // putBack returns a waiting message to its place in the queue.
@@ -199,10 +186,13 @@ func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
 		m.refused = true
 		return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: fmt.Sprintf("not typed again: your same message to %s may have arrived; peek first, and send it once more if it did not", p.name)}, true
 	case !m.toldBefore(o.Msg.Arrived) && (r.State == ReceiptTyped || !m.went.IsZero()):
-		m.told = time.Now()
 		if m.went.IsZero() {
 			m.went = r.At
 		}
+		if o.Msg.Arrived.Sub(m.went) >= alreadyInFor {
+			break // so late it is meant
+		}
+		m.told = time.Now()
 		return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("already submitted at %s; send it once more if you mean it twice (receipt %s)", m.went.Format("15:04"), m.Receipt)}, true
 	}
 	return SendVerdict{}, false
@@ -225,7 +215,7 @@ func (p *Pane) sendersEnter(b *boxText, o sendOrigin) SendVerdict {
 	b.msg.told = time.Time{}
 	mail.mu.Unlock()
 	return SendVerdict{Outcome: DeliveryHeld, Receipt: b.msg.Receipt,
-		Reason: fmt.Sprintf("held: your text stood in %s's box, Enter is pressed on it now; initech tells you how it ends; do not send it again (receipt %s)", p.name, b.msg.Receipt)}
+		Reason: fmt.Sprintf("held: your text stood in %s's box, Enter is pressed on it now. You hear only if it fails; do not send it again (receipt %s)", p.name, b.msg.Receipt)}
 }
 
 // senderCheck finds out whether a sender is who it says. A pointer, so that

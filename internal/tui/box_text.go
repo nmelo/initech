@@ -188,9 +188,9 @@ func (p *Pane) keepBoxText(b *boxText) SendVerdict {
 // heldBoxVerdict is what a sender hears while initech goes on with his text.
 func (p *Pane) heldBoxVerdict(b *boxText) SendVerdict {
 	if b.seen {
-		return SendVerdict{Outcome: DeliveryHeld, Receipt: b.msg.Receipt, Reason: fmt.Sprintf("held: your text is in %s's box, not submitted yet; initech submits it and tells you; do not send it again (receipt %s)", p.name, b.msg.Receipt)}
+		return SendVerdict{Outcome: DeliveryHeld, Receipt: b.msg.Receipt, Reason: fmt.Sprintf("held: your text is in %s's box, not submitted yet; initech submits it and tells you only if it fails; do not send it again (receipt %s)", p.name, b.msg.Receipt)}
 	}
-	return SendVerdict{Outcome: DeliveryHeld, Receipt: b.msg.Receipt, Reason: fmt.Sprintf("held: typed to %s, not seen yet; initech keeps looking and tells you; do not send it again (receipt %s)", p.name, b.msg.Receipt)}
+	return SendVerdict{Outcome: DeliveryHeld, Receipt: b.msg.Receipt, Reason: fmt.Sprintf("held: typed to %s, not seen yet; initech keeps looking and tells you only if it fails; do not send it again (receipt %s)", p.name, b.msg.Receipt)}
 }
 
 func (p *Pane) typedAfterVerdict() SendVerdict {
@@ -218,23 +218,19 @@ func (p *Pane) endBoxText(b *boxText, v SendVerdict) SendVerdict {
 }
 
 // lineAboutAnEnd is initech's own line that tells a sender, or super for him,
-// what became of a message (tellBoxSender, tellLateEnd).
-var lineAboutAnEnd = regexp.MustCompile(`^\[from initech\] (for [^:]+: )?your message to `)
+// what became of a message (lateEvent's lines).
+var lineAboutAnEnd = regexp.MustCompile(`^\[from initech\] (for [^:]+: )?(your message to |the message to |not delivered to )`)
 
-// tellBoxSender gives the sender the one line it was promised with "held".
-// What a send answered itself is never said again here.
+// tellBoxSender tells the sender of a message that was answered "held" that it
+// failed. A good end is silent: the receipt and the event log have it. What a
+// send answered itself is never said again here.
 func (p *Pane) tellBoxSender(b *boxText, v SendVerdict) {
-	if !b.kept || b.told {
+	if !b.kept || b.told || v.Outcome == DeliveryDelivered {
 		return
 	}
 	b.told = true
-	what := v.Reason
-	if v.Outcome == DeliveryDelivered {
-		what = "went in at " + time.Now().Format("15:04")
-	}
-	p.noteTold(b.msg.Message)
-	line := fmt.Sprintf("your message to %s%s: %s", p.name, receiptLine(b.msg.Receipt), what)
-	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), b.msg.lateEvent(p.name, line, v.Outcome == DeliveryDelivered))
+	line := fmt.Sprintf("your message to %s%s: %s", p.name, receiptLine(b.msg.Receipt), v.Reason)
+	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), b.msg.lateEvent(p.name, line))
 }
 
 // endClosedBoxText ends the record with its pane: a stop, a restart, a
@@ -440,17 +436,10 @@ func (p *Pane) leaveBoxText(b *boxText, why string) {
 // where the first line went.
 func (p *Pane) correctBoxSender(b *boxText, v SendVerdict) {
 	p.settleReceipt(b.msg, v)
-	mail := p.mailbox()
-	mail.mu.Lock()
-	b.msg.told = time.Time{} // the same words again are "already submitted" once
-	mail.mu.Unlock()
 	line := fmt.Sprintf("your message to %s%s did go in, at %s", p.name, receiptLine(b.msg.Receipt), time.Now().Format("15:04"))
-	ev := b.msg.lateEvent(p.name, line, true)
-	if ev.End == endGood {
+	ev := b.msg.lateEvent(p.name, line)
+	if ev.End == endFailed {
 		ev.End = endCorrected
-	}
-	if b.msg.From == initechSender && lineAboutAnEnd.MatchString(b.msg.Text) {
-		return
 	}
 	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), ev)
 }
@@ -486,19 +475,18 @@ func (p *Pane) mailBehindBox() bool {
 	return slices.ContainsFunc(p.messageQueue, func(m QueuedMessage) bool { return m.behindBox })
 }
 
-// lateEvent is the event that tells m's late end in line. Every late end is
-// made here, so that who hears of it is decided once: a watch's line is told
-// by the watch itself, from its receipt, and a line that is itself about an
-// end makes no other.
-func (m QueuedMessage) lateEvent(pane, line string, good bool) AgentEvent {
+// lateEvent is the event that tells m's failed end in line. Every such event
+// is made here, so that who hears of it is decided once. A watch's line is told
+// by the watch itself, from its receipt. A line that is itself about an end
+// goes on to super in its own words, once: silence means "it went in", so it
+// may not get lost, and a line about that line would say nothing.
+func (m QueuedMessage) lateEvent(pane, line string) AgentEvent {
 	ev := AgentEvent{Type: EventMessageSent, Pane: pane, Detail: line, From: m.From, ToSender: line, Time: time.Now(), End: endFailed}
 	switch {
 	case len(m.WatchIDs) > 0:
 		ev.ToSender, ev.End = "", notLate
-	case good:
-		ev.End = endGood
 	case m.From == initechSender && lineAboutAnEnd.MatchString(m.Text):
-		ev.End = endQuiet
+		ev.ToSender, ev.End = strings.TrimPrefix(m.Text, "[from "+initechSender+"] "), endPassedOn
 	}
 	return ev
 }

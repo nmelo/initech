@@ -67,9 +67,9 @@ func TestWithheldRepaintOnceAndLocalLine(t *testing.T) {
 		u := newTestTUI(p, testPane("eng5"), testPane("super"))
 		u.handleAgentEvent(reports[0])
 		synctest.Wait()
-		want := "eng5|initech|[from initech] your message to eng2 (receipt " + id + ") was delivered after the box repainted"
-		if got := r.all(); len(got) != 1 || got[0] != want {
-			t.Fatalf("sender got %q, want %q", got, want)
+		// A good end is silent: the log and the receipt have it.
+		if got := r.all(); len(got) != 0 || !strings.HasPrefix(reports[0].Detail, deliveredLateSubmitPrefix) {
+			t.Fatalf("sender got %q, the log %q", got, reports[0].Detail)
 		}
 	})
 }
@@ -356,8 +356,8 @@ func TestWithheldDialogRepaint(t *testing.T) {
 				got = repaintReports(events)
 				all, _, _ := f.stream()
 				if f.enters.Load() != 1 || strings.Count(all, body) != 1 || len(got) != 1 ||
-					got[0].From != "eng5" || !strings.Contains(got[0].ToSender, id) ||
-					!strings.Contains(got[0].ToSender, "delivered after the box repainted") ||
+					got[0].ToSender != "" || !strings.Contains(got[0].Detail, id) ||
+					!strings.HasPrefix(got[0].Detail, deliveredLateSubmitPrefix) ||
 					p.book().state(p.name, id).State != ReceiptTyped {
 					t.Fatalf("writes %q, reports %+v", all, got)
 				}
@@ -650,7 +650,6 @@ func TestWithheldSenderLineSurvivesFullQueue(t *testing.T) {
 				if scenario == "repaint" {
 					f.paint("❯ " + f.body)
 					p.maybeRetryWithheldSubmit()
-					want = "delivered after the box repainted"
 				} else {
 					u.sweepWithheldSubmits(xl9Pending(p).deadline)
 				}
@@ -673,6 +672,13 @@ func TestWithheldSenderLineSurvivesFullQueue(t *testing.T) {
 				if scenario == "shutdown" {
 					if len(got) != 0 {
 						t.Fatalf("sender event outlived its window: %+v", got)
+					}
+					return
+				}
+				if scenario == "repaint" {
+					// It went in. Its sender is owed nothing, the receipt says it.
+					if r := p.book().state(p.name, v.Receipt); r.State != ReceiptTyped {
+						t.Fatalf("receipt %+v", r)
 					}
 					return
 				}

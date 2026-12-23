@@ -69,6 +69,10 @@ func (p *Pane) waitForCodexComposer(text string, enter bool, o sendOrigin) SendV
 	}
 }
 
+// heldWords end every answer about a message that waits untyped. No news is
+// good news: only a message that fails is reported to its sender.
+const heldWords = "nothing typed; it goes in when that ends. You hear only if it fails; do not send it again"
+
 // holdAgentMessage returns the receipt and queue position from the same lock
 // that appends the message. The native queue has already been typed.
 func (p *Pane) holdAgentMessage(m QueuedMessage, f agentFrame, reason string) SendVerdict {
@@ -90,9 +94,9 @@ func (p *Pane) holdAgentMessage(m QueuedMessage, f agentFrame, reason string) Se
 		if f.dialogName != "" {
 			name = " (" + f.dialogName + ")"
 		}
-		return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("held: %s is at a dialog%s, nothing typed; it goes in when that closes, %d ahead (receipt %s)", p.name, name, ahead, m.Receipt)}
+		return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("held: %s is at a dialog%s, %d ahead, %s (receipt %s)", p.name, name, ahead, heldWords, m.Receipt)}
 	}
-	return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("held for %s: %s, %d ahead (receipt %s)", p.name, reason, ahead, m.Receipt)}
+	return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("held for %s: %s, %d ahead, %s (receipt %s)", p.name, reason, ahead, heldWords, m.Receipt)}
 }
 
 func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
@@ -583,11 +587,11 @@ func (p *Pane) drainAgentQueue() {
 				line = sendFailureLine(p.name, v.Reason)
 			}
 		}
-		event := AgentEvent{Type: EventMessageSent, Pane: p.name, Detail: line, From: m.From, ToSender: line, Time: time.Now()}
-		if v.Outcome == DeliveryNotDelivered || v.Outcome == DeliveryUnconfirmed || len(m.WatchIDs) > 0 && v.Outcome == DeliveryUnchecked {
-			event = m.lateEvent(p.name, line, false)
+		// Only a failure is told to the sender. The event log has both.
+		event := AgentEvent{Type: EventMessageSent, Pane: p.name, Detail: line, Time: time.Now()}
+		if v.Outcome == DeliveryNotDelivered || v.Outcome == DeliveryUnconfirmed {
+			event = m.lateEvent(p.name, line)
 		}
-		p.noteTold(m.Message)
 		p.reportEvent(event)
 		if v.Outcome != DeliveryDelivered || p.QueueLen() == 0 {
 			return

@@ -2989,9 +2989,8 @@ func (p *Pane) reportWithheldDelivery(ps *pendingSubmit) {
 	p.noteReceiptKind(ps.message(), "withheld", ReceiptTyped, "")
 	waited := time.Since(ps.withheldAt).Round(time.Second)
 	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), AgentEvent{
-		Type: EventMessageSent, Pane: p.name, From: ps.from,
-		ToSender: ps.senderLine(p.name, "delivered after the box repainted"),
-		Detail:   deliveredLateSubmitPrefix + waited.String() + " held)" + receiptLine(ps.receipt) + ": " + ps.preview,
+		Type: EventMessageSent, Pane: p.name, // a good end: the log and the receipt, no line
+		Detail: deliveredLateSubmitPrefix + waited.String() + " held)" + receiptLine(ps.receipt) + ": " + ps.preview,
 	})
 }
 
