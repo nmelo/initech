@@ -487,19 +487,19 @@ final class WalkTests: XCTestCase {
         try XCTSkipIf(!pad, "iPad only")
         XCUIDevice.shared.orientation = .landscapeLeft
         for v in 0...4 {
-            let file = NSTemporaryDirectory() + "trace-\(v).txt"
-            launch(["-trace", file, "-variant", "\(v)"])
-            element("the release").tap()
-            see("Do you want to proceed?")
-            let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
-            let before = ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").split(separator: "\n").count
-            field.tap()
-            pause(2)
-            try stop("side-v\(v)")
-            let lines = ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "no trace").split(separator: "\n")
-            for (i, line) in lines.enumerated().dropFirst(max(0, before - 12)).suffix(70) { XCTFail("TRACE v\(v) \(i) \(i < before ? "before" : "KEYS") \(line)") }
-            let last = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Nothing else changed'")).firstMatch
-            XCTFail("TRACE v\(v) 999 last line exists \(last.exists) \(last.exists ? "\(last.frame) hittable \(last.isHittable)" : "")")
+            for (row, name) in [("the release", "crowded"), ("Rig A", "plain")] {
+                let file = NSTemporaryDirectory() + "trace-\(v)-\(name).txt"
+                launch(["-trace", file, "-variant", "\(v)"])
+                element(row).tap()
+                pause(3)
+                let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
+                let before = ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").split(separator: "\n").count
+                field.tap()
+                pause(2)
+                try stop("side-\(name)-v\(v)")
+                let lines = ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "no trace").split(separator: "\n")
+                for (i, line) in lines.enumerated().dropFirst(max(0, before - 12)).suffix(70) { XCTFail("TRACE v\(v) \(name) \(i) \(i < before ? "before" : "KEYS") \(line)") }
+            }
         }
     }
 
