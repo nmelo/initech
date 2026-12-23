@@ -316,6 +316,7 @@ type Pane struct {
 	teardown              chan struct{}     // Closed when closeOffMain has finished. Guarded by mu.
 	journal               []JournalEntry    // Ring buffer of recent JSONL entries (cap journalRingSize).
 	jsonlDir              string            // Directory to search for session JSONL files.
+	codexThread           string            // The conversation a Codex seat's process was started with, "" for a new one; set before the pane is shown.
 	jsonlRealDir          string            // The same for the pane folder's real path, when a symlink makes it differ; "" otherwise.
 	sessUse               sessionUsage      // The transcript's last context reading (ini-484).
 	claudeCodeVersion     string            // The Claude Code version the pane's own transcript last named; "" before one does (ini-xl9).

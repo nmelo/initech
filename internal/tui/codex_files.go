@@ -29,6 +29,8 @@ import (
 const (
 	// codexFilesKeep is how long an answer stands when nothing changed.
 	codexFilesKeep = time.Minute
+	// codexFilesRetry is how long "not known" stands for a running seat.
+	codexFilesRetry = 5 * time.Second
 	// codexFilesSettle is how long after a seat's state changed an answer may
 	// still miss the file of the turn that began.
 	codexFilesSettle = 2 * time.Second
@@ -49,6 +51,7 @@ type codexSeatState struct {
 	pid     int // the pane's process, 0 when it does not run
 	turns   int // how often its state changed
 	changed time.Time
+	resumed string // the conversation its process was started with, "" for a new one
 	cfg     PaneConfig
 }
 
@@ -56,6 +59,14 @@ type codexSeatKnown struct {
 	codexSeatFile
 	pid, turns int
 	asked      time.Time
+}
+
+// stands is how long the answer is good for when nothing changed.
+func (k codexSeatKnown) stands() time.Duration {
+	if k.codexSeatFile == (codexSeatFile{}) {
+		return codexFilesRetry
+	}
+	return codexFilesKeep
 }
 
 // codexFiles keeps each Codex seat's conversation. Safe from any goroutine; a
@@ -84,7 +95,7 @@ func (c *codexFiles) of(seats []codexSeatState, wanted string) map[string]codexS
 	for _, s := range seats {
 		k, have := c.known[s.name]
 		ask = ask || s.pid > 0 && (!have || k.pid != s.pid || k.turns != s.turns ||
-			k.asked.Before(s.changed.Add(codexFilesSettle)) || now.Sub(k.asked) >= codexFilesKeep)
+			k.asked.Before(s.changed.Add(codexFilesSettle)) || now.Sub(k.asked) >= k.stands())
 	}
 	if ask {
 		c.read(seats, now)
@@ -136,6 +147,10 @@ func (c *codexFiles) read(seats []codexSeatState, now time.Time) {
 		} else if have && was.pid == s.pid {
 			next.codexSeatFile = was.codexSeatFile
 		}
+		if next.path == "" && s.resumed != "" {
+			// Its Codex has not opened the file yet.
+			next.codexSeatFile = ownFile(s.resumed)
+		}
 		if next.path != was.path {
 			LogInfo("codex", "conversation file changed", "agent", s.name, "engine", EngineCodex,
 				"id", codexlog.ID(next.path), "said_nothing", next.none, "same_process", have && was.pid == s.pid)
@@ -183,6 +198,12 @@ func (c *codexFiles) stopped(cfg PaneConfig) codexSeatFile {
 	if id == "" {
 		return codexSeatFile{none: true}
 	}
+	return ownFile(id)
+}
+
+// ownFile is the file of the conversation with this id, not known when it is
+// gone or not a seat's own.
+func ownFile(id string) codexSeatFile {
 	path := codexlog.Find(id)
 	if head, err := codexlog.HeadOf(path); err != nil || !head.Own {
 		return codexSeatFile{}
@@ -364,7 +385,7 @@ func (t *TUI) codexSeatFiles(views []PaneView, wanted string) map[string]codexSe
 			continue
 		}
 		p.mu.Lock()
-		s := codexSeatState{name: p.name, turns: p.activityTransitions, changed: p.activitySince, cfg: p.cfg}
+		s := codexSeatState{name: p.name, turns: p.activityTransitions, changed: p.activitySince, resumed: p.codexThread, cfg: p.cfg}
 		if p.alive {
 			s.pid = p.pid
 		}

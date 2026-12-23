@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -242,4 +243,27 @@ func TestTail_FromAFileWithNoMessage(t *testing.T) {
 	r.list(0, writeTranscript(t, []string{`{"type":"mode"}`}))
 	r.list(30, writeTranscript(t, []string{tline("user", "o1", at(-900), "long ago"), tline("user", "n1", at(20), "hello")}))
 	r.want("hello")
+}
+
+// lead2, ini-k5he: the first read of the file a pane moved to can fail. The
+// next one still sends only what is new, not the resumed conversation.
+func TestTail_AFailedFirstReadOfAResumedFileSendsNoHistory(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs a file that cannot be read")
+	}
+	r := newTailTrial(t)
+	at := func(s int) time.Time { return time.Unix(1_800_000_000+int64(s), 0) }
+	r.list(0, writeTranscript(t, []string{tline("user", "c1", at(-50), "current")}))
+	old := writeTranscript(t, []string{tline("user", "o1", at(-900), "old one"), tline("user", "o2", at(-899), "old two")})
+	if err := os.Chmod(old, 0); err != nil {
+		t.Fatal(err)
+	}
+	r.list(30, old)
+	if err := os.Chmod(old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	appendLine(t, old, tline("user", "o3", at(35), "typed after the resume"))
+	r.s.tailOnce()
+	r.s.tailOnce()
+	r.want("typed after the resume")
 }

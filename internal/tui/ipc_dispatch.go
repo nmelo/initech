@@ -182,7 +182,7 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 	}
 	info.Banner = bannerKind(rows, info.ModalLatched)
 	if p != nil && !KeepsClaudeTranscript(info.Engine) && (info.Banner == bannerNone || info.Banner == bannerUnknown) {
-		if b := agentBanner(p.agentReader().read(rows)); b != "" {
+		if b := agentBanner(p.agentFrameFrom(rows)); b != "" {
 			info.Banner = b
 		}
 	}

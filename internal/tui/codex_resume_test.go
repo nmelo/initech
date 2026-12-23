@@ -204,6 +204,10 @@ func TestCodexWakeStartupBudget(t *testing.T) {
 					resp.Error != "seat is awake, but initech could not confirm its conversation came back; peek seat" {
 					t.Fatalf("attempts (resume?) %v alive %v wait %v response %+v", attempts, live.IsAlive(), time.Since(start), resp)
 				}
+				// The app is told of the conversation the live child was started with.
+				if thread := map[string]string{"live": "00000000-0000-4000-8000-000000000001"}[mode]; live.codexThread != thread {
+					t.Errorf("the seat is known to be in %q, want %q", live.codexThread, thread)
+				}
 			})
 		})
 	}

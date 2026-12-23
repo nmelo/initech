@@ -3,7 +3,9 @@ package appserve
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -101,20 +103,43 @@ func (j joined) ReadAt(p []byte, off int64) (n int, err error) {
 	return n, io.EOF
 }
 
-// codexItem is what an item_completed line shows.
-type codexItem struct {
-	Type    string `json:"type"`
-	ID      string `json:"id"`
-	Status  string `json:"status"`
+// codexWords is text as Codex keeps it, in pieces.
+type codexWords struct {
 	Content []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	} `json:"content"`
+}
+
+// codexItem is what an item_completed line shows.
+type codexItem struct {
+	Type   string `json:"type"`
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	codexWords
 	Command  []string `json:"command"`
 	Output   string   `json:"aggregated_output"`
 	ExitCode *int     `json:"exit_code"`
 	Kind     string   `json:"kind"`
 	Agent    string   `json:"agent_path"`
+	// Changes are a FileChange's, by path.
+	Changes map[string]struct {
+		Type    string `json:"type"` // add, update or delete
+		Content string `json:"content"`
+		Diff    string `json:"unified_diff"`
+		MovedTo string `json:"move_path"`
+	} `json:"changes"`
+	// A McpToolCall's, a tool of a server Codex was given.
+	Server    string          `json:"server"`
+	Tool      string          `json:"tool"`
+	Arguments json.RawMessage `json:"arguments"`
+	Result    codexWords      `json:"result"`
+	Path      string          `json:"path"` // an ImageView's
+	Query     string          `json:"query"`
+	Results   []struct {
+		Title string `json:"title"`
+		URL   string `json:"url"`
+	} `json:"results"`
 }
 
 // codexLines is a Codex conversation's lineReader. An item is whole in its
@@ -182,6 +207,29 @@ func (r *codexLines) line(ln []byte) {
 			input, _ := json.Marshal(map[string]string{"description": strings.TrimPrefix(it.Agent, "/root/")})
 			r.tool(it.ID, rec.At, "Agent", input, string(input))
 		}
+	case "FileChange":
+		r.edits(it, rec.At)
+	case "McpToolCall":
+		name := it.Server + "." + it.Tool
+		detail := compactJSON(it.Arguments) + "\n\n" + it.Result.text()
+		if it.Status != "completed" {
+			detail += it.Status
+		}
+		r.tool(it.ID, rec.At, name, it.Arguments, detail)
+	case "ImageView":
+		input, _ := json.Marshal(map[string]string{"path": strings.TrimPrefix(it.Path, "file://")})
+		r.tool(it.ID, rec.At, "Read", input, string(input))
+	case "Extension":
+		if it.Kind != "web.search" {
+			r.tool(it.ID, rec.At, it.Kind, rec.Payload.Item, compactJSON(rec.Payload.Item))
+			break
+		}
+		input, _ := json.Marshal(map[string]string{"query": it.Query})
+		detail := string(input) + "\n"
+		for _, found := range it.Results {
+			detail += "\n" + found.Title + "\n" + found.URL + "\n"
+		}
+		r.tool(it.ID, rec.At, "WebSearch", input, detail)
 	default:
 		if !codexSilent[it.Type] {
 			r.skipped++
@@ -194,6 +242,32 @@ func (r *codexLines) line(ln []byte) {
 // waiting for its subagent.
 var codexSilent = map[string]bool{"Reasoning": true, "ContextCompaction": true, "CollabAgentToolCall": true}
 
+// edits adds a tool run for each file an item changed, in the order of their
+// paths: the item gives them in none.
+func (r *codexLines) edits(it codexItem, at time.Time) {
+	for i, path := range slices.Sorted(maps.Keys(it.Changes)) {
+		c, id, name, what := it.Changes[path], it.ID, "Edit", path
+		if i > 0 {
+			id += "/" + itoaInt(i)
+		}
+		switch c.Type {
+		case "add":
+			name = "Write"
+		case "delete":
+			what = "delete " + path
+		}
+		detail := c.Diff + c.Content
+		if c.MovedTo != "" {
+			detail = "moved to " + c.MovedTo + "\n" + detail
+		}
+		if it.Status != "completed" {
+			detail = "not applied: " + it.Status + "\n" + detail
+		}
+		input, _ := json.Marshal(map[string]string{"path": what})
+		r.tool(id, at, name, input, path+"\n\n"+detail)
+	}
+}
+
 // tool adds a tool run under a name the app counts in its own words.
 func (r *codexLines) tool(id string, at time.Time, name string, input json.RawMessage, detail string) {
 	line := toolSummary(name, input)
@@ -201,10 +275,10 @@ func (r *codexLines) tool(id string, at time.Time, name string, input json.RawMe
 		Tool: &ToolRun{Name: name, Summary: line, Detail: capText(detail, ToolDetailMax)}})
 }
 
-// text is the item's words; a picture among them reads as one.
-func (it codexItem) text() string {
+// text is the words; a picture among them reads as one.
+func (w codexWords) text() string {
 	var parts []string
-	for _, c := range it.Content {
+	for _, c := range w.Content {
 		switch {
 		case strings.EqualFold(c.Type, "text"):
 			parts = append(parts, c.Text)

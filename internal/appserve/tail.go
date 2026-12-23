@@ -33,6 +33,9 @@ type tailPos struct {
 	file   string
 	offset int64
 	newest time.Time
+	// moved: file is not the pane's first and no read of it has worked yet, so
+	// what a read gives can be history.
+	moved bool
 }
 
 // RunTail looks for new transcript lines every TailEvery until ctx ends.
@@ -74,14 +77,15 @@ func (s *Server) tailOnce() {
 				continue
 			}
 			if !known {
-				s.tails[key] = tailPos{ps.SessionFile, st.Size(), s.newestIn(ps.SessionFile)}
+				s.tails[key] = tailPos{file: ps.SessionFile, offset: st.Size(), newest: s.newestIn(ps.SessionFile)}
 				continue
 			}
-			moved := pos.file != ps.SessionFile
-			if moved {
-				pos = tailPos{file: ps.SessionFile, newest: pos.newest}
+			if pos.file != ps.SessionFile {
+				pos = tailPos{file: ps.SessionFile, newest: pos.newest, moved: true}
 			}
+			moved := pos.moved
 			msgs := s.readNew(&pos, st.Size())
+			pos.moved = moved && pos.offset == 0
 			if since := pos.newest; moved {
 				msgs = slices.DeleteFunc(msgs, func(m Message) bool { return !m.At.After(since) })
 			}

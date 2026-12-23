@@ -333,3 +333,44 @@ func TestCodex_TheFeedSendsNewMessages(t *testing.T) {
 	r.list(120, first)
 	r.want("the first", "a reply", "after the clear")
 }
+
+// File edits and web searches, in the shapes a real seat of Codex 0.177.3
+// wrote them: one entry a file, with what changed, and each search with what
+// it found. A search is an Extension, and so is a tool not known here, which
+// shows under its own name.
+func TestCodex_EditsAndSearchesAreOnThePage(t *testing.T) {
+	c := newCx(t)
+	raw := func(s int, item string) string {
+		return `{"timestamp":"` + cxT0.Add(time.Duration(s)*time.Second).Format(time.RFC3339) + `","type":"event_msg","payload":{"type":"item_completed","item":` + item + "}}\n"
+	}
+	path := c.put(1, cxHead(1, "")+
+		raw(1, `{"type":"FileChange","id":"p1","changes":{"/work/demo/fruit.txt":{"type":"update","unified_diff":"@@ -1,2 +1,2 @@\n-apples 3\n+apples 4\n pears 5\n","move_path":null},"/work/demo/plums.txt":{"type":"add","content":"plums 8\n"},"/work/demo/old.txt":{"type":"delete","content":"old\n"},"/work/demo/a.txt":{"type":"update","unified_diff":"","move_path":"/work/demo/b.txt"}},"status":"completed","stdout":"Success.","stderr":""}`)+
+		raw(2, `{"type":"FileChange","id":"p2","changes":{"/work/demo/x.txt":{"type":"add","content":"x\n"}},"status":"declined"}`)+
+		raw(3, `{"type":"Extension","id":"w1","kind":"web.search","query":"Go 1.0 release year","action":{"type":"search"},"results":[{"type":"text_result","title":"Go 1 is released","url":"https://example.com/go1","snippet":"The first release."}]}`)+
+		raw(4, `{"type":"Extension","id":"e1","kind":"image.thing","prompt":"a plum"}`)+
+		raw(5, `{"type":"McpToolCall","id":"m1","server":"demo","tool":"repeat_word","arguments":{"word":"plum"},"status":"completed","result":{"content":[{"type":"text","text":"plum plum "}]}}`)+
+		raw(6, `{"type":"McpToolCall","id":"m2","server":"demo","tool":"repeat_word","arguments":{"word":"fig"},"status":"failed","error":{"message":"no"}}`)+
+		raw(7, `{"type":"ImageView","id":"i1","path":"file:///work/demo/red.png"}`))
+	pg := c.page(path, 0, 50)
+	want := []struct{ id, name, text, detail string }{
+		{"p1", "Edit", "Edit: /work/demo/a.txt", "moved to /work/demo/b.txt"},
+		{"p1/1", "Edit", "Edit: /work/demo/fruit.txt", "-apples 3\n+apples 4\n pears 5"},
+		{"p1/2", "Edit", "Edit: delete /work/demo/old.txt", "old"},
+		{"p1/3", "Write", "Write: /work/demo/plums.txt", "plums 8"},
+		{"p2", "Write", "Write: /work/demo/x.txt", "not applied: declined"},
+		{"w1", "WebSearch", "WebSearch: Go 1.0 release year", "Go 1 is released\nhttps://example.com/go1"},
+		{"e1", "image.thing", "image.thing: a plum", `"kind":"image.thing"`},
+		{"m1", "demo.repeat_word", "demo.repeat_word", "{\"word\":\"plum\"}\n\nplum plum"},
+		{"m2", "demo.repeat_word", "demo.repeat_word", "{\"word\":\"fig\"}\n\nfailed"},
+		{"i1", "Read", "Read: /work/demo/red.png", ""},
+	}
+	if len(pg.Messages) != len(want) || pg.Skipped != 0 {
+		t.Fatalf("%q, skipped %d; want %d entries", texts(pg), pg.Skipped, len(want))
+	}
+	for i, w := range want {
+		m := pg.Messages[i]
+		if m.ID != w.id || m.Kind != KindTool || m.Tool == nil || m.Tool.Name != w.name || m.Text != w.text || !strings.Contains(m.Tool.Detail, w.detail) {
+			t.Errorf("%d: %s %q %+v\nwant %+v", i, m.ID, m.Text, m.Tool, w)
+		}
+	}
+}

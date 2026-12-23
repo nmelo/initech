@@ -192,6 +192,45 @@ func TestCodexFiles_AskedAgainWhenATurnBegins(t *testing.T) {
 	h.want("another process", []codexSeatState{seat}, "", map[string]codexSeatFile{"eng1": {none: true}})
 }
 
+// A seat brought back into its conversation is in it from the start, before
+// its Codex has started or opened the file. It has not "said nothing", nor when
+// that file is gone.
+func TestCodexFiles_AResumedSeatIsInItsConversationAtOnce(t *testing.T) {
+	h := newCodexHome(t)
+	h.proc(10, 1, "codex")
+	h.proc(20, 1, "sh") // its codex has not started yet
+	h.held[10] = []string{"/dev/null"}
+	path := h.conversation(1, time.Hour, ownSession)
+	for _, pid := range []int{10, 20} {
+		name := fmt.Sprint("eng", pid)
+		h.want(name, []codexSeatState{{name: name, pid: pid, resumed: codexTestID(1)}}, "", map[string]codexSeatFile{name: {path: path}})
+	}
+	h.want("its file is gone", []codexSeatState{{name: "eng3", pid: 10, resumed: codexTestID(9)}}, "", map[string]codexSeatFile{"eng3": {}})
+	next := h.conversation(2, 0, ownSession)
+	h.held[10] = []string{path, next}
+	h.at = h.at.Add(codexFilesKeep)
+	h.want("after a clear", []codexSeatState{{name: "eng10", pid: 10, resumed: codexTestID(1)}}, "", map[string]codexSeatFile{"eng10": {path: next}})
+}
+
+// Asked before its Codex is up, a seat is not known; that stands for a few
+// seconds, not a minute (seen on a real seat right after its window started).
+func TestCodexFiles_NotKnownIsAskedAgainSoon(t *testing.T) {
+	h := newCodexHome(t)
+	h.proc(10, 1, "sh")
+	seat := []codexSeatState{{name: "eng1", pid: 10, changed: h.at.Add(-time.Hour)}}
+	h.want("before its codex is up", seat, "", map[string]codexSeatFile{"eng1": {}})
+	h.proc(11, 10, "codex")
+	h.held[11] = []string{"/dev/null"}
+	h.want("at once", seat, "", map[string]codexSeatFile{"eng1": {}})
+	h.at = h.at.Add(codexFilesRetry)
+	h.want("a few seconds later", seat, "", map[string]codexSeatFile{"eng1": {none: true}})
+	h.at = h.at.Add(codexFilesRetry)
+	h.want("known", seat, "", map[string]codexSeatFile{"eng1": {none: true}})
+	if len(h.asks) != 1 {
+		t.Errorf("%d reads of open files, want one, once its codex is up", len(h.asks))
+	}
+}
+
 // A read that fails, or says nothing of a process, is not "said nothing": what
 // is known of the same process stands, and of a new one nothing is known.
 func TestCodexFiles_AFailedReadIsNotSaidNothing(t *testing.T) {
