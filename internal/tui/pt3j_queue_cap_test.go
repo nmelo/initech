@@ -185,7 +185,14 @@ func TestQueueCap_AWakingSendAnswersBeforeTheQueueIsTyped(t *testing.T) {
 		fillQueue(parked, 3, 4)
 		tu := newTestTUI(parked)
 		var spawned atomic.Int32
-		tu.paneSpawner = fakePaneSpawner(t, &spawned)
+		spawn := fakePaneSpawner(t, &spawned)
+		tu.paneSpawner = func(cfg PaneConfig, rows, cols int) (*Pane, error) {
+			p, err := spawn(cfg, rows, cols)
+			if err == nil {
+				p.noBracketedPaste = true
+			}
+			return p, err
+		}
 		start := time.Now()
 		resp := i35wIPC(t, func(c net.Conn) {
 			tu.handleIPCSend(c, IPCRequest{Target: "eng1", Text: "[from b] hello", Enter: true})

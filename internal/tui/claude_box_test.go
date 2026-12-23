@@ -186,7 +186,7 @@ func TestClaudeBox_AShortTextGetsNoLaterEnter(t *testing.T) {
 		}
 	})
 	claudeSeat(t, func(t *testing.T, s *boxSeat) { // no box was read at all
-		s.f.pasted = nil
+		s.f.pasted, s.f.key = nil, nil // nothing paints the box again
 		s.f.paint("Loading conversation...")
 		s.f.shows = "Loading conversation..."
 		if v := s.send("go on"); v.Outcome != DeliveryUnconfirmed || !strings.Contains(v.Reason, "may or may not have arrived") {

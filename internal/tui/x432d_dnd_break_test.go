@@ -116,6 +116,7 @@ func TestDNDBreak_UrgentToAnAgentNotInItIsAPlainSend(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		logs := captureLogs(t)
 		p, events, typed := dndPane(t, "a")
+		p.noBracketedPaste = true // a Claude pane that draws no box takes one message at a time
 		tu := newTestTUI(p)
 		for _, from := range []string{"super", "eng1"} {
 			if r := dndSend(t, tu, from, true, "[from "+from+"] plain"); !r.OK {
@@ -292,6 +293,7 @@ func TestDNDBreak_EveryRelayCarriesTheSender(t *testing.T) {
 
 		// A forwarded send delivered by this TUI is judged by its sender.
 		p, _, typed := dndPane(t, "a")
+		p.noBracketedPaste = true // a Claude pane that draws no box takes one message at a time
 		tu = newTestTUI(p)
 		p.startDND()
 		if v, err := tu.deliverForwardedSend("a", "[operator] forwarded", true, sendOrigin{From: operatorSender}); err != nil || v.Outcome == DeliveryHeld {

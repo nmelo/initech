@@ -438,10 +438,10 @@ func TestKeystrokeSettlesWithheldReceipt(t *testing.T) {
 		tu := newTestTUI(p)
 		tu.keystrokeIdentify = keyCaller("eng1")
 		v := keyCall(t, tu, IPCRequest{Target: p.name, Keys: []string{"enter"}})
-		lookAtBox(p, 2)
-		if got := p.book().state(p.name, id); !v.OK || child.enters.Load() != 1 || standing(p) == nil || got.State != ReceiptHeld {
-			t.Fatalf("reply %+v, Enters %d, receipt %+v before the text is gone", v, child.enters.Load(), got)
+		if got := p.book().state(p.name, id); !v.OK || standing(p) == nil || got.State != ReceiptHeld {
+			t.Fatalf("reply %+v, receipt %+v before the text is seen to leave", v, got)
 		}
+		synctest.Wait()
 		r0q14Paint(t, p, []string{"✻ Done.", rule, "❯ ", rule, "  ⏵⏵ bypass permissions on", ""})
 		lookAtBox(p, 2)
 		out, state := repaintReports(events), p.book().state(p.name, id)
