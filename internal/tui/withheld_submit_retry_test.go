@@ -4,7 +4,6 @@ import (
 	"io"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
@@ -51,22 +50,28 @@ func TestWithheldSubmit_DeliversOnceTheComposerRepaintsHoldingOurText(t *testing
 
 	composerShowing(emu, "") // busy agent: composer present, body not rendered
 	withholdSubmit(p, newPendingSubmit("deploy the thing", "bracketed", ""), "", "")
-	if p.pendingSubmit == nil {
-		t.Fatal("withholding did not arm a retry, so nothing can ever deliver it")
+	if standing(p) == nil {
+		t.Fatal("withholding left no record, so nothing can ever deliver it")
 	}
 	drainRetryEvents(ch)
 
 	// The agent finally repaints, and our text is there.
 	composerShowing(emu, "deploy the thing")
-	p.maybeRetryWithheldSubmit()
+	lookAtBox(p, 1)
+	if got := w.keys(t); got != "" {
+		t.Fatalf("one look pressed %q", got)
+	}
+	lookAtBox(p, 1)
 	if got := strings.Count(w.keys(t), "\r"); got != 1 {
 		t.Errorf("want exactly 1 submit after the composer repainted holding our text, got %d", got)
 	}
-	if p.pendingSubmit != nil {
-		t.Error("pendingSubmit still armed after delivery: it would fire again")
+	composerShowing(emu, "")
+	lookAtBox(p, 2)
+	if standing(p) != nil {
+		t.Error("the record still stands after the text left the box: it would fire again")
 	}
-	if evs := drainRetryEvents(ch); len(evs) == 0 || !strings.Contains(evs[0].Detail, "delivered") {
-		t.Errorf("delivery not surfaced to the operator: %+v", evs)
+	if evs := drainRetryEvents(ch); len(evs) != 0 {
+		t.Errorf("a good end is silent, reported %+v", evs)
 	}
 }
 
@@ -83,18 +88,13 @@ func TestWithheldSubmit_NeverForgesASubmitWhenTheComposerChanged(t *testing.T) {
 
 	// The operator started typing, or the agent cleared and reused the composer.
 	composerShowing(emu, "something the operator is typing")
-	p.maybeRetryWithheldSubmit()
-	p.maybeRetryWithheldSubmit()
+	lookAtBox(p, 2)
 	if got := strings.Count(w.keys(t), "\r"); got != 0 {
 		t.Errorf("FORGED SUBMIT: sent %d Enter(s) into a composer that no longer holds our text", got)
 	}
-	if p.pendingSubmit != nil {
-		t.Error("pendingSubmit still armed: it would keep watching a composer that moved on")
-	}
-	evs := drainRetryEvents(ch)
-	if len(evs) == 0 || !strings.HasPrefix(evs[0].Detail, notSubmittedPrefix) {
-		t.Errorf("an undeliverable message was not surfaced loudly: %+v", evs)
-	}
+	ageBox(p, emptyBoxHoldBound)
+	lookAtBox(p, 1)
+	toldFailed(t, ch, "peek before you send it again")
 }
 
 // While nothing has changed, the retry waits rather than giving up or guessing.
@@ -104,11 +104,11 @@ func TestWithheldSubmit_KeepsWaitingWhileTheComposerHasNotRepainted(t *testing.T
 
 	composerShowing(emu, "")
 	withholdSubmit(p, newPendingSubmit("deploy the thing", "bracketed", ""), "", "")
-	p.maybeRetryWithheldSubmit()
+	lookAtBox(p, 2)
 	if got := strings.Count(w.keys(t), "\r"); got != 0 {
 		t.Errorf("submitted %d time(s) while the composer had not repainted", got)
 	}
-	if p.pendingSubmit == nil {
+	if standing(p) == nil {
 		t.Error("gave up while still inside the window: the busy agent it is waiting for had not answered yet")
 	}
 }
@@ -122,22 +122,15 @@ func TestWithheldSubmit_GivesUpLoudlyAfterTheWindow(t *testing.T) {
 	withholdSubmit(p, newPendingSubmit("deploy the thing", "bracketed", ""), "", "")
 	drainRetryEvents(ch)
 
-	p.mu.Lock()
-	p.pendingSubmit.deadline = time.Now().Add(-time.Second)
-	p.mu.Unlock()
-	p.maybeRetryWithheldSubmit()
-
-	// The retry decides synchronously; its report is an event (no sleep).
-	ev := nextSubmitReport(ch)
+	ageBox(p, emptyBoxHoldBound)
+	lookAtBox(p, 1)
 	if got := strings.Count(w.keys(t), "\r"); got != 0 {
 		t.Errorf("submitted %d time(s) after giving up", got)
 	}
-	if p.pendingSubmit != nil {
-		t.Error("still armed after the window expired: it would spin")
-	}
-	// Nobody can infer loss from an empty box. Only report our own action.
-	if !strings.HasPrefix(ev.Detail, notSubmittedPrefix) {
-		t.Errorf("missing not-submitted report: %+v", ev)
+	// Our text never showed, so sending it again is safe, and that is said.
+	toldFailed(t, ch, "never showed in eng2's box; send it again")
+	if standing(p) != nil {
+		t.Error("the record still stands after the wait: it would spin")
 	}
 }
 
@@ -177,7 +170,7 @@ func TestWithheldSubmit_RetryNeverRewritesTheBodyToThePTY(t *testing.T) {
 	composerShowing(emu, "")
 	withholdSubmit(p, newPendingSubmit("deploy the thing", "bracketed", ""), "", "")
 	composerShowing(emu, "deploy the thing")
-	p.maybeRetryWithheldSubmit()
+	lookAtBox(p, 2)
 
 	// POSITIVE CONTROL FIRST. Without it this test cannot fail: if reading the
 	// tty side does not work, "the body never appeared" is satisfied by an

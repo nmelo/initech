@@ -20,9 +20,9 @@ const undeliveredSubmitPrefix = "NOT delivered ("
 // path could not see (ini-k3g2).
 const unconfirmedSubmitPrefix = "could not confirm delivery ("
 
-// deliveredLateSubmitPrefix opens the belt's report that a withheld submit
-// went out after all (ini-33ma).
-const deliveredLateSubmitPrefix = "delivered after the composer repainted ("
+// notSubmittedPrefix, like the one above, opens a report that only an older
+// initech on another machine still sends.
+const notSubmittedPrefix = "not submitted ("
 
 // One TUI/daemon session runs per process. Sharing this lazy cache covers all
 // panes, including replacements, without adding any work to pane startup.

@@ -67,5 +67,18 @@ func (b *appBackend) Send(r appserve.Rig, pane, text string, enter bool) appserv
 	if verdict == "" {
 		verdict = tui.DeliveryDeferred
 	}
-	return appserve.Typed{Verdict: verdict, Words: strings.TrimRight(out.String(), "\n")}
+	return appserve.Typed{Verdict: appVerdict(verdict), Words: strings.TrimRight(out.String(), "\n")}
+}
+
+// appVerdict is a send's verdict in the words the app knows. It shows any other
+// as a question, though the agent did take these two: a message steered into a
+// running task has arrived, and one in the agent's own queue goes in by itself.
+func appVerdict(v string) string {
+	switch v {
+	case tui.DeliverySteered:
+		return tui.DeliveryDelivered
+	case tui.DeliveryQueued:
+		return tui.DeliveryHeld
+	}
+	return v
 }

@@ -137,7 +137,7 @@ func (p *Pane) putBack(m QueuedMessage) {
 // stands in the box, was left there, or ended without from knowing. It may
 // type nothing and press one Enter, the sender's own.
 func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
-	if p.agentReader() == noAgentReader {
+	if !p.keepsBoxText() {
 		return SendVerdict{}, false
 	}
 	mail := p.mailbox()
@@ -201,15 +201,16 @@ func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
 // sendersEnter presses one Enter for a text that was left in the box, because
 // its sender sent the same words again.
 func (p *Pane) sendersEnter(b *boxText, o sendOrigin) SendVerdict {
-	f := p.readAgentFrame()
-	if (p.InDND() && o.From != superPaneName) || f.dialog || p.dialogLatched() || !b.holdsExactly(p, f) {
+	f := b.frame(p)
+	if (p.InDND() && o.From != superPaneName) || f.dialog || p.dialogLatched() || !b.holdsByHand(p, f) {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text is still in %s's box, and it cannot be submitted now; peek %s", p.name, p.name)}
 	}
 	if r := p.enterBoxText(b, f); r != enterPressed && r != enterMaybe {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text is still in %s's box, and it cannot be submitted now; peek %s", p.name, p.name)}
 	}
 	b.enters = max(b.enters, boxEnters) // no automatic one follows
-	b.left, b.told, b.waitSince = false, false, time.Now()
+	b.left, b.told, b.kept, b.waitSince = false, false, true, time.Now()
+	p.boxWaits.Store(true)
 	mail := p.mailbox()
 	mail.mu.Lock()
 	b.msg.told = time.Time{}

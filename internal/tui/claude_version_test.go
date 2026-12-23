@@ -23,8 +23,8 @@ func measuredOnlyVersionProbe() *claudeVersionProbe {
 func awaitVersionSurface(t *testing.T, events <-chan AgentEvent) AgentEvent {
 	t.Helper()
 	ev := <-events
-	if ev.Type != EventAgentStalled || !strings.HasPrefix(ev.Detail, notSubmittedPrefix) {
-		t.Fatalf("not a withheld submit report: %+v", ev)
+	if ev.End != endFailed || !strings.Contains(ev.ToSender, "not submitted") || strings.Contains(ev.ToSender, "measured") {
+		t.Fatalf("not the report of a failed end: %+v", ev)
 	}
 	return ev
 }
@@ -40,13 +40,14 @@ func TestClaudeVersion_OffsetMismatchSurfacesBothVersions(t *testing.T) {
 	// now mismatched: the real proof must reject this literal 60-line/58 pair.
 	const changedConvention = "[Pasted text #1 +58 lines]"
 	p.emu.Write([]byte(proofScreen("❯ " + changedConvention)))
-	if p.pendingSubmit.provesSubmit(p, emuRowsBlocking(p.emu), false) {
+	if p.boxText.claude.provesSubmit(p, emuRowsBlocking(p.emu), false) {
 		t.Fatal("fixture did not reach the failed ownership proof")
 	}
-	p.maybeRetryWithheldSubmit()
-	p.maybeRetryWithheldSubmit()
+	lookAtBox(p, 2)
+	ageBox(p, emptyBoxHoldBound)
+	lookAtBox(p, 1)
 	ev := awaitVersionSurface(t, events)
-	for _, want := range []string{"measured against " + collapsedPasteMeasuredVersion, "running 2.1.240", withheldOtherText} {
+	for _, want := range []string{"measured against " + collapsedPasteMeasuredVersion, "running 2.1.240", "+58 lines; ours would read +59"} {
 		if !strings.Contains(ev.Detail, want) {
 			t.Fatalf("missing %q: %s", want, ev.Detail)
 		}
@@ -55,8 +56,8 @@ func TestClaudeVersion_OffsetMismatchSurfacesBothVersions(t *testing.T) {
 		t.Fatal(runner.Calls)
 	}
 	checkVersionsInEventLog(t, ev, collapsedPasteMeasuredVersion, "2.1.240")
-	// The resolver's compare-and-clear prevents duplicate reporting or lookup.
-	p.maybeRetryWithheldSubmit()
+	// The record is over: no second report and no second lookup.
+	lookAtBox(p, 2)
 	select {
 	case ev := <-events:
 		t.Fatalf("duplicate report: %+v", ev)
@@ -97,7 +98,7 @@ func TestClaudeVersion_SuccessfulProofNeverQueriesVersion(t *testing.T) {
 	})
 	armWithheld(p, longBody(60))
 	p.emu.Write([]byte(proofScreen("❯ [Pasted text #1 +59 lines]")))
-	p.maybeRetryWithheldSubmit()
+	lookAtBox(p, 2)
 	if keys := (&e1Rig{p: p, submits: submits}).keys(t); keys != "\r" {
 		t.Fatal("positive proof did not submit")
 	}
@@ -126,9 +127,8 @@ func TestClaudeVersion_ConcurrentFailuresShareOneSessionLookup(t *testing.T) {
 	events := make(chan AgentEvent, 8)
 	for i := 0; i < 4; i++ {
 		p := &Pane{name: "eng", eventCh: events, claudeVersion: probe}
-		ps := newPendingSubmit("a message that cannot be proven", "bracketed", "")
-		p.pendingSubmit = ps
-		p.surfaceUndeliveredSubmit(ps, "proof failed")
+		p.reportClaudeEnd(newPendingSubmit("a message that cannot be proven", "bracketed", ""),
+			AgentEvent{End: endFailed, ToSender: "not submitted: proof failed"})
 	}
 	close(release)
 	for i := 0; i < 4; i++ {
@@ -153,8 +153,8 @@ func TestClaudeVersion_MissingBinaryIsCachedAndReportsMeasuredOnly(t *testing.T)
 		p.claudeVersion = probe
 		armWithheld(p, longBody(60))
 		p.emu.Write([]byte(proofScreen("❯ [Pasted text #1 +58 lines]")))
-		p.maybeRetryWithheldSubmit()
-		p.maybeRetryWithheldSubmit()
+		ageBox(p, emptyBoxHoldBound)
+		lookAtBox(p, 1)
 		ev := awaitVersionSurface(t, events)
 		if !strings.Contains(ev.Detail, "measured against "+collapsedPasteMeasuredVersion) || strings.Contains(ev.Detail, "running ") {
 			t.Fatal(ev.Detail)
@@ -177,8 +177,8 @@ func TestClaudeVersion_HungLookupDoesNotHoldSendLockAndTimesOut(t *testing.T) {
 		armWithheld(p, longBody(60))
 		p.emu.Write([]byte(proofScreen("❯ [Pasted text #1 +58 lines]")))
 		returned := make(chan struct{})
-		p.maybeRetryWithheldSubmit()
-		go func() { p.maybeRetryWithheldSubmit(); close(returned) }()
+		ageBox(p, emptyBoxHoldBound)
+		go func() { lookAtBox(p, 1); close(returned) }()
 		select {
 		case <-started:
 		case <-time.After(time.Second):

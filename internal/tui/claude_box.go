@@ -1,0 +1,248 @@
+package tui
+
+import (
+	"fmt"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nmelo/initech/internal/config"
+)
+
+// Claude's text in the box. The record is the one the other agents have
+// (boxText): it owns every Enter after the send's own second, and every end.
+// pendingSubmit is the send's own first second and, for the record, the proof
+// that a Claude box holds our text (provesSubmit, stuckBodyProven).
+
+// frame reads the pane the way this record's proof needs it.
+func (b *boxText) frame(p *Pane) agentFrame {
+	if b.claude == nil {
+		return p.readAgentFrame()
+	}
+	f := agentFrame{writes: p.writes.Load()} // before the read: a later write makes it stale
+	rows, ok := tryScreenRows(p)
+	if !ok || len(rows) == 0 {
+		return f
+	}
+	f.screen, f.dialog = rows, screenShowsModal(rows)
+	if shape, _ := submitFrameRows(rows); f.dialog || shape != wholeBox {
+		return f
+	}
+	f.box = true
+	if cols, _ := p.emuSize(); submitHasDraft(rows, cols) {
+		f.draft, _ = submitBox(rows)
+	}
+	return f
+}
+
+// claudeHolds reports whether f's box holds our text and nothing else. The
+// second proof is for a tile that shows only a part of the text: it counts only
+// once an Enter of ours went out, because the send had proven the whole then.
+func (b *boxText) claudeHolds(p *Pane, f agentFrame) bool {
+	if f.screen == nil || f.dialog || p.dialogLatched() || p.operatorKeys.Load() != b.keys {
+		return false
+	}
+	// A label does not say whose text it stands for: it is ours only in a box
+	// that was read empty before the paste.
+	if collapsedPaste.MatchString(f.draft) && !b.before.free() {
+		return false
+	}
+	return b.claude.provesSubmit(p, f.screen, false) || b.enters > 0 && stuckBodyProven(p, b.claude)
+}
+
+// holdsByHand is holdsExactly for an Enter that somebody asks for. A text too
+// short for the proof counts too, when the box shows exactly it.
+func (b *boxText) holdsByHand(p *Pane, f agentFrame) bool {
+	if b.holdsExactly(p, f) {
+		return true
+	}
+	if b.claude == nil || f.screen == nil || p.operatorKeys.Load() != b.keys {
+		return false
+	}
+	s := keystrokeClassifyRows(p, f.screen)
+	return s.kind == kindComposer && len(s.draft) > 0 && noAgentReader.matchesUntakenDraft(s.draft, b.text)
+}
+
+// turnShown reports our text as a turn of the conversation or in the agent's
+// own queue.
+func (b *boxText) turnShown(p *Pane, f agentFrame) bool {
+	if b.claude != nil {
+		return f.box && bodyShownAbove(f.screen, b.claude)
+	}
+	r := p.agentReader()
+	return b.proof.userTurn(r, f.transcript) || b.proof.queueIndex(r, f.queued) != -1
+}
+
+// replaced reports a Claude box that held our text and now holds another one:
+// Claude puts a stashed draft back, or offers a next message. Only a box that
+// shows no part of ours counts.
+func (b *boxText) replaced(p *Pane, f agentFrame) bool {
+	if b.claude == nil || !b.seen || !f.box || f.draft == "" {
+		return false
+	}
+	tail, _, _ := composerTailFromRows(f.screen)
+	return !boxRunIsOurs(p, b.claude) && !composerHoldsOurBody(p, tail, b.claude)
+}
+
+// pressClaudeEnter presses the pane's submit key for the draft read in f, and
+// only while f is still what the screen shows.
+func (p *Pane) pressClaudeEnter(f agentFrame, keys uint64) enterResult {
+	// Never into a dialog: checked at the moment of pressing.
+	if paneHasModal(p) {
+		return enterFailed
+	}
+	// An operator paste or stream key must not slip between the last edit
+	// check and responseLoop queueing the encoded Enter.
+	defer p.holdOperatorInput()()
+	if p.operatorKeys.Load() != keys || p.isClosing() {
+		return enterFailed
+	}
+	if p.outputPending.Load() || p.writes.Load() != f.writes {
+		return enterStale
+	}
+	sendSubmitKey(p.emu, p.submitKey)
+	p.awaitEncodedInput()
+	return enterPressed
+}
+
+// newClaudeBoxText is the record for the text a Claude send has typed.
+func (p *Pane) newClaudeBoxText(ps *pendingSubmit) *boxText {
+	b := &boxText{
+		msg: waitingFrom(p.beingSent(ps.text, true), time.Now()), text: ps.text, claude: ps,
+		keys: ps.keysBeforePaste.Load(), typed: true,
+		seen: ps.echoed || ps.seenInBox, enters: ps.enters, lastEnter: ps.enteredAt,
+	}
+	if rows := ps.screenBefore; rows != nil {
+		b.turnBefore = bodyShownAbove(rows, ps)
+		_, _, b.before.box = composerTailFromRows(rows)
+		if cols, _ := p.emuSize(); submitHasDraft(rows, cols) {
+			b.before.draft, _ = submitBox(rows)
+		}
+	}
+	return b
+}
+
+// keepClaudeText is the end of a Claude send that could not confirm its text.
+// initech goes on with it, except where it could never prove it: under
+// minProvenRunes the words may be a person's own, or Claude's suggestion.
+func (p *Pane) keepClaudeText(ps *pendingSubmit) SendVerdict {
+	b := p.newClaudeBoxText(ps)
+	if utf8.RuneCountInString(ps.bodyFlat) >= minProvenRunes {
+		return p.keepBoxText(b)
+	}
+	p.mu.Lock()
+	b.kept = !p.sendWaited // nobody hears the answer of held mail
+	p.mu.Unlock()
+	f := b.frame(p)
+	switch {
+	case b.keys != p.operatorKeys.Load():
+		return p.endBoxText(b, p.typedAfterVerdict())
+	case b.enters > 0 && !b.holdsByHand(p, f):
+		return p.endBoxText(b, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Arrived)})
+	}
+	v := SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: too short to prove it is ours; your text is in %s's box, peek %s", p.name, p.name)}
+	p.setBoxText(b)
+	p.leaveBoxText(b, v.Reason)
+	return v
+}
+
+// reportClaudeEnd reports a failed end with what the event log needs when a
+// new Claude Code draws its box in another way: what was not recognised, and
+// the version it was measured against. The sender's line stays as it is.
+func (p *Pane) reportClaudeEnd(ps *pendingSubmit, ev AgentEvent) {
+	why := ps.unsure
+	if rows, ok := tryScreenRows(p); ok && len(rows) > 0 && p.IsAlive() {
+		tail, _, _ := composerTailFromRows(rows)
+		if m := placeholderMismatch(tail, ps); m != "" {
+			why = m
+		}
+	}
+	if why != "" {
+		why += "; "
+	}
+	probe := p.claudeVersion
+	if probe == nil {
+		probe = sessionClaudeVersion
+	}
+	// The lookup may not hold up the send lock or the maintenance tick.
+	events, quit, sink := p.eventCh, p.eventQuit, p.reportSink.Load()
+	probe.report(func(versions string) {
+		ev.Detail += " (" + why + versions + ")"
+		deliverReport(events, quit, sink, ev)
+	})
+}
+
+// holdBehindBox keeps a message for a Claude pane while the box still holds a
+// text initech goes on with, or while mail waits that was sent behind one.
+func (p *Pane) holdBehindBox(text string, enter bool) (SendVerdict, bool) {
+	b := p.boxText
+	blocked := b != nil && !b.left
+	p.mu.Lock()
+	draining := p.redelivering != nil && p.redelivering.Text == text && p.redelivering.Enter == enter
+	p.mu.Unlock()
+	if !blocked && (draining || !p.mailBehindBox()) {
+		return SendVerdict{}, false
+	}
+	if m, ok := p.takeRedelivery(text, enter); ok {
+		p.requeueFront(m)
+		return SendVerdict{Outcome: DeliveryDeferred, Receipt: m.Receipt}, true
+	}
+	reason := "waiting for earlier messages"
+	if blocked {
+		reason = "its box still holds an unsent message from " + senderName(b.msg.From)
+	}
+	return p.holdAgentMessage(QueuedMessage{Message: p.beingSent(text, enter), Since: time.Now(), behindBox: true}, agentFrame{}, reason), true
+}
+
+// keepsBoxText reports a pane whose sends leave a record. OpenCode checks its
+// own box, and a raw pane has none that is read.
+func (p *Pane) keepsBoxText() bool {
+	return p.agentReader() != noAgentReader || p.typesClaudeStyle()
+}
+
+// typesClaudeStyle reports a pane that gets a bracketed paste checked in
+// Claude's box.
+func (p *Pane) typesClaudeStyle() bool {
+	return p.agentReader() == noAgentReader && !p.noBracketedPaste && p.AgentType() != config.AgentTypeOpenCode
+}
+
+// moveBoxText hands a Claude text to the pane's successor: a resumed Claude
+// Code session keeps its draft (ini-w6kr). Not on the caller's goroutine: a
+// send that is ending can still hold the old pane.
+func (p *Pane) moveBoxText(to *Pane) {
+	p.sendMu.Lock()
+	b := p.boxText
+	if b == nil || b.claude == nil {
+		p.sendMu.Unlock()
+		return
+	}
+	if to == nil || p.operatorKeys.Load() != b.keys {
+		// The new pane cannot tell of keys typed into this one.
+		p.endBoxText(b, boxClosedVerdict(p, b))
+		p.sendMu.Unlock()
+		return
+	}
+	p.setBoxText(nil)
+	p.sendMu.Unlock()
+
+	to.sendMu.Lock()
+	defer to.sendMu.Unlock()
+	if to.boxText != nil || to.operatorKeys.Load() != 0 {
+		to.endBoxText(b, boxClosedVerdict(p, b))
+		return
+	}
+	// It has to be seen again there before an empty box says anything.
+	b.keys, b.seen, b.oursReads, b.emptyReads, b.waitSince = 0, false, 0, 0, time.Now()
+	b.claude.keysBeforePaste.Store(0)
+	to.setBoxText(b)
+	LogInfo("inject", "unsent text carried to the replacement pane", "pane", to.name, "receipt", b.msg.Receipt)
+}
+
+// endRemovedBoxText ends the record of an agent that is removed. It takes the
+// send lock, so never on the main goroutine itself.
+func (p *Pane) endRemovedBoxText() {
+	p.sendMu.Lock()
+	defer p.sendMu.Unlock()
+	if b := p.boxText; b != nil {
+		p.endBoxText(b, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: fmt.Sprintf("not submitted so far, and %s was removed: it may or may not have arrived", p.name)})
+	}
+}

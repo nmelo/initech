@@ -2,9 +2,9 @@ package tui
 
 import (
 	"io"
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 // ini-w6kr: on a short pane (north's qa2, 55x6) Claude Code 2.1.326's
@@ -138,21 +138,21 @@ func TestShortPaneW6kr_ARestartCarriesTheMessageToTheNewPane(t *testing.T) {
 		e1Rule,
 		"  ⎇ main │ Opus 5.5 │ Fifth …",
 	})
-	tui := newTestTUI(r.p)
-	tui.replacePane(0, np)
-	if xl9Pending(np) != r.ps || xl9Pending(r.p) != nil {
-		t.Fatalf("the withheld message did not move: new %p old %p, want %p on the new pane", xl9Pending(np), xl9Pending(r.p), r.ps)
+	b := standing(r.p)
+	newTestTUI(r.p).replacePane(0, np)
+	for standing(np) == nil { // it moves beside the main goroutine
+		runtime.Gosched()
 	}
-	np.judgeWithheld(r.ps, time.Now()) // the draft is ours, cropped: no verdict
-	if xl9Pending(np) != r.ps {
+	if standing(np) != b || standing(r.p) != nil {
+		t.Fatal("the withheld message did not move")
+	}
+	lookAtBox(np, 1) // the draft is ours, cropped: no verdict, and one look presses nothing
+	if standing(np) == nil {
 		t.Fatal("our own cropped draft in the new box ended the message")
 	}
 	paintRows(t, np, e1Delivered)
-	np.judgeWithheld(r.ps, time.Now())
-	np.judgeWithheld(r.ps, time.Now())
-	if ev := nextSubmitReport(npEvents); !strings.HasPrefix(ev.Detail, notSubmittedPrefix) {
-		t.Fatalf("event %q, want external submission in the new pane", ev.Detail)
-	}
+	lookAtBox(np, 2)
+	toldFailed(t, npEvents, "may or may not have arrived")
 }
 
 // An exit with no replacement ends the watch at the deadline.
@@ -166,18 +166,13 @@ func TestShortPaneW6kr_AnExitNotReplacedIsNotDeliveredAtTheDeadline(t *testing.T
 	r.p.mu.Lock()
 	r.p.alive = false
 	r.p.mu.Unlock()
-	old := sweepGo
-	sweepGo = func(f func()) { f() } // in line: what the sweep decides is done on return
-	t.Cleanup(func() { sweepGo = old })
-	sweepWithheldSubmitsIn([]PaneView{r.p}, time.Now())
+	lookAtBox(r.p, 2)
 	if !r.pending() {
 		t.Fatal("a dead pane was ended before its deadline: a replacement may still come")
 	}
 	r.pastDeadline()
-	sweepWithheldSubmitsIn([]PaneView{r.p}, time.Now())
-	if ev := nextSubmitReport(r.events); !strings.HasPrefix(ev.Detail, notSubmittedPrefix) || !strings.Contains(ev.Detail, "the pane exited and was not replaced") {
-		t.Fatalf("event %q", ev.Detail)
-	}
+	lookAtBox(r.p, 1)
+	toldFailed(t, r.events, "may or may not have arrived")
 }
 
 // Live check (6 rows): the Enter went, but the pre-Enter sighting never saw

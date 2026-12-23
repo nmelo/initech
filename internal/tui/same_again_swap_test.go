@@ -28,7 +28,7 @@ func (s *boxSeat) swapped(t *testing.T) *boxSeat {
 // Mail that woke an agent stands late in the new pane's box. Its sender sends
 // the same words again.
 func TestSwap_AResendFindsMailThatWokeTheAgent(t *testing.T) {
-	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+	eachWaitingEngine(t, func(t *testing.T, s *boxSeat) {
 		s.set(func() { s.box = "a person's words" })
 		first := s.resend(boxNote, "eng1", true, false)
 		n := s.swapped(t)
@@ -58,7 +58,7 @@ func TestSwap_AnEndIsRememberedAcrossAWake(t *testing.T) {
 			t.Fatalf("it went in: %+v", v)
 		}
 	})
-	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+	eachWaitingEngine(t, func(t *testing.T, s *boxSeat) {
 		s.ignores = 99
 		s.unheard(boxNote, "eng1", true, false) // an Enter is out when the pane ends
 		n := s.swapped(t)
@@ -101,7 +101,7 @@ func TestSwap_ANewConversationForgetsWhatWentIn(t *testing.T) {
 					t.Fatalf("the task for the new conversation: %+v", v)
 				}
 			})
-			eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+			eachWaitingEngine(t, func(t *testing.T, s *boxSeat) {
 				s.set(func() { s.box = "a person's words" })
 				first := s.resend(boxNote, "eng1", true, false)
 				s.p.forgetWentIn()
@@ -266,7 +266,7 @@ func TestSwap_TheRealWakeForgetsOnlyForANewConversation(t *testing.T) {
 // Mail that waited through a clear is typed after it, and is still known in
 // the box. What may have arrived is refused once, clear or not.
 func TestSwap_AClearForgetsNothingThatIsNotIn(t *testing.T) {
-	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+	eachWaitingEngine(t, func(t *testing.T, s *boxSeat) {
 		s.set(func() { s.box = "a person's words" })
 		s.resend(boxNote, "eng1", true, false)
 		s.p.forgetWentIn()

@@ -5,7 +5,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
 // ini-hkxn, rules 2, 4 and 5: a WITHHELD writes a capture; a withheld
@@ -68,21 +67,17 @@ func TestWithheld326_ANotDeliveredEndTellsTheSenderOnce(t *testing.T) {
 	xl9LogDir(t)
 	p, _, events := proofPaneSized(t, 49, 16)
 	p.setSendFrom("eng5")
-	withholdSubmit(p, newPendingSubmit(hkxnBody, "bracketed", ""), "", "")
+	v := withholdSubmit(p, newPendingSubmit(hkxnBody, "bracketed", ""), "", "")
 	p.setSendFrom("")
-	ps := xl9Pending(p)
-	if ps == nil || ps.from != "eng5" {
-		t.Fatalf("pending submit = %+v, want it to carry the sender eng5", ps)
+	b := checkHeld(t, p, v, notSeenYet)
+	if b.msg.From != "eng5" {
+		t.Fatalf("the record carries the sender %q", b.msg.From)
 	}
 	nextSubmitReport(events) // the withhold's own "submit withheld" event
-	p.surfaceUndeliveredSubmit(ps, "the composer no longer holds our text")
-	ev := nextSubmitReport(events)
-	if ev.From != "eng5" || !strings.HasPrefix(ev.ToSender, "your message to eng2 (receipt "+ps.receipt+") was not submitted by initech: ") ||
-		!strings.Contains(ev.ToSender, "the composer no longer holds our text") {
-		t.Fatalf("report event = %+v", ev)
-	}
-	// A second resolver finds it gone: no second report.
-	p.surfaceUndeliveredSubmit(ps, "again")
+	ageBox(p, emptyBoxHoldBound)
+	lookAtBox(p, 1)
+	ev := toldFailed(t, events, "your message to eng2 (receipt "+v.Receipt+"): not submitted: ")
+	lookAtBox(p, 2) // it is over: no second report
 	select {
 	case ev2 := <-events:
 		t.Fatalf("a second report: %+v", ev2)
@@ -143,19 +138,21 @@ func TestWithheld326_TheSendPathWritesNoEnterWithoutOurTextInABox(t *testing.T) 
 		return v, keys(p, submits)
 	}
 	v, wrote := send("❯ ")
-	if v.Outcome != DeliveryUnconfirmed || v.Reason != withheldVerdictReason {
+	if v.Outcome != DeliveryHeld || !strings.Contains(v.Reason, notSeenYet) {
 		t.Fatalf("verdict %+v, want withheld", v)
 	}
 	if strings.ContainsAny(wrote, "\r\n") {
 		t.Fatalf("an Enter was written (%q) with nothing of ours in the box", wrote)
 	}
-	v, wrote = send("❯ " + hkxnBody)
-	if v.Outcome == DeliveryUnconfirmed && v.Reason == withheldVerdictReason {
-		t.Fatalf("twin: our text in the box was withheld: %+v", v)
-	}
+	_, wrote = send("❯ " + hkxnBody)
 	if !strings.ContainsAny(wrote, "\r\n") {
 		t.Fatalf("twin: wrote %q, want the Enter", wrote)
 	}
+}
+
+// hkxnNotice is a not-delivered line as an older initech words it.
+func hkxnNotice(pane string) string {
+	return pane + " did not get your message (not delivered after 1s: the composer no longer holds our text); send it again: start"
 }
 
 // Reopen, the loop: a not-delivered notice never goes into the pane that
@@ -168,7 +165,7 @@ func TestWithheld326_ANoticeNeverGoesIntoThePaneThatFailed(t *testing.T) {
 	tui := newTestTUI(testPane("eng2"), testPane("eng5"), testPane("super"))
 	notice := func(pane, from string) AgentEvent {
 		return AgentEvent{Type: EventAgentStalled, Pane: pane, Detail: undeliveredSubmitPrefix + "x) after 1s",
-			From: from, ToSender: withheldNotDeliveredLine(pane, time.Second, "the composer no longer holds our text", "start")}
+			From: from, ToSender: hkxnNotice(pane)}
 	}
 	// The guard's own log line is the positive evidence (synchronous); a
 	// line that went out anyway would be sent off this goroutine, so its
@@ -194,7 +191,7 @@ func TestWithheld326_ANoticeNeverGoesIntoThePaneThatFailed(t *testing.T) {
 // A sender without a pane used to get two rows, the general delivery
 // report and a separate copy addressed to the sender.
 func TestWithheld326_OperatorAndOutsideSenderGetOneLogEntryWithoutToasts(t *testing.T) {
-	line := withheldNotDeliveredLine("super", time.Second, "the composer no longer holds our text", "start")
+	line := hkxnNotice("super")
 	for _, from := range []string{operatorSender, outsideSender} {
 		tui := newTestTUI(testPane("eng2"), testPane("super"))
 		tui.handleAgentEvent(AgentEvent{Type: EventAgentStalled, Pane: "super", Detail: undeliveredSubmitPrefix + "x) after 1s",

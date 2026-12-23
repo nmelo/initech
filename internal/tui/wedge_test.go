@@ -192,8 +192,8 @@ func TestWedge_ABodyThatNeverReachedTheWriterIsHeldAndDeliveredOnce(t *testing.T
 }
 
 // TestWedge_ABodyPartlyWrittenIsNeverResent: the body itself is the stuck
-// write. The sender is told, with the risk stated, nothing is held, and when
-// the child resumes the bytes land once.
+// write. initech goes on with the text, the message is not queued a second time,
+// and when the child resumes the bytes land once.
 func TestWedge_ABodyPartlyWrittenIsNeverResent(t *testing.T) {
 	p, received := resumingPane(t, 4)
 	body := "part933" + strings.Repeat("b", 1<<20)
@@ -201,9 +201,8 @@ func TestWedge_ABodyPartlyWrittenIsNeverResent(t *testing.T) {
 	p.sendMu.Lock()
 	v := sendPaneTextLocked(p, body, true)
 	p.sendMu.Unlock()
-	if v.Outcome != DeliveryUnconfirmed || !strings.Contains(v.Reason, "stopped reading") ||
-		!strings.Contains(v.Reason, "not be sent again") {
-		t.Fatalf("the send answered %+v, want unconfirmed with the stopped-reading words", v)
+	if v.Outcome != DeliveryHeld || !strings.Contains(v.Reason, "do not send it again") || standing(p) == nil {
+		t.Fatalf("the send answered %+v, want held: the rest goes in when the pane reads again", v)
 	}
 	if n := p.QueuedMessageCount(); n != 0 {
 		t.Fatalf("queue holds %d: a partly written body must not be held", n)

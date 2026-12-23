@@ -72,8 +72,7 @@ type replayPause struct {
 
 // inputItem is one write to the child.
 type inputItem struct {
-	current    func() bool    // An agent key expires if its screen or operator input changed in the queue.
-	withheld   *pendingSubmit // A manual Enter must claim this send just before writing.
+	current    func() bool // An agent key expires if its screen or operator input changed in the queue.
 	data       []byte
 	paste      bool // One complete operator paste, including any literal CRs.
 	pauses     []replayPause
@@ -297,21 +296,10 @@ func (p *Pane) drainInput() {
 		in.current = it
 		in.mu.Unlock()
 
-		ps := it.withheld
 		if it.current != nil && !it.current() {
 			it.err = errors.New("screen or operator input changed before the key")
-		} else if ps != nil && (!time.Now().Before(ps.deadline) || !p.takePendingSubmit(ps)) {
-			it.err = errors.New("the send is no longer waiting for Enter")
 		} else {
 			it.n, it.err = p.writeInputItem(it)
-			// Only the drain knows the outcome if the caller stopped waiting.
-			if ps != nil {
-				if it.err != nil {
-					p.finishUnsubmitted(ps, "the terminal did not take Enter")
-				} else {
-					p.reportWithheldDelivery(ps)
-				}
-			}
 		}
 
 		in.mu.Lock()

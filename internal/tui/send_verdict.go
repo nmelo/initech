@@ -65,7 +65,6 @@ const (
 	// StuckInputDeferral is the deferral of a message held behind a pane that
 	// is not reading: the CLI prints it in place of the dialog's words.
 	StuckInputDeferral     = "the pane is not reading its input; will deliver when it does"
-	retryMissVerdictReason = "Enter not taken twice; the text is still in the composer"
 	olderPeerVerdictFormat = "older initech on %s"
 	relayedVerdictReason   = "relayed on to another machine, which does not answer a relay"
 )

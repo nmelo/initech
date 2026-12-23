@@ -142,64 +142,53 @@ func TestReceiptVerdicts(t *testing.T) {
 	}
 }
 
-// The same retry can prove delivery before or after a watch pass. Only
-// the former changes what the owner hears from that watch.
+// A watch on a message that is held waits for its end, however often it is
+// judged before, and fires once when the text went in late.
 func TestReceiptLateProof(t *testing.T) {
-	for _, when := range []string{"before", "after"} {
-		t.Run(when, func(t *testing.T) {
-			sendBubble(t, func(t *testing.T) {
-				nma5Window(t, 300*time.Millisecond)
-				f := &pkinFake{body: nma5Body, shows: "Loading conversation...", after: "Loading conversation...", takes: func(int) bool { return true }}
-				p, events := pkinSendRig(t, f)
-				f.paint(f.shows)
-				b, now := fakeBook(p, wdT0)
-				p.setSendFrom("eng4")
-				_, id := p.enqueueHeldReceipt(f.body, true, sendAgainWhenDialog)
-				p.setSendFrom("")
-				tu := newTestTUI(p)
-				s := opsStore(t)
-				wid, err := s.Add(watch.Watch{Owner: "eng4", Kind: watch.KindSendDelivered, Params: map[string]string{"pane": p.name, "receipt": id}, Why: "read reply", Deadline: wdT0.Add(time.Hour)}, *now)
-				if err != nil {
-					t.Fatal(err)
-				}
-				p.drainModalQueue()
-				if got := b.state(p.name, id); got.State != "unconfirmed" || got.Why == "" || xl9Pending(p) == nil {
-					t.Errorf("before proof: %+v", got)
-				}
-				repaintReports(events)
-				if when == "after" {
-					judgeWatches(s, tu.watchWorld(*now), nil)
-				}
-				*now = wdT0.Add(time.Minute)
-				f.paint("❯ " + f.body)
-				p.maybeRetryWithheldSubmit()
-				p.maybeRetryWithheldSubmit()
-				reports := repaintReports(events)
-				if len(reports) != 1 || reports[0].ToSender != "" || !strings.Contains(reports[0].Detail, id) || f.enters.Load() != 2 {
-					t.Errorf("late reports %+v, Enters %d", reports, f.enters.Load())
-				}
-				// A retry can win sendMu before the drain publishes its verdict.
-				p.settleReceipt(QueuedMessage{Message: made(Message{Receipt: id})}, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: "old verdict"})
-				got := b.state(p.name, id)
-				if got.State != ReceiptTyped || got.Why != "" || got.From != "eng4" || !got.At.Equal(*now) || len(b.ended) != 1 {
-					t.Errorf("late receipt %+v, ends %v", got, b.ended)
-				}
-				judgeWatches(s, tu.watchWorld(*now), nil)
-				judgeWatches(s, tu.watchWorld(*now), nil)
-				ws := s.Owed()
-				if len(ws) != 1 || ws[0].ID != wid {
-					t.Fatalf("owed %+v", ws)
-				}
-				if when == "before" {
-					if ws[0].State != watch.Fired || !strings.Contains(ws[0].Detail, "delivered after the box repainted") {
-						t.Errorf("waiting watch %+v", ws[0])
-					}
-				} else if ws[0].State != watch.Missed || !strings.Contains(ws[0].Detail, "ended unconfirmed") {
-					t.Errorf("ended watch changed: %+v", ws[0])
-				}
-			})
-		})
-	}
+	sendBubble(t, func(t *testing.T) {
+		nma5Window(t, 300*time.Millisecond)
+		f := &pkinFake{body: nma5Body, shows: "Loading conversation...", after: "❯ ", takes: func(n int) bool { return n == 2 }}
+		p, events := pkinSendRig(t, f)
+		f.paint(f.shows)
+		b, now := fakeBook(p, wdT0)
+		p.setSendFrom("eng4")
+		_, id := p.enqueueHeldReceipt(f.body, true, sendAgainWhenDialog)
+		p.setSendFrom("")
+		tu := newTestTUI(p)
+		s := opsStore(t)
+		wid, err := s.Add(watch.Watch{Owner: "eng4", Kind: watch.KindSendDelivered, Params: map[string]string{"pane": p.name, "receipt": id}, Why: "read reply", Deadline: wdT0.Add(time.Hour)}, *now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.drainModalQueue()
+		if got := b.state(p.name, id); got.State != ReceiptHeld || standing(p) == nil {
+			t.Errorf("before proof: %+v", got)
+		}
+		repaintReports(events)
+		judgeWatches(s, tu.watchWorld(*now), nil)
+		if ws := s.Owed(); len(ws) != 0 {
+			t.Fatalf("the watch ended while the message is held: %+v", ws)
+		}
+		*now = wdT0.Add(time.Minute)
+		f.paint("❯ " + f.body)
+		drew(p)
+		ageBox(p, boxEnterGap)
+		lookAtBox(p, 2)
+		time.Sleep(time.Second) // the bubble's clock: the fake takes the Enter
+		lookAtBox(p, 2)
+		if got := repaintReports(events); len(got) != 0 || f.enters.Load() != 2 {
+			t.Errorf("reports %+v, Enters %d", got, f.enters.Load())
+		}
+		got := b.state(p.name, id)
+		if got.State != ReceiptTyped || got.From != "eng4" || !got.At.Equal(*now) || len(b.ended) != 1 {
+			t.Errorf("late receipt %+v, ends %v", got, b.ended)
+		}
+		judgeWatches(s, tu.watchWorld(*now), nil)
+		judgeWatches(s, tu.watchWorld(*now), nil)
+		if ws := s.Owed(); len(ws) != 1 || ws[0].ID != wid || ws[0].State != watch.Fired {
+			t.Fatalf("owed %+v", ws)
+		}
+	})
 }
 
 // These are receipts for the watch notifications themselves. Ten actual

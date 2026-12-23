@@ -85,12 +85,6 @@ func proofPaneSized(t *testing.T, cols, rows int) (*Pane, <-chan []byte, <-chan 
 	return p, submits, events
 }
 
-func armWithheld(p *Pane, body string) {
-	p.mu.Lock()
-	p.pendingSubmit = newPendingSubmit(body, "bracketed", "")
-	p.mu.Unlock()
-}
-
 func longBody(lines int) string {
 	var b []string
 	for i := 0; i < lines; i++ {
@@ -110,7 +104,7 @@ func TestProof_CollapsedPasteIsOurs(t *testing.T) {
 	armWithheld(p, body)
 
 	p.emu.Write([]byte(proofScreen("❯ [Pasted text #1 +59 lines]")))
-	p.maybeRetryWithheldSubmit()
+	lookAtBox(p, 2)
 
 	if keys := (&e1Rig{p: p, submits: submits}).keys(t); keys != "\r" {
 		t.Fatal("our own paste, collapsed by Claude, was not recognised as ours.\n\n" +
@@ -127,13 +121,12 @@ func TestProof_CollapsedPasteOfAnotherSizeIsNotOurs(t *testing.T) {
 
 	// Somebody else's much larger paste is sitting in the composer.
 	p.emu.Write([]byte(proofScreen("❯ [Pasted text #2 +400 lines]")))
-	p.maybeRetryWithheldSubmit()
-	p.maybeRetryWithheldSubmit()
+	lookAtBox(p, 2)
 
 	if b := (&e1Rig{p: p, submits: submits}).keys(t); b != "" {
 		t.Fatalf("submitted (%q) into a composer holding a paste of a different size", b)
 	}
-	assertSurfaced(t, events)
+	assertSurfaced(t, p, events)
 }
 
 // TestProof_ShortFinalLineDoesNotForgeASubmit is finding 2, in the shape eng2
@@ -145,15 +138,14 @@ func TestProof_ShortFinalLineDoesNotForgeASubmit(t *testing.T) {
 
 	// The operator is typing their own line, which happens to contain "thanks".
 	p.emu.Write([]byte(proofScreen("❯ no thanks, I will do it myself")))
-	p.maybeRetryWithheldSubmit()
-	p.maybeRetryWithheldSubmit()
+	lookAtBox(p, 2)
 
 	if b := (&e1Rig{p: p, submits: submits}).keys(t); b != "" {
 		t.Fatalf("FORGED SUBMIT (%q): the operator's half-written line was sent because "+
 			"it contained our short final line. That is the harm the belt exists to "+
 			"prevent, produced by the fix for a dropped message.", b)
 	}
-	assertSurfaced(t, events)
+	assertSurfaced(t, p, events)
 }
 
 // TestProof_ShortFinalLineAloneIsNotProof REPLACES a cell that asserted the
@@ -171,14 +163,13 @@ func TestProof_ShortFinalLineAloneIsNotProof(t *testing.T) {
 
 	p.emu.Write([]byte(proofScreen("❯ thanks"))) // could be ours; could be the operator's
 
-	p.maybeRetryWithheldSubmit()
-	p.maybeRetryWithheldSubmit()
+	lookAtBox(p, 2)
 	if b := (&e1Rig{p: p, submits: submits}).keys(t); b != "" {
 		t.Fatalf("FORGED SUBMIT (%q). The belt withheld because it suspected a DIALOG "+
 			"swallowed our paste, so this is the belt answering a picker on the "+
 			"operator's behalf with whatever short word was on the row.", b)
 	}
-	assertSurfaced(t, events)
+	assertSurfaced(t, p, events)
 }
 
 // TestProof_TheWholeBodyOnScreenIsProof is the other half, and the reason the
@@ -192,7 +183,7 @@ func TestProof_TheWholeBodyOnScreenIsProof(t *testing.T) {
 	// Claude puts the first line on the prompt row and the rest beneath it.
 	p.emu.Write([]byte(proofScreen("❯ here is the long body of the message\r\nthanks")))
 
-	p.maybeRetryWithheldSubmit()
+	lookAtBox(p, 2)
 	if keys := (&e1Rig{p: p, submits: submits}).keys(t); keys != "\r" {
 		t.Fatal("a composer visibly holding our entire body was not accepted as proof; " +
 			"corroborating more than one row is what makes short sign-offs deliverable " +
@@ -202,27 +193,16 @@ func TestProof_TheWholeBodyOnScreenIsProof(t *testing.T) {
 
 // TestProof_ABodyTooShortToProveSurfaces is super's fallback: where there is
 // no evidence to corroborate WITH -- a body that is just "ok" -- multi-row
-// proof degrades silently back into the assumption. That case surfaces.
-//
-// It costs delivery on the briefest messages, and that is the trade taken
-// deliberately: the operator is told, and told what to re-send.
-//
-// The box still holding the text is not the message seen gone, so it is
-// reported as not submitted by initech even on an old armed watch.
+// proof degrades silently back into the assumption. That case surfaces, at
+// once, and no automatic Enter ever follows.
 func TestProof_ABodyTooShortToProveSurfaces(t *testing.T) {
 	p, submits, events := proofPane(t)
-	armWithheld(p, "ok")
-
 	p.emu.Write([]byte(proofScreen("❯ ok")))
-	p.mu.Lock()
-	p.pendingSubmit.deadline = time.Now().Add(-time.Second)
-	p.mu.Unlock()
-
-	p.maybeRetryWithheldSubmit()
-	ev := <-events
-	if !strings.HasPrefix(ev.Detail, notSubmittedPrefix) {
-		t.Fatalf("event reads %q; want the not-submitted report", ev.Detail)
-	}
+	armWithheld(p, "ok")
+	toldFailed(t, events, "not submitted: too short to prove it is ours")
+	ageBox(p, time.Minute)
+	drew(p)
+	lookAtBox(p, 3)
 	if b := (&e1Rig{p: p, submits: submits}).keys(t); b != "" {
 		t.Fatalf("submitted (%q) on a two-rune body: there is nothing on that screen "+
 			"that our paste can produce and the operator cannot", b)
@@ -234,12 +214,10 @@ func TestProof_ABodyTooShortToProveSurfaces(t *testing.T) {
 func TestProof_RequiresTheTransition(t *testing.T) {
 	p, submits, _ := proofPane(t)
 	// The placeholder was ALREADY there when we withheld.
-	p.mu.Lock()
-	p.pendingSubmit = newPendingSubmit(longBody(60), "bracketed", "[Pasted text #1 +59 lines]")
-	p.mu.Unlock()
+	keepText(p, newPendingSubmit(longBody(60), "bracketed", "[Pasted text #1 +59 lines]"))
 
 	p.emu.Write([]byte(proofScreen("❯ [Pasted text #1 +59 lines]")))
-	p.maybeRetryWithheldSubmit()
+	lookAtBox(p, 2)
 
 	if b := (&e1Rig{p: p, submits: submits}).keys(t); b != "" {
 		t.Fatalf("submitted (%q) on a composer that never changed; a leftover placeholder "+
@@ -259,7 +237,7 @@ func TestProof_HeldSendLockDefersRatherThanStalling(t *testing.T) {
 
 		p.sendMu.Lock() // a concurrent sender is mid-paste
 		done := make(chan struct{})
-		go func() { p.maybeRetryWithheldSubmit(); close(done) }()
+		go func() { p.tendBoxText(); close(done) }()
 
 		select {
 		case <-done:
@@ -280,7 +258,7 @@ func TestProof_HeldSendLockDefersRatherThanStalling(t *testing.T) {
 		// POSITIVE CONTROL: the same instrument must see a submit once the lock is
 		// free, or "no submit" above proves nothing about the code.
 		p.sendMu.Unlock()
-		p.maybeRetryWithheldSubmit()
+		lookAtBox(p, 2)
 		select {
 		case <-submits:
 		case <-time.After(2 * time.Second):
@@ -290,130 +268,69 @@ func TestProof_HeldSendLockDefersRatherThanStalling(t *testing.T) {
 	})
 }
 
-func assertSurfaced(t *testing.T, events <-chan AgentEvent) {
+// assertSurfaced: initech keeps looking for the whole wait, and then tells the
+// sender that the text was not submitted.
+func assertSurfaced(t *testing.T, p *Pane, events <-chan AgentEvent) {
 	t.Helper()
-	ev := <-events
-	if !strings.HasPrefix(ev.Detail, notSubmittedPrefix) {
-		t.Errorf("event reads %q; the operator must be told the message was not sent", ev.Detail)
+	if standing(p) == nil {
+		t.Fatal("the text was given up before its wait was over")
 	}
+	ageBox(p, emptyBoxHoldBound)
+	lookAtBox(p, 1)
+	toldFailed(t, events, "not submitted")
 }
 
 // TestProof_QuietPaneStillResolves is finding 4 (eng2, against their own
-// code), and it is the cell my reachability reproduction structurally could
-// not have produced: that measurement is a BUSY agent, which keeps producing
-// output and therefore keeps re-entering the resolver. The hole is only
-// visible when the pane says nothing at all.
+// code): the hole is only visible when the pane says nothing at all.
 //
-// It drives t.modalMaintenance, not the sweep directly. The claim is "a quiet
-// pane resolves", which is false unless the sweep is actually WIRED to a tick
-// that runs without output -- calling the sweep by hand would assert the
-// function body and leave the claim untested.
+// It drives t.modalMaintenance, not a look directly. The claim is "a quiet
+// pane resolves", which is false unless the look is actually WIRED to a tick
+// that runs without output.
 func TestProof_QuietPaneStillResolves(t *testing.T) {
-	p, submits, events := proofPane(t)
-	tui := &TUI{panes: []PaneView{p}, quitCh: make(chan struct{})}
-
-	p.mu.Lock()
-	p.pendingSubmit = newPendingSubmit(longBody(60), "bracketed", "")
-	p.pendingSubmit.deadline = time.Now().Add(30 * time.Second)
-	p.mu.Unlock()
-
-	// The pane produces NO output from here on. Not one byte.
-
-	// Before the deadline the tick must leave it alone: a bound that fires
-	// early steals messages the composer could still prove.
-	old := sweepGo
-	sweepGo = func(fn func()) { fn() }
-	t.Cleanup(func() { sweepGo = old })
-	tui.modalMaintenance(time.Now())
-	select {
-	case ev := <-events:
-		t.Fatalf("resolved before its deadline: %q", ev.Detail)
-	default:
-	}
-	tui.modalMaintenance(time.Now().Add(31 * time.Second))
-	assertSurfaced(t, events)
-	if keys := (&e1Rig{p: p, submits: submits}).keys(t); strings.ContainsAny(keys, "\r\n") {
-		t.Fatalf("submitted into a quiet pane: %q", keys)
-	}
-}
-
-// TestProof_OneMessageIsResolvedOnce closes the race the second resolver
-// creates: the sweep and the output hook must not both act on one message, or
-// the operator is told a message failed while it is being delivered.
-func TestProof_OneMessageIsResolvedOnce(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
-		p, _, events := proofPane(t)
+		p, submits, events := proofPane(t)
 		tui := &TUI{panes: []PaneView{p}, quitCh: make(chan struct{})}
-
-		body := longBody(60)
-		armWithheld(p, body)
-		p.mu.Lock()
-		ps := p.pendingSubmit
-		ps.deadline = time.Now().Add(-time.Second) // already past
-		p.mu.Unlock()
-
-		p.emu.Write([]byte(proofScreen("❯ [Pasted text #1 +59 lines]"))) // deliverable
-		tui.modalMaintenance(time.Now())                                 // sweep surfaces it
-		p.maybeRetryWithheldSubmit()                                     // output hook, same message
-
-		select {
-		case <-events:
-		case <-time.After(time.Second):
-			t.Fatal("instrument check: no event at all, so the count below proves nothing")
+		armWithheld(p, longBody(60))
+		tick := func() {
+			tui.modalMaintenance(time.Now())
+			time.Sleep(2 * boxTendGap) // the bubble's clock: the look runs beside the tick
 		}
-		select {
-		case ev := <-events:
-			t.Fatalf("one message produced a second resolution (%q): the operator is told a "+
-				"message failed while the other path delivers it", ev.Detail)
-		case <-time.After(300 * time.Millisecond):
+		// The pane produces NO output from here on. Not one byte.
+		tick()
+		time.Sleep(emptyBoxHoldBound - time.Second)
+		tick()
+		if standing(p) == nil || len(repaintReports(events)) != 0 {
+			t.Fatal("resolved before its bound")
+		}
+		time.Sleep(time.Second)
+		tick()
+		toldFailed(t, events, "not submitted")
+		if keys := (&e1Rig{p: p, submits: submits}).keys(t); strings.ContainsAny(keys, "\r\n") {
+			t.Fatalf("submitted into a quiet pane: %q", keys)
 		}
 	})
 }
 
-// TestProof_AMessageIsClaimedByExactlyOneResolver pins the compare-and-clear
-// itself.
-//
-// Written because the end-to-end cell above could NOT see it: once the sweep
-// clears pendingSubmit, the output hook returns at its own nil check, so a
-// mutant that made the claim always succeed survived. That is the reachability
-// rule -- a mutant only dies where the test actually arrives -- so this cell
-// arrives at the claim directly, holding the stale pointer both racing
-// resolvers would be holding.
-func TestProof_AMessageIsClaimedByExactlyOneResolver(t *testing.T) {
-	p, _, events := proofPane(t)
-	armWithheld(p, longBody(60))
-	p.mu.Lock()
-	ps := p.pendingSubmit
-	p.mu.Unlock()
-
-	if !p.takePendingSubmit(ps) {
-		t.Fatal("the first resolver could not claim a message it holds")
-	}
-	if p.takePendingSubmit(ps) {
-		t.Error("two resolvers both claimed one message: one delivers it while the other " +
-			"tells the operator it failed")
-	}
-
-	// And the surface path must honour the claim rather than re-report.
-	p.surfaceUndeliveredSubmit(ps, "second resolver, already-claimed message")
-	select {
-	case ev := <-events:
-		t.Errorf("a claimed message was reported again: %q", ev.Detail)
-	case <-time.After(300 * time.Millisecond):
-	}
-
-	// POSITIVE CONTROL: the same instrument must see a report for a message
-	// that IS still held, or the silence above proves nothing.
-	armWithheld(p, longBody(60))
-	p.mu.Lock()
-	live := p.pendingSubmit
-	p.mu.Unlock()
-	p.surfaceUndeliveredSubmit(live, "control")
-	select {
-	case <-events:
-	case <-time.After(time.Second):
-		t.Fatal("instrument check failed: no report even for a held message")
-	}
+// TestProof_OneMessageIsResolvedOnce: the tick and the pane's output both look
+// at one text. It gets one Enter, and no report that it failed.
+func TestProof_OneMessageIsResolvedOnce(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		p, submits, events := proofPane(t)
+		tui := &TUI{panes: []PaneView{p}, quitCh: make(chan struct{})}
+		armWithheld(p, longBody(60))
+		p.emu.Write([]byte(proofScreen("❯ [Pasted text #1 +59 lines]")))
+		for range 5 {
+			tui.modalMaintenance(time.Now())
+			p.startBoxTend()
+			time.Sleep(time.Second)
+		}
+		if keys := (&e1Rig{p: p, submits: submits}).keys(t); keys != "\r" {
+			t.Fatalf("keys %q, want one Enter", keys)
+		}
+		if got := repaintReports(events); len(got) != 0 {
+			t.Fatalf("reported %+v", got)
+		}
+	})
 }
 
 // TestProof_EvidenceBelowThePromptRowCounts is what makes the multi-row read
@@ -431,7 +348,7 @@ func TestProof_EvidenceBelowThePromptRowCounts(t *testing.T) {
 
 	p.emu.Write([]byte(proofScreen("❯ hi\r\nhere is the long body of the message")))
 
-	p.maybeRetryWithheldSubmit()
+	lookAtBox(p, 2)
 	if keys := (&e1Rig{p: p, submits: submits}).keys(t); keys != "\r" {
 		t.Fatal("a body whose evidence sits BELOW the prompt row was not proven; any " +
 			"message opening with a short line is undeliverable when only one row is read")
@@ -449,7 +366,7 @@ func TestProof_AWrappedLineIsStillOurLine(t *testing.T) {
 
 	p.emu.Write([]byte(proofScreen("❯ " + long))) // 120-column pane: this wraps
 
-	p.maybeRetryWithheldSubmit()
+	lookAtBox(p, 2)
 	if keys := (&e1Rig{p: p, submits: submits}).keys(t); keys != "\r" {
 		t.Fatal("a line that WRAPPED was not recognised as ours; the composer is showing " +
 			"our text and the proof cannot see it because the rows were rejoined wrong")
@@ -484,7 +401,7 @@ func TestProof_ALineThatWrapsOnASpaceIsStillOurLine(t *testing.T) {
 		armWithheld(p, b)
 		p.emu.Write([]byte(proofScreen("❯ " + b)))
 
-		p.maybeRetryWithheldSubmit()
+		lookAtBox(p, 2)
 		if keys := (&e1Rig{p: p, submits: submits}).keys(t); keys != "\r" {
 			t.Fatalf("a single-line body that wrapped ON A SPACE (pad %d) proved nothing, "+
 				"so the operator is told a message failed while it is visibly in the "+

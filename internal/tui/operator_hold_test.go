@@ -95,30 +95,25 @@ func TestOperatorHoldLateEnterPrecedesKeyAndPaste(t *testing.T) {
 		p.emu = vt.NewSafeEmulator(80, 24)
 		p.receipts = newReceiptBook()
 		rec := recordPipe(t, r)
-		ps := newPendingSubmit(holdBody, "bracketed", "")
-		ps.deadline = time.Now().Add(withheldSubmitWindow)
-		p.pendingSubmit = ps
+		b := armWithheld(p, holdBody)
 		done := make(chan bool, 1)
 		go func() {
 			p.sendMu.Lock()
 			defer p.sendMu.Unlock()
-			done <- p.deliverWithheldSubmit(ps, "repaint")
+			done <- p.enterBoxText(b, b.frame(p)) == enterPressed
 		}()
 		synctest.Wait()
-		if xl9Pending(p) != nil {
-			t.Fatal("the submit was not claimed")
-		}
 		p.streamInput([]byte("k"))
 		p.FlushPaste([]byte("paste"))
 		// Pause between the two halves of responseLoop. Without the
 		// encoder handoff the replay overtakes this already-read Enter.
-		var b [16]byte
-		n, err := p.emu.Read(b[:])
-		if err != nil || string(b[:n]) != "\r" {
-			t.Fatalf("encoded Enter = %q, %v", b[:n], err)
+		var key [16]byte
+		n, err := p.emu.Read(key[:])
+		if err != nil || string(key[:n]) != "\r" {
+			t.Fatalf("encoded Enter = %q, %v", key[:n], err)
 		}
 		synctest.Wait()
-		p.writeInput(b[:n])
+		p.writeInput(key[:n])
 		go p.responseLoop()
 		ok := <-done
 		synctest.Wait()
@@ -517,7 +512,7 @@ func TestOperatorInputReleasedWhenEchoExpires(t *testing.T) {
 		p.receipts = newReceiptBook()
 		f.shows = "❯ " // no echo, so Enter must be withheld
 		v := pkinSend(p, holdBody)
-		if v.Outcome != DeliveryUnconfirmed || p.book().state(p.name, v.Receipt).State != ReceiptHeld {
+		if v.Outcome != DeliveryHeld || p.book().state(p.name, v.Receipt).State != ReceiptHeld {
 			t.Fatalf("no echo returned %+v", v)
 		}
 		synctest.Wait()
@@ -530,9 +525,9 @@ func TestOperatorInputReleasedWhenEchoExpires(t *testing.T) {
 		}
 		// Even an exact repaint can be stale once the child has our key.
 		f.paint("❯ " + holdBody)
-		p.maybeRetryWithheldSubmit()
+		lookAtBox(p, 2)
 		synctest.Wait()
-		if got := p.book().state(p.name, v.Receipt); got.State != ReceiptDropped || holdOutside(f) != "\x13k" {
+		if got := p.book().state(p.name, v.Receipt); got.State != ReceiptUnconfirmed || holdOutside(f) != "\x13k" {
 			t.Fatalf("late repaint after a key: receipt %+v, child read %q", got, holdOutside(f))
 		}
 	})

@@ -32,9 +32,8 @@ func made(m Message) *Message {
 // read back, and only there gets a receipt. Everything else points at it.
 func TestCensus_AMessageIsMadeOnce(t *testing.T) {
 	makes := map[string]bool{
-		"newWatchMessage":         true,
-		"restoredMessage":         true,
-		"pendingSubmit.message()": true, // Claude's record, until it points too
+		"newWatchMessage": true,
+		"restoredMessage": true,
 	}
 	mints := map[string]bool{"newWatchMessage": true, "restoredMessage": true}
 	files, err := filepath.Glob("*.go")
@@ -56,9 +55,6 @@ func TestCensus_AMessageIsMadeOnce(t *testing.T) {
 				continue
 			}
 			where := fn.Name.Name
-			if name == "withheld_submit.go" && where == "message" {
-				where = "pendingSubmit.message()"
-			}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch v := n.(type) {
 				case *ast.CompositeLit:

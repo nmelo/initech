@@ -306,8 +306,9 @@ type Pane struct {
 	keyRate               keystrokeRate     // Recent agent keys per sender (keystroke_judge.go). Guarded by mu.
 	boxText               *boxText          // The message typed and not yet seen to leave the box. Guarded by sendMu.
 	boxStands             atomic.Bool       // boxText is set: read without sendMu.
+	boxWaits              atomic.Bool       // initech still goes on with boxText: read without sendMu.
 	boxTending            atomic.Bool       // One look at boxText at a time.
-	untakenText           string            // Exact message left unsubmitted on this pane. Guarded by sendMu.
+	untakenText           string            // OpenCode: exact message left unsubmitted. Guarded by sendMu.
 	untakenOperatorKey    uint64            // Last operator input at the start of that send. Guarded by sendMu.
 	outputPending         atomic.Bool       // PTY bytes read but not yet applied to the emulator.
 	cursorHidden          atomic.Bool       // The child hid the terminal cursor (watchCursor).
@@ -408,7 +409,6 @@ type Pane struct {
 	lastStartRow, lastRenderOffset int                 // contentOffset as last computed under the lock.
 	lastMaxScroll                  int                 // maxScrollOffset as last computed under the lock.
 	pendingResize                  *[2]int             // rows, cols the main loop could not apply yet; retried each frame.
-	pendingSubmit                  *pendingSubmit      // A submit the belt withheld, waiting for the composer to repaint (ini-vpwg).
 	claudeVersion                  *claudeVersionProbe // Nil uses the process/session cache; tests may isolate the lookup.
 	waking                         bool                // A wake is in flight (ini-zffi). Guards against a burst of keystrokes each launching a respawn, and drives the "waking" pane display.
 	modalDraining                  bool                // True while a modal-close queue drain is in flight (guarded by p.mu).
@@ -805,13 +805,6 @@ func (p *Pane) readLoop() {
 			// closed (ini-7txh). Cheap no-op when the queue is empty.
 			p.maybeDrainModalQueue()
 			p.startBoxTend()
-
-			// A submit the belt withheld waits here for the composer to
-			// repaint (ini-vpwg). Same hook as the modal drain and for the
-			// same reason: new output IS the repaint, so this is the moment
-			// the composer's state is worth re-reading. Cheap no-op when
-			// nothing is pending.
-			p.maybeRetryWithheldSubmit()
 
 			// Tee to network sink if connected. AFTER emu.Write, so this
 			// chunk is on window 1's screen before any window 2 sees it --

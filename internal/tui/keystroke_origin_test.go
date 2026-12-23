@@ -382,18 +382,18 @@ func TestKeystrokeOutsideReceipt(t *testing.T) {
 					if !r.OK {
 						t.Fatalf("outside key: %+v", r)
 					}
-					p.maybeRetryWithheldSubmit()
+					lookAtBox(p, 2)
 					tu.keystrokeIdentify = keyCaller("eng2")
 					again := keyCall(t, tu, IPCRequest{Target: p.name, Keys: []string{"enter"}})
 					out := repaintReports(events)
 					state := p.book().state(p.name, id)
-					want := ReceiptDropped
-					var enters int
+					// Enter on exactly our text is an Enter for it, whoever pressed it,
+					// and his to repeat. Any other key ends it.
+					want, enters, reports, stands := ReceiptUnconfirmed, 0, 1, false
 					if key == "enter" {
-						want = ReceiptTyped
-						enters = 1
+						want, enters, reports, stands = ReceiptHeld, 2, 0, true
 					}
-					if again.OK || int(f.enters.Load()) != enters || xl9Pending(p) != nil || len(out) != 1 || state.State != want {
+					if again.OK != stands || int(f.enters.Load()) != enters || (standing(p) != nil) != stands || len(out) != reports || state.State != want {
 						t.Errorf("second Enter accepted %t, got %d Enters, %d reports, state %s", again.OK, f.enters.Load(), len(out), state.State)
 					}
 				})

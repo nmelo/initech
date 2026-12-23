@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-// The text in the box: a message initech typed into a Codex, Grok or agy pane
+// The text in the box: a message initech typed into an agent's pane
 // and has not yet seen leave the input box. A send watches its text for about
 // a second. An agent can draw it later than that, ignore the Enter, or show
 // only a label for it, and then the message stood there unsent with nobody
@@ -56,6 +56,10 @@ type boxText struct {
 	waitSince  time.Time
 	dialogFrom time.Time
 	stuck      bool // the pane was not reading at the last look
+
+	claude *pendingSubmit // the proof for a Claude box, nil for the other agents
+	above  bool           // Claude: our text shows above the box, and did not before
+	passed time.Time      // when a later send last went past a text that was left
 }
 
 // codexFoldedDraft is the label Codex 0.177.3 shows for a paste above 1,000
@@ -87,6 +91,9 @@ func (r agentReader) foldLabel(draft, text string) (ours, folded bool) {
 
 // holds reports whether f's box holds exactly our text and nothing else.
 func (b *boxText) holds(p *Pane, f agentFrame) bool {
+	if b.claude != nil {
+		return b.claudeHolds(p, f)
+	}
 	r, text := p.agentReader(), b.text
 	if !f.box || f.draft == "" || p.operatorKeys.Load() != b.keys {
 		return false
@@ -125,6 +132,9 @@ func (b *boxText) holdsExactly(p *Pane, f agentFrame) bool {
 	if !b.holds(p, f) {
 		return false
 	}
+	if b.claude != nil {
+		return true
+	}
 	if _, folded := r.foldLabel(f.draft, b.text); folded || f.codexScrolled || f.draftHidden > 0 {
 		return true
 	}
@@ -161,7 +171,11 @@ func (p *Pane) newBoxText(text string, before agentFrame, keys uint64) *boxText 
 
 // enterBoxText presses one Enter for the record, on the frame it was proven in.
 func (p *Pane) enterBoxText(b *boxText, f agentFrame) enterResult {
-	result := p.pressEnterOn(f, b.keys)
+	press := p.pressEnterOn
+	if b.claude != nil {
+		press = p.pressClaudeEnter
+	}
+	result := press(f, b.keys)
 	if result == enterPressed || result == enterMaybe {
 		b.enters++
 		b.lastEnter = time.Now()
@@ -177,12 +191,22 @@ func (p *Pane) keepBoxText(b *boxText) SendVerdict {
 	if p.operatorKeys.Load() != b.keys {
 		return p.endBoxText(b, p.typedAfterVerdict())
 	}
+	if old := p.boxText; old != nil && old != b { // left, and its sender told
+		p.endBoxText(old, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: "a later message stands in the box"})
+	}
 	b.waitSince = time.Now()
 	b.kept = true
-	p.boxText = b
-	p.boxStands.Store(true)
+	p.setBoxText(b)
 	p.noteReceipt(b.msg, ReceiptHeld)
 	return p.heldBoxVerdict(b)
+}
+
+// setBoxText makes b the pane's record, or ends it with nil. boxWaits is what
+// lets later mail for a Claude pane pass a text that was left. Under sendMu.
+func (p *Pane) setBoxText(b *boxText) {
+	p.boxText = b
+	p.boxStands.Store(b != nil)
+	p.boxWaits.Store(b != nil && !b.left)
 }
 
 // heldBoxVerdict is what a sender hears while initech goes on with his text.
@@ -200,8 +224,7 @@ func (p *Pane) typedAfterVerdict() SendVerdict {
 // endBoxText ends the record with what became of the text.
 func (p *Pane) endBoxText(b *boxText, v SendVerdict) SendVerdict {
 	if p.boxText == b {
-		p.boxText = nil
-		p.boxStands.Store(false)
+		p.setBoxText(nil)
 	}
 	switch {
 	case b.left && v.Outcome == DeliveryDelivered:
@@ -230,13 +253,19 @@ func (p *Pane) tellBoxSender(b *boxText, v SendVerdict) {
 	}
 	b.told = true
 	line := fmt.Sprintf("your message to %s%s: %s", p.name, receiptLine(b.msg.Receipt), v.Reason)
-	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), b.msg.lateEvent(p.name, line))
+	ev := b.msg.lateEvent(p.name, line)
+	if b.claude != nil {
+		p.reportClaudeEnd(b.claude, ev)
+		return
+	}
+	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), ev)
 }
 
 // endClosedBoxText ends the record with its pane: a stop, a restart, a
-// suspend, a clear. Nobody looks at that pane again. The caller holds sendMu.
+// suspend, a clear. Nobody looks at that pane again. A Claude text goes on: its
+// successor may show it again (moveBoxText). The caller holds sendMu.
 func (p *Pane) endClosedBoxText() {
-	if b := p.boxText; b != nil {
+	if b := p.boxText; b != nil && b.claude == nil {
 		p.endBoxText(b, boxClosedVerdict(p, b))
 	}
 }
@@ -267,7 +296,7 @@ func (p *Pane) tendBoxText() {
 		return
 	}
 	p.tendBoxTextLocked()
-	gone := p.boxText == nil
+	gone := p.boxText == nil || p.boxText.claude != nil && p.boxText.left
 	p.sendMu.Unlock()
 	if gone && p.QueueLen() > 0 {
 		p.startModalDrain()
@@ -283,6 +312,9 @@ func (p *Pane) tendBoxTextLocked() {
 	}
 	now := time.Now()
 	if p.isClosing() || !p.IsAlive() {
+		if b.claude != nil && now.Sub(b.waitSince) < emptyBoxHoldBound {
+			return // a wake can bring the draft back
+		}
 		p.endBoxText(b, p.boxGoneVerdict(b))
 		return
 	}
@@ -298,7 +330,7 @@ func (p *Pane) tendBoxTextLocked() {
 		}
 		return
 	}
-	f := p.readAgentFrame()
+	f := b.frame(p)
 	if stuck := p.inputWedged(); stuck || b.stuck {
 		b.stuck = stuck
 		if b.enters > 0 {
@@ -325,7 +357,9 @@ func (p *Pane) tendBoxTextLocked() {
 		b.waitSince = now // a text in the box may only be waiting for the turn
 	}
 	// Before any Enter a turn with these words is an older one come into view.
-	if b.enters > 0 && !b.turnBefore && (b.proof.userTurn(r, f.transcript) || b.proof.queueIndex(r, f.queued) != -1) {
+	shown := !b.turnBefore && b.turnShown(p, f)
+	b.above = b.claude != nil && shown
+	if b.enters > 0 && shown {
 		p.endBoxText(b, SendVerdict{Outcome: DeliveryDelivered})
 		return
 	}
@@ -355,13 +389,21 @@ func (p *Pane) tendBoxTextLocked() {
 			return
 		}
 		p.enterBoxText(b, f)
-	case f.box && f.draft == "":
+	case f.box && f.draft == "", b.replaced(p, f):
 		b.oursReads = 0
+		if now.Sub(b.passed) < boxEnterGap {
+			b.emptyReads = 0 // Claude puts the stashed text back after the send that passed it
+			return
+		}
 		b.count(&b.emptyReads, now)
-		if b.emptyReads < 2 || !b.seen && !b.left {
+		if b.emptyReads < 2 || !b.seen && !b.left && !b.above {
 			break // never seen: it may still be drawn, for the whole wait
 		}
-		p.endBoxText(b, p.boxGoneVerdict(b))
+		v := p.boxGoneVerdict(b)
+		if f.draft != "" && b.enters == 0 && !b.above {
+			v.Reason = fmt.Sprintf("not submitted: %s's box holds other text now; peek before you send it again", p.name)
+		}
+		p.endBoxText(b, v)
 		return
 	default:
 		b.oursReads, b.emptyReads = 0, 0
@@ -380,6 +422,9 @@ func (p *Pane) boxGoneVerdict(b *boxText) SendVerdict {
 	switch {
 	case p.isClosing() || !p.IsAlive():
 		return boxClosedVerdict(p, b)
+	case b.enters == 0 && b.above, b.enters > 0 && !b.passed.IsZero():
+		// Somebody else submitted it, or a later send moved it: not ours to say.
+		return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Arrived)}
 	case b.enters == 0 && b.seen:
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text left %s's box without an Enter; send it again", p.name)}
 	case b.enters > 0:
@@ -402,7 +447,7 @@ func boxClosedVerdict(p *Pane, b *boxText) SendVerdict {
 // read empty: anything in it may be the text, and somebody may submit it.
 func (p *Pane) giveUpBoxText(b *boxText) {
 	leave := func(why string) { p.leaveBoxText(b, "not submitted: "+why) }
-	f := p.readAgentFrame()
+	f := b.frame(p)
 	blocked := f.dialog || p.dialogLatched() || p.inputWedged()
 	switch {
 	case !blocked && b.holdsExactly(p, f):
@@ -428,6 +473,7 @@ func (p *Pane) leaveBoxText(b *boxText, why string) {
 	p.settleReceipt(b.msg, v)
 	p.tellBoxSender(b, v)
 	b.left = true
+	p.boxWaits.Store(false)
 	LogInfo("inject", "text left in the box", "pane", p.name, "receipt", b.msg.Receipt, "enters", b.enters, "reason", why)
 }
 

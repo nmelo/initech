@@ -96,19 +96,18 @@ func TestSendVerdict_TextKeptThroughTheRetryAnswersNotDelivered(t *testing.T) {
 }
 
 // Criterion 1 and the feed-it-nothing case: a pane that never shows a
-// composer gives the watcher nothing to see. The reply is could not confirm,
-// with the watcher's reason, inside the watcher's own deadline: never a hang.
-func TestSendVerdict_NoComposerAnswersCouldNotConfirmWithinTheDeadline(t *testing.T) {
+// composer gives the watcher nothing to see. The reply is held, not seen yet,
+// inside the watcher's own deadline: never a hang.
+func TestSendVerdict_NoComposerIsHeldWithinTheDeadline(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		nma5Window(t, 300*time.Millisecond)
 		f := &pkinFake{body: nma5Body, shows: "Loading conversation...", after: "Loading conversation...", takes: func(int) bool { return true }}
 		tui, p := v69Rig(t, f)
 		f.paint("Loading conversation...")
-		_ = p
 		start := time.Now()
 		resp := v69Send(t, tui, "eng2", nma5Body, true)
-		if !resp.OK || resp.Delivery != DeliveryUnconfirmed || resp.Data != "no composer visible" {
-			t.Fatalf("reply %+v, want OK, unconfirmed, reason \"no composer visible\"", resp)
+		if b := standing(p); !resp.OK || resp.Delivery != DeliveryHeld || !strings.Contains(resp.Data, notSeenYet) || b == nil || b.claude.unsure != "no composer visible" {
+			t.Fatalf("reply %+v, want OK, held, and \"no composer visible\" kept for the log", resp)
 		}
 		if el := time.Since(start); el > bracketedPasteSubmitDelay.Get()+2*submitConfirmWindow+time.Second {
 			t.Fatalf("answered after %s, past the watcher's deadline", el)
@@ -117,23 +116,23 @@ func TestSendVerdict_NoComposerAnswersCouldNotConfirmWithinTheDeadline(t *testin
 }
 
 // G2: the belt withholds the submit (the box never changed when our paste
-// ended). The submit is armed for later, so the reply is could not confirm
-// with the ruling's reason, not delivered and not a failure.
-func TestSendVerdict_AWithheldSubmitAnswersCouldNotConfirm(t *testing.T) {
+// ended). initech goes on with it, so the reply is held, not delivered and not
+// a failure.
+func TestSendVerdict_AWithheldSubmitIsHeld(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		nma5Window(t, 300*time.Millisecond)
 		f := &pkinFake{body: nma5Body, shows: "❯ ", after: "❯ ", takes: func(int) bool { return true }}
 		p, events := pkinSendRig(t, f)
 		resp := v69Send(t, newTestTUI(p), "eng2", nma5Body, true)
-		words, id := SplitReceipt(resp.Data)
+		_, id := SplitReceipt(resp.Data)
 		const reason = "submit withheld, awaiting composer repaint"
-		if !resp.OK || resp.Delivery != DeliveryUnconfirmed || words != reason || id == "" || p.book().state(p.name, id).State != ReceiptHeld {
-			t.Fatalf("reply %+v, want OK, unconfirmed, the withheld reason", resp)
+		if !resp.OK || resp.Delivery != DeliveryHeld || !strings.Contains(resp.Data, notSeenYet) || id == "" || p.book().state(p.name, id).State != ReceiptHeld {
+			t.Fatalf("reply %+v, want OK and held", resp)
 		}
 		if n := f.enters.Load(); n != 0 {
 			t.Fatalf("sent %d Enters, want none: the belt withholds", n)
 		}
-		p.clearPendingSubmit()
+		clearBox(p)
 		checkDeliveryInLogOnly(t, events, reason+" (receipt "+id+")")
 	})
 }

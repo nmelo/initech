@@ -238,6 +238,7 @@ func keystrokeLocked(p *Pane, keys []string, o keyOrigin, stillCaller func() boo
 		}
 		var current func() bool
 		var screen keystrokeScreenRead
+		var ownEnter bool // Enter on exactly the text a send of ours left in the box
 		if local {
 			if !keystrokeSettled(p, wrote, keystrokeSettleBound) {
 				return refuse(i, p.name+"'s screen kept changing; a key is judged only on a settled screen")
@@ -268,9 +269,7 @@ func keystrokeLocked(p *Pane, keys []string, o keyOrigin, stillCaller func() boo
 					kinds[i+1] = kinds[i]
 					return refuse(i, reason)
 				}
-				if o.outside() && key == "enter" && read.kind == kindComposer && read.ownsUntakenText(p) {
-					screen.held = read.held
-				}
+				ownEnter = o.outside() && key == "enter" && read.kind == kindComposer && p.boxText != nil && read.ownsUntakenText(p)
 			}
 		} else {
 			// Reject a repaint, resize or operator input between judgment and
@@ -290,6 +289,8 @@ func keystrokeLocked(p *Pane, keys []string, o keyOrigin, stillCaller func() boo
 				return refuse(i, reason)
 			}
 			previous = screen.acct
+			// The judge let Enter through there only on exactly our text.
+			ownEnter = key == "enter" && screen.kind == kindComposer && p.boxText != nil
 			current = func() bool {
 				return !p.outputPending.Load() && p.writes.Load() == frame && p.operatorKeys.Load() == typedAt &&
 					p.IsAlive() && !p.IsSuspended() && !p.dialogLatched() &&
@@ -297,24 +298,24 @@ func keystrokeLocked(p *Pane, keys []string, o keyOrigin, stillCaller func() boo
 					time.Since(p.LastOutputTime()) >= keystrokeSettle
 			}
 		}
-		result, err := p.writeInputItemWait(&inputItem{data: []byte(keystrokeKeys[key]), current: current, withheld: screen.held})
+		result, err := p.writeInputItemWait(&inputItem{data: []byte(keystrokeKeys[key]), current: current})
 		if err != nil {
 			return refuse(i, fmt.Sprintf("%s: %v", p.name, err))
 		}
 		if result != childWritten {
 			return refuse(i, p.name+" is not reading its input")
 		}
-		if o.outside() {
+		switch b := p.boxText; {
+		case ownEnter && b != nil:
+			b.enters++ // it counts as one of ours; the text leaving the box ends it
+			b.lastEnter = time.Now()
+		case o.outside():
 			p.outsideKeyWritten()
-		} else if o.source == keyApp {
+		case o.source == keyApp:
 			p.operatorKeys.Add(1) // The app recorded typing on arrival.
 		}
 		if screen.kind == kindComposer {
 			p.untakenText = ""
-			if b := p.boxText; b != nil && key == "enter" {
-				b.enters++ // the sender's own key counts; the text leaving the box ends it
-				b.lastEnter = time.Now()
-			}
 		}
 		wrote = time.Now()
 	}

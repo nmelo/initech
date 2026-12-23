@@ -220,11 +220,11 @@ func TestCronVerdictWithheld(t *testing.T) {
 		tui.sched.step(clk, clockAt(4, 9, 1))
 		synctest.Wait()
 		writes, _, _ := f.stream()
-		if last := cronLast(t, tui); last != "not confirmed: "+withheldVerdictReason || lines() != "" || alerts() != "" ||
+		if last := cronLast(t, tui); !strings.HasPrefix(last, "held: ") || !strings.Contains(last, notSeenYet) || lines() != "" || alerts() != "" ||
 			strings.Count(writes, f.body) != 1 || f.enters.Load() != 0 {
 			t.Errorf("result %q, writes %q, owner %q, super %q", last, writes, lines(), alerts())
 		}
-		p.endRemovedSubmit()
+		p.endRemovedBoxText()
 		synctest.Wait()
 		var reports []string
 		for len(events) > 0 {

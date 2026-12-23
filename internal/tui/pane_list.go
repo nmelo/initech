@@ -25,36 +25,8 @@ func (t *TUI) replacePane(i int, np PaneView) {
 		if nl, ok := np.(*Pane); ok {
 			nl.inheritMemory(old) // done before Start already where the mail moves
 		}
-		old.mu.Lock()
-		ps := old.pendingSubmit
-		old.pendingSubmit = nil
-		old.mu.Unlock()
-		if ps != nil {
-			// A fresh pane cannot tell us about keys typed into its
-			// predecessor. Check the predecessor before moving the watch.
-			edited := !ps.fromUnknown && old.operatorKeys.Load() != ps.keysBeforePaste.Load()
-			carried := false
-			if nl, ok := np.(*Pane); ok && !edited {
-				nl.mu.Lock()
-				if nl.pendingSubmit == nil {
-					// Every key in the successor is newer than this paste.
-					ps.keysBeforePaste.Store(0)
-					ps.previousSample = nil
-					nl.pendingSubmit, carried = ps, true
-				}
-				nl.mu.Unlock()
-			}
-			LogInfo("inject", "withheld submit carried to the replacement pane", "pane", old.name, "carried", carried)
-			if !carried {
-				// Clearing old.pendingSubmit above already claimed the
-				// watch. Publishing it again would allow a stale Enter.
-				why := "the pane was replaced and its message could not move with it"
-				if edited {
-					why = "operator input reached the pane before it was replaced"
-				}
-				go old.finishUnsubmitted(ps, why)
-			}
-		}
+		nl, _ := np.(*Pane)
+		go old.moveBoxText(nl)
 	}
 	t.panes[i] = np
 	if lp, ok := np.(*Pane); ok {
@@ -77,7 +49,7 @@ func (t *TUI) removePaneAt(i int) {
 	p := t.panes[i]
 	t.panes = append(t.panes[:i], t.panes[i+1:]...)
 	if lp, ok := p.(*Pane); ok {
-		lp.endRemovedSubmit()
+		go lp.endRemovedBoxText()
 		t.windowSrv.RemovePane(lp.Name())
 	}
 }

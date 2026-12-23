@@ -93,6 +93,10 @@ func TestAppSend_TheWordsAreTheCommands(t *testing.T) {
 		{tui.IPCResponse{OK: true, Delivery: tui.DeliveryDelivered}, tui.DeliveryDelivered},
 		{tui.IPCResponse{OK: true, Delivery: tui.DeliveryDeferred}, tui.DeliveryDeferred},
 		{tui.IPCResponse{OK: true, Delivery: tui.DeliveryHeld, Data: "held: a is in do-not-disturb (2m, 0 messages ahead)"}, tui.DeliveryHeld},
+		// Two the app has no word for: the agent took the one, and queued the other itself.
+		{tui.IPCResponse{OK: true, Delivery: tui.DeliverySteered}, tui.DeliveryDelivered},
+		{tui.IPCResponse{OK: true, Delivery: tui.DeliverySteered, Data: tui.CodexTakenLine("a")}, tui.DeliveryDelivered},
+		{tui.IPCResponse{OK: true, Delivery: tui.DeliveryQueued, Data: "queued by a behind its running task, 1 ahead"}, tui.DeliveryHeld},
 		{tui.IPCResponse{OK: true, Delivery: tui.DeliveryUnchecked, Data: "codex panes have no composer check"}, tui.DeliveryUnchecked},
 		{tui.IPCResponse{OK: true, Delivery: tui.DeliveryUnconfirmed, Data: "the box was never seen"}, tui.DeliveryUnconfirmed},
 		{tui.IPCResponse{Error: "not delivered to a: the text is still in the box", Delivery: tui.DeliveryNotDelivered}, tui.DeliveryNotDelivered},

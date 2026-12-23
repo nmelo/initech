@@ -93,21 +93,15 @@ func TestDaemonMaintenance_AWithheldSubmitPastItsDeadlineIsReported(t *testing.T
 	p := daemonPane(t)
 	reports := make(chan AgentEvent, 4)
 	p.eventCh = reports
-	ps := newPendingSubmit("[from super] hello", "bracketed", "")
-	ps.deadline = time.Now().Add(-time.Second)
-	p.mu.Lock()
-	p.pendingSubmit = ps
-	p.mu.Unlock()
+	keepText(p, newPendingSubmit("[from super] hello to the daemon", "bracketed", ""))
+	ageBox(p, emptyBoxHoldBound)
 	(&Daemon{panes: []*Pane{p}}).maintain(time.Now())
-	ev := <-reports
-	p.mu.Lock()
-	left := p.pendingSubmit
-	p.mu.Unlock()
-	if left != nil {
+	toldFailed(t, reports, "not submitted")
+	if standing(p) != nil {
 		t.Fatal("a withheld submit past its deadline is still pending on the daemon")
 	}
-	if !strings.HasPrefix(ev.Detail, notSubmittedPrefix) || !strings.Contains(logs.String(), "withheld submit NOT SUBMITTED") {
-		t.Errorf("report %q; log:\n%s\nwant the NOT SUBMITTED line", ev.Detail, logs.String())
+	if !strings.Contains(logs.String(), "text in the box ended") {
+		t.Errorf("log:\n%s\nwant the line about its end", logs.String())
 	}
 }
 
@@ -204,9 +198,9 @@ func TestDaemonMaintenance_NothingOrAClosedPane(t *testing.T) {
 func TestDaemonMaintenance_OneDefinitionOfMaintenance(t *testing.T) {
 	leaves := map[string]bool{
 		"refreshWaitingState": true, "refreshTier2WaitingState": true, "updateActivity": true,
-		"resolveHeldMail": true, "sweepWithheldSubmitsIn": true,
+		"resolveHeldMail": true,
 	}
-	allowed := map[string]bool{"maintainPaneFrame": true, "maintainModal": true, "sweepWithheldSubmits": true}
+	allowed := map[string]bool{"maintainPaneFrame": true, "maintainModal": true}
 	calls := map[string]map[string]bool{} // function -> callees of interest
 	fset := token.NewFileSet()
 	files, _ := filepath.Glob("*.go")
@@ -320,7 +314,7 @@ func TestDaemonMaintenance_TickBesideSendsOutputAndReads(t *testing.T) {
 		p.emu.Write([]byte("tick\r\n"))
 		p.renderMu.Unlock()
 		p.maybeDrainModalQueue()
-		p.maybeRetryWithheldSubmit()
+		p.startBoxTend()
 	})
 	run(func(int) { _ = p.Activity(); _ = waitingStateOf(p); _ = p.QueuedMessageCount() })
 	time.Sleep(300 * time.Millisecond)

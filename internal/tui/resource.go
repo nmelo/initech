@@ -614,6 +614,9 @@ func (p *Pane) maybeDrainModalQueue() {
 	if p.QueueLen() == 0 || p.InDND() {
 		return // nothing to drain, or do-not-disturb holds it (ini-x432).
 	}
+	if p.boxWaits.Load() {
+		return // it waits behind the text in the box, whose end starts the drain
+	}
 	if p.agentReader() != noAgentReader {
 		if !p.readAgentFrame().free() || p.dialogLatched() {
 			return
@@ -682,7 +685,7 @@ func (p *Pane) drainModalQueue() {
 		// A dead pane's mail is the maintenance tick's to report
 		// (resolveHeldMail); handing it to a closed PTY would lose it silently.
 		// Do-not-disturb holds the queue until dnd off starts a drain.
-		if paneHasModal(p) || !p.IsAlive() || p.InDND() {
+		if paneHasModal(p) || !p.IsAlive() || p.InDND() || p.boxWaits.Load() {
 			return
 		}
 		// A pane still starting takes nothing yet (ini-krly, R1): the drain

@@ -16,8 +16,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/clipperhouse/uax29/v2/graphemes"
-	"github.com/mattn/go-runewidth"
 )
 
 // modalScanWholePane makes the modal scan cover EVERY rendered row of the pane
@@ -333,7 +333,9 @@ func composerFrame(rows []string, width int) (top, bottom int, ok bool) {
 		if !isRule(rows[bottom]) {
 			continue
 		}
-		isTop := func(i int) bool { return isTopRule(rows[i]) || isLongTitleTop(rows, i, bottom) }
+		isTop := func(i int) bool {
+			return isTopRule(rows[i]) || isLongTitleTop(rows, i, bottom) || isScrolledTop(rows, i)
+		}
 		top := bottom - 1
 		for top > 0 && bottom-top <= composerFrameMaxRows && !isTop(top) {
 			top--
@@ -341,7 +343,7 @@ func composerFrame(rows []string, width int) (top, bottom int, ok bool) {
 		// A scrolled box (Claude Code 2.1.326) draws no prompt: its first
 		// row is the middle of the text, under the "↑ N more" rule.
 		if top <= 0 || top == bottom-1 || !isTop(top) ||
-			(!isComposerPromptRow(rows[top+1]) && !isScrolledBoxRule(rows[top])) {
+			(!isComposerPromptRow(rows[top+1]) && !isScrolledTop(rows, top)) {
 			continue
 		}
 		return top, bottom, true
@@ -373,22 +375,50 @@ func isLongTitleTop(rows []string, i, bottom int) bool {
 	return slices.ContainsFunc(rows[bottom+1:], func(r string) bool { return strings.TrimSpace(r) != "" })
 }
 
+// scrolledTitleRule is the top line of a box that is scrolled in a session with
+// a long title. MEASURED, Claude Code 2.1.357, at 34 and 80 columns:
+// "─── ↑ 18 more  Mend the fence be… ─".
+var scrolledTitleRule = regexp.MustCompile(`^\x{2500}+ \x{2191} \d+ more  [^\s\x{2500}\x{2502}][^\x{2500}\x{2502}]*\x{2026} \x{2500}$`)
+
+// isScrolledTop reports row i as the top line of an input box whose text is
+// taller than the box, with or without a title in it. One line proves a short
+// title's (isScrolledBoxRule). A long one is a line of words, and this box has
+// no prompt that could prove it, so the rest must be there whole: text under
+// it, a lower rule exactly as wide from the first column, and a footer below.
+func isScrolledTop(rows []string, i int) bool {
+	if isScrolledBoxRule(rows[i]) {
+		return true
+	}
+	row := strings.TrimRight(rows[i], " ")
+	if !scrolledTitleRule.MatchString(row) {
+		return false
+	}
+	text := false
+	for b := i + 1; b < len(rows); b++ {
+		lower := strings.TrimRight(rows[b], " ")
+		if lower == "" || strings.Trim(lower, "\u2500") != "" {
+			text = text || lower != ""
+			continue
+		}
+		return text && spansColumns(row, utf8.RuneCountInString(lower)) &&
+			slices.ContainsFunc(rows[b+1:], func(r string) bool { return strings.TrimSpace(r) != "" })
+	}
+	return false
+}
+
 // spansColumns reports a row that is cols columns wide. A row read from a
 // pane's screen has one character cluster for every column: the second cell of
 // a wide character reads as a space (copyScreenRows). In a row read as a
-// message that space is left out, and a wide character stands for two columns.
+// message that space is left out, and a wide character stands for two columns,
+// counted as the emulator counts them: displayWidth asks the machine's
+// language, and in a Japanese, Chinese or Korean one "\u2500" is two.
 func spansColumns(row string, cols int) bool {
 	n := 0
 	for g := graphemes.FromString(row); g.Next(); {
 		n++
 	}
-	return n == cols || anyLocaleWidth.StringWidth(row) == cols
+	return n == cols || ansi.StringWidth(row) == cols
 }
-
-// anyLocaleWidth counts columns the same on every machine. displayWidth asks
-// the locale, and in a Japanese, Chinese or Korean one it counts two columns
-// for "\u2500" and "\u2026", which an agent draws in one.
-var anyLocaleWidth = &runewidth.Condition{}
 
 // answerRowJustAbove reports whether the last non-blank row above row index
 // frameTop offers an answer: the shape of a dialog drawn above the input box.
@@ -458,7 +488,7 @@ var scrolledBoxRule = regexp.MustCompile(`^\x{2500}+ \x{2191} [0-9]+ more \x{250
 func scrolledBoxFirstRow(rows []string) (int, bool) {
 	top := -1
 	for r := len(rows) - 1; r >= 0; r-- {
-		if isScrolledBoxRule(rows[r]) {
+		if isScrolledTop(rows, r) {
 			top = r
 			break
 		}

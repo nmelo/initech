@@ -181,19 +181,19 @@ func TestCollapsedOneLine_NeverSeenNamesItsSamples(t *testing.T) {
 		f := dmiBusyFake(t, "haiku312_busy_collapsed_w49.txt", dmiBody, "❯ lunch order: two of the usual", func(int) bool { return true })
 		p, _ := pkinSendRig(t, f)
 		// The initial send must stop before submitting a foreign draft.
-		if v := pkinSend(p, dmiBody); v.Outcome != DeliveryUnconfirmed || v.Receipt == "" || f.enters.Load() != 0 {
+		if v := pkinSend(p, dmiBody); v.Outcome != DeliveryHeld || v.Receipt == "" || f.enters.Load() != 0 {
 			t.Fatalf("unrelated text authorized Enter: %+v, %d keys", v, f.enters.Load())
 		}
 		// Exercise the diagnostic independently, as when the screen
 		// changes between an authorized Enter and the next reading.
-		p.clearPendingSubmit()
+		clearBox(p)
 		ps := newPendingSubmit(dmiBody, "bracketed", "")
 		s := startPreEnterSighting(p, ps)
 		ps.seenInBox, ps.census = s.wait()
 		f.paint(f.after)
 		v := confirmAndRetrySubmit(p, ps)
-		m := dmiNeverSeen.FindStringSubmatch(v.Reason)
-		if v.Outcome != DeliveryUnconfirmed || m == nil || m[1] == "0" ||
+		m := dmiNeverSeen.FindStringSubmatch(ps.unsure)
+		if v.Outcome != DeliveryHeld || m == nil || m[1] == "0" ||
 			m[2] != `"lunch order: two of the usual"` || m[3] != `"Press up to edit queued messages"` {
 			t.Fatalf("never-seen samples: %+v", v)
 		}

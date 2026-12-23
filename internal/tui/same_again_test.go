@@ -47,7 +47,7 @@ func TestSameAgain_JoinsATextInTheBox(t *testing.T) {
 }
 
 func TestSameAgain_JoinsHeldMail(t *testing.T) {
-	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+	eachWaitingEngine(t, func(t *testing.T, s *boxSeat) {
 		s.set(func() { s.box = "a person's words" })
 		first := s.resend(boxNote, "eng1", false, false)
 		again := s.resend(boxNote, "eng1", false, false)
@@ -194,7 +194,7 @@ func TestSameAgain_NoEnterOnAChangedBox(t *testing.T) {
 // Waiting mail: another sender's same words, and an older message of one's
 // own, are messages of their own.
 func TestSameAgain_WaitingMailOfOthersIsNotJoined(t *testing.T) {
-	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+	eachWaitingEngine(t, func(t *testing.T, s *boxSeat) {
 		s.set(func() { s.box = "a person's words" })
 		s.resend(boxNote, "eng1", true, false)
 		s.resend(boxNote, "eng2", true, false)

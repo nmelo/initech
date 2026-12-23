@@ -43,13 +43,13 @@ func (p *Pane) statusDraft(rows []string, width int) *string {
 // rows and indentation beyond that gutter. The emulator pads rows on the right.
 func claudeDraft(rows []string, width int) *string {
 	top, bottom, ok := composerFrame(rows, width)
-	if !ok || isScrolledBoxRule(rows[top]) || numberedOption(rows[top+1]) {
+	if !ok || isScrolledTop(rows, top) || numberedOption(rows[top+1]) {
 		return nil
 	}
 	// A newer, incomplete box makes the complete frame history. A footer
 	// can contain a divider or a prompt glyph on its own.
 	for i := bottom + 1; i < len(rows); i++ {
-		if isScrolledBoxRule(rows[i]) {
+		if isScrolledTop(rows, i) {
 			return nil
 		}
 		if i+1 == len(rows) || !isComposerPromptRow(rows[i+1]) {

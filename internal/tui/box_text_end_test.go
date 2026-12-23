@@ -70,6 +70,9 @@ func TestBoxText_AGoodEndIsSilent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+				if s.family == "claude" && name == "held for a busy box" {
+					return // it stashes them and goes in
+				}
 				prepare(s)
 				v := s.send(boxNote)
 				if v.Outcome != DeliveryHeld || !strings.Contains(v.Reason, "only if it fails; do not send it again (receipt ") {
@@ -82,7 +85,7 @@ func TestBoxText_AGoodEndIsSilent(t *testing.T) {
 				if name == "held for a busy box" {
 					s.set(func() { s.box = "" })
 				}
-				s.p.drainAgentQueue()
+				s.p.drainModalQueue()
 				s.ticks(20 * time.Second)
 				if state, _ := s.end(v); state != ReceiptTyped || s.got(boxNote) != 1 {
 					t.Fatalf("receipt %s, the agent has it %d times", state, s.got(boxNote))
@@ -109,6 +112,7 @@ func TestBoxText_AnAnswerIsNotToldTwice(t *testing.T) {
 }
 
 // Nobody looks at a closed pane again, so the close is the end.
+// A Claude text waits for the successor (TestShortPaneW6kr_ARestartCarriesTheMessageToTheNewPane).
 func TestBoxText_AClosedPaneTellsTheSender(t *testing.T) {
 	for name, tc := range map[string]struct {
 		seen bool
@@ -118,7 +122,7 @@ func TestBoxText_AClosedPaneTellsTheSender(t *testing.T) {
 		"never seen":                     {false, "may or may not have arrived"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+			eachWaitingEngine(t, func(t *testing.T, s *boxSeat) {
 				s.late = 1500 * time.Millisecond
 				v := s.send(boxNote)
 				if tc.seen {
@@ -310,7 +314,7 @@ func TestBoxText_AFailedWatchLineIsLeftToTheWatch(t *testing.T) {
 		s.p.mu.Lock()
 		s.p.messageQueue = []QueuedMessage{{Message: made(Message{Text: "[from initech, watch w1] FIRED: look", Enter: true, From: initechSender, Receipt: "R1", WatchIDs: []string{"w1"}}), Since: time.Now()}}
 		s.p.mu.Unlock()
-		s.p.drainAgentQueue()
+		s.p.drainModalQueue()
 		s.ticks(2 * time.Minute)
 		if got := s.told(); len(got) != 0 {
 			t.Fatalf("told beside the watch: %+v", got)

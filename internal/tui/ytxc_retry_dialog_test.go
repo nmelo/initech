@@ -7,7 +7,7 @@ import (
 )
 
 // ini-ytxc: the one-time Enter resend is checked against an open dialog at
-// the moment it is pressed, as a withheld submit is (deliverWithheldSubmit).
+// the moment it is pressed, as every later Enter is (pressClaudeEnter).
 // The watch's last sample excludes a dialog it can see, but it is up to one
 // poll old: a permission prompt opening after it would take the second Enter
 // and select its highlighted option.
@@ -52,19 +52,20 @@ func ytxcHeldPaced(t *testing.T, dialogAtRetry, slowEdge bool) (*Pane, func() in
 }
 
 // Criterion 1: a dialog up at the moment of the resend gets no Enter, and the
-// sender is told why.
+// text waits behind it.
 func TestRetryDialog_NoSecondEnterIntoADialog(t *testing.T) {
 	logs := captureLogs(t)
 	p, enters, events := ytxcHeld(t, true)
 	sendSubmitKey(p.emu, p.submitKey)
-	confirmAndRetrySubmit(p, newPendingSubmit(nma5Body, "bracketed", ""))
+	v := confirmAndRetrySubmit(p, newPendingSubmit(nma5Body, "bracketed", ""))
+	b := checkHeld(t, p, v, inTheBox)
+	lookAtBox(p, 3)
 	time.Sleep(100 * time.Millisecond) // let any Enter reach the counter
-	if got := enters(); got != 1 {
+	if got := enters(); got != 1 || b.enters != 1 || standing(p) != b {
 		t.Fatalf("%d Enters written, want 1: the resend was pressed into an open dialog", got)
 	}
-	ev, got := nma5Undelivered(events, time.Second)
-	if !got || !strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix) || !strings.Contains(ev.Detail, "dialog open at the retry") {
-		t.Fatalf("reported %q (got=%v), want could not confirm, dialog open at the retry", ev.Detail, got)
+	if b.claude.unsure != "a dialog was open at the second Enter" || len(events) != 0 {
+		t.Fatalf("kept %q, %d reports", b.claude.unsure, len(events))
 	}
 	if !strings.Contains(logs.String(), "submit retry withheld: dialog open") {
 		t.Error("the withheld resend left no log line")
@@ -72,36 +73,17 @@ func TestRetryDialog_NoSecondEnterIntoADialog(t *testing.T) {
 }
 
 // Criterion 2, the positive twin: the same pane with no dialog gets its one
-// resend, exactly as before, and ends NOT delivered.
+// resend, exactly as before, and the text is then held.
 func TestRetryDialog_WithoutADialogTheResendFiresAsBefore(t *testing.T) {
-	p, enters, events := ytxcHeld(t, false)
+	p, enters, _ := ytxcHeld(t, false)
 	sendSubmitKey(p.emu, p.submitKey)
-	confirmAndRetrySubmit(p, newPendingSubmit(nma5Body, "bracketed", ""))
+	v := confirmAndRetrySubmit(p, newPendingSubmit(nma5Body, "bracketed", ""))
 	time.Sleep(100 * time.Millisecond)
 	if got := enters(); got != 2 {
 		t.Fatalf("%d Enters written, want 2: the Enter and its one resend", got)
 	}
-	ev, got := nma5Undelivered(events, time.Second)
-	if !got || !strings.HasPrefix(ev.Detail, undeliveredSubmitPrefix) || !strings.Contains(ev.Detail, "Enter not taken twice") {
-		t.Fatalf("reported %q (got=%v), want NOT delivered after the resend", ev.Detail, got)
-	}
-}
-
-// Feed it nothing: no composer at all. The watch cannot say the Enter was
-// not taken, so no resend is due and nothing more is pressed.
-func TestRetryDialog_NoComposerPressesNothingMore(t *testing.T) {
-	nma5Window(t, 200*time.Millisecond)
-	p, submits, events := proofPane(t)
-	nma5Paint(p, "Loading conversation...")
-	n := nma5Enters(t, submits, func(int) {})
-	sendSubmitKey(p.emu, p.submitKey)
-	confirmAndRetrySubmit(p, newPendingSubmit(nma5Body, "bracketed", ""))
-	time.Sleep(100 * time.Millisecond)
-	if got := n.Load(); got != 1 {
-		t.Fatalf("%d Enters written with no composer, want only the first", got)
-	}
-	if ev, got := nma5Undelivered(events, time.Second); !got || !strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix) {
-		t.Fatalf("reported %q (got=%v), want could not confirm", ev.Detail, got)
+	if b := checkHeld(t, p, v, inTheBox); b.enters != 2 {
+		t.Fatalf("the record counts %d Enters", b.enters)
 	}
 }
 
@@ -109,14 +91,14 @@ func TestRetryDialog_NoComposerPressesNothingMore(t *testing.T) {
 // that starts just before the window ends and finishes after the deadline.
 // The dialog must still be up at the resend, and no second Enter written.
 func TestRetryDialog_ASlowSampleAtTheWindowEdgeStillGetsNoSecondEnter(t *testing.T) {
-	p, enters, events := ytxcHeldPaced(t, true, true)
+	p, enters, _ := ytxcHeldPaced(t, true, true)
 	sendSubmitKey(p.emu, p.submitKey)
-	confirmAndRetrySubmit(p, newPendingSubmit(nma5Body, "bracketed", ""))
+	v := confirmAndRetrySubmit(p, newPendingSubmit(nma5Body, "bracketed", ""))
 	time.Sleep(100 * time.Millisecond)
 	if got := enters(); got != 1 {
 		t.Fatalf("%d Enters written, want 1: a slow sample left the dialog unlatched at the resend", got)
 	}
-	if ev, got := nma5Undelivered(events, time.Second); !got || !strings.Contains(ev.Detail, "dialog open at the retry") {
-		t.Fatalf("reported %q (got=%v), want could not confirm, dialog open at the retry", ev.Detail, got)
+	if b := checkHeld(t, p, v, inTheBox); b.claude.unsure != "a dialog was open at the second Enter" {
+		t.Fatalf("kept %q", b.claude.unsure)
 	}
 }

@@ -93,7 +93,7 @@ func TestDeliveryReportsKeepTheDoNotDisturbWarningInPlace(t *testing.T) {
 	default:
 		t.Fatal("no warning for an urgent override of do-not-disturb")
 	}
-	for _, detail := range []string{"deferred (modal open): hello", "held mail released: pane returned to prompt", deliveredLateSubmitPrefix + "1s held): hello"} {
+	for _, detail := range []string{"deferred (modal open): hello", "held mail released: pane returned to prompt", withheldVerdictReason + ": hello"} {
 		u.handleAgentEvent(AgentEvent{Type: EventMessageSent, Pane: "eng1", Detail: detail})
 	}
 	if len(u.eventLog) != 4 || len(u.notifications) != 1 || u.notifications[0].event != u.eventLog[0] {

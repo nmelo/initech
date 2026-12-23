@@ -26,7 +26,7 @@ func maintainPaneFrame(p *Pane) {
 }
 
 // maintainModal is the once-a-second, output-independent modal-guard
-// housekeeping over a pane list: bound withheld submits, corroborate or heal
+// housekeeping over a pane list: corroborate or heal
 // dialog latches, report held mail that cannot be delivered, and drain held
 // mail on panes producing no output (ini-9gvn). *last is the caller's
 // rate-limit clock. Non-local panes are skipped: they are maintained by the
@@ -36,13 +36,6 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		return
 	}
 	*last = now
-
-	// A withheld submit is bounded here for the same reason the deferred queue
-	// below is drained here: both resolve on pane OUTPUT, and a quiet pane
-	// produces none (ini-vpwg finding 4 is ini-9gvn's third job, one path
-	// over). Nothing about it is modal-specific -- it lives here because this
-	// is the fleet's once-a-second, output-independent tick.
-	sweepWithheldSubmitsIn(panes, now)
 
 	// The process tree, read off this goroutine and only while some pane's
 	// conversation has an open shell or monitor, says which jobs run and since when
@@ -149,7 +142,7 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		p.openStartupGate(now) // STARTING ends here for a watch line (ini-kbpo)
 		p.resolveHeldMail(now)
 		p.startBoxTend()
-		if p.QueuedMessageCount() > 0 && !p.dialogLatched() && !screenShowsModal(rows) && (p.agentReader() == noAgentReader || p.agentFrameFrom(rows).free()) {
+		if p.QueuedMessageCount() > 0 && !p.boxWaits.Load() && !p.dialogLatched() && !screenShowsModal(rows) && (p.agentReader() == noAgentReader || p.agentFrameFrom(rows).free()) {
 			// Its own goroutine because the drain paces itself between
 			// messages; single-flight so a tick never starts a second drain
 			// beside one already running.

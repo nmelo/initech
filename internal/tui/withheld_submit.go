@@ -1,11 +1,9 @@
 package tui
 
 import (
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/mattn/go-runewidth"
@@ -115,10 +113,10 @@ func submitFrameRows(rows []string) (submitFrame, []string) {
 		return t != "" && strings.Trim(t, "─") == ""
 	}
 	// A session name can leave fewer than ten dashes on a narrow tile.
-	top := first > 0 && (plain(rows[first-1]) || labelledRule.MatchString(strings.TrimSpace(rows[first-1])) || isScrolledBoxRule(rows[first-1]))
+	top := first > 0 && (plain(rows[first-1]) || labelledRule.MatchString(strings.TrimSpace(rows[first-1])) || isScrolledTop(rows, first-1))
 	end := len(rows)
 	for i := first + 1; i < len(rows); i++ {
-		if plain(rows[i]) || isBoxBorder(rows[i]) || isScrolledBoxRule(rows[i]) {
+		if plain(rows[i]) || isBoxBorder(rows[i]) || isScrolledTop(rows, i) {
 			if end != len(rows) || !top {
 				return partialBox, nil // a transcript prompt above a new rule
 			}
@@ -206,40 +204,4 @@ func (ps *pendingSubmit) provesSubmit(p *Pane, rows []string, first bool) bool {
 	// A short body may be submitted on its initial echo, never guessed
 	// from a later repaint.
 	return utf8.RuneCountInString(run) >= minProvenRunes || (first && text != ps.tailAtWithhold)
-}
-
-func (ps *pendingSubmit) message() QueuedMessage {
-	// Claude's own record still holds copies. It points at the message like
-	// the others once its rows are built (TestCensus_AMessageIsMadeOnce).
-	return waitingFrom(&Message{Receipt: ps.receipt, From: ps.from}, ps.withheldAt)
-}
-
-func (ps *pendingSubmit) senderLine(name, outcome string) string {
-	return fmt.Sprintf("your message to %s%s was %s", name, receiptLine(ps.receipt), outcome)
-}
-
-const notSubmittedPrefix = "not submitted ("
-
-// finishUnsubmitted is called only by the resolver that claimed the
-// message. The box may have been cleared by someone else. Report what
-// initech did, without telling the sender to duplicate a possible delivery.
-func (p *Pane) finishUnsubmitted(ps *pendingSubmit, why string) {
-	waited := time.Since(ps.withheldAt).Round(time.Second)
-	p.noteReceiptKind(ps.message(), "withheld", ReceiptDropped, why)
-	LogInfo("inject", "withheld submit NOT SUBMITTED", "pane", p.name, "receipt", ps.receipt,
-		"reason", why, "waited", waited, "mode", ps.mode, "text", ps.preview)
-	p.emitSubmitReportTo(notSubmittedPrefix, "after "+waited.String()+": "+why+receiptLine(ps.receipt),
-		ps.from, ps.senderLine(p.name, "not submitted by initech: "+why))
-}
-
-// Removing a pane also removes it from the deadline sweep. Claim its
-// outstanding Enter before the pane leaves the session.
-func (p *Pane) endRemovedSubmit() {
-	p.mu.Lock()
-	ps := p.pendingSubmit
-	p.pendingSubmit = nil
-	p.mu.Unlock()
-	if ps != nil && !ps.fromUnknown {
-		p.finishUnsubmitted(ps, "the agent was removed")
-	}
 }

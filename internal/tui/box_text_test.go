@@ -34,13 +34,24 @@ type boxSeat struct {
 	over    []string      // a Codex question over the box
 	inFold  string        // what the label stands for
 	read    int           // how much of the input take has used
+	stash   string        // Claude: the draft Ctrl+S put away, back after the next turn
 }
 
 func newBoxSeat(t *testing.T, family string) *boxSeat {
 	t.Helper()
 	s := &boxSeat{family: family}
-	agent := map[string]string{"codex": "codex", "agy": "generic", "grok": "generic"}[family]
+	agent := map[string]string{"codex": "codex", "agy": "generic", "grok": "generic", "claude": "claude-code"}[family]
 	_, s.p, s.f = agentCaptureRig(t, agent, "")
+	if family == "claude" {
+		s.p.noBracketedPaste = false
+		s.f.key = func(b string) {
+			if s.mu.Lock(); b == "\x13" && s.box != "" {
+				s.stash, s.box = s.box, ""
+			}
+			s.mu.Unlock()
+			s.f.paint(s.screen())
+		}
+	}
 	if family == "grok" {
 		s.p.cfg.Command = []string{"/opt/bin/grok"}
 	}
@@ -78,7 +89,8 @@ func newBoxSeat(t *testing.T, family string) *boxSeat {
 		if s.inFold != "" {
 			sent = strings.Replace(sent, s.foldLabel(s.inFold), s.inFold, 1)
 		}
-		s.turns, s.box, s.inFold = append(s.turns, sent), "", ""
+		s.turns, s.box, s.inFold = append(s.turns, sent), s.stash, ""
+		s.stash = ""
 		s.f.after = s.render()
 		return true
 	}
@@ -126,6 +138,10 @@ func (s *boxSeat) foldLabel(body string) string {
 		return fmt.Sprintf("[Pasted Content %d chars]", utf8.RuneCountInString(body))
 	case s.family == "grok":
 		return fmt.Sprintf("[Pasted: %d lines]", lines)
+	case s.family == "claude" && lines == 1:
+		return "[Pasted text #1]"
+	case s.family == "claude": // it counts the breaks
+		return fmt.Sprintf("[Pasted text #1 +%d lines]", lines-1)
 	}
 	return fmt.Sprintf("[Pasted text #1 +%d lines]", lines)
 }
@@ -188,6 +204,13 @@ func (s *boxSeat) render() string {
 		}
 		return strings.Join(append(rows, rule, "> "+indent(s.box), rule, foot), "\n")
 	}
+	if s.family == "claude" {
+		rule := strings.Repeat("─", 100)
+		for _, turn := range s.turns {
+			rows = append(rows, "> "+indent(turn), "", "⏺ Done.", "")
+		}
+		return strings.Join(append(rows, "", rule, "❯ "+indent(s.box), rule, "  ⏵⏵ bypass permissions on"), "\n")
+	}
 	for _, turn := range s.turns {
 		rows = append(rows, "  ❯ "+strings.ReplaceAll(turn, "\n", "\n    "), "", "  Done.", "")
 	}
@@ -237,10 +260,18 @@ func (s *boxSeat) got(text string) int {
 	return n
 }
 
-var boxEngines = []string{"codex", "agy", "grok"}
-
 func eachBoxEngine(t *testing.T, test func(t *testing.T, s *boxSeat)) {
-	for _, family := range boxEngines {
+	eachSeat(t, []string{"codex", "agy", "grok", "claude"}, test)
+}
+
+// eachWaitingEngine is without Claude, which does not wait for a person's draft
+// to go, but stashes it, and whose text outlives its pane.
+func eachWaitingEngine(t *testing.T, test func(t *testing.T, s *boxSeat)) {
+	eachSeat(t, []string{"codex", "agy", "grok"}, test)
+}
+
+func eachSeat(t *testing.T, families []string, test func(t *testing.T, s *boxSeat)) {
+	for _, family := range families {
 		t.Run(family, func(t *testing.T) {
 			sendBubble(t, func(t *testing.T) { test(t, newBoxSeat(t, family)) })
 		})
@@ -266,7 +297,7 @@ func TestBoxText_AFoldedMessageGoesInOnce(t *testing.T) {
 func TestBoxText_AFoldThatIsNotProvenOursGetsNoEnter(t *testing.T) {
 	for name, prepare := range map[string]func(s *boxSeat){
 		"another count": func(s *boxSeat) {
-			s.label = map[string]string{"codex": "[Pasted Content 1242 chars]", "agy": "[Pasted text #1 +41 lines]", "grok": "[Pasted: 41 lines]"}[s.family]
+			s.label = map[string]string{"codex": "[Pasted Content 1242 chars]", "agy": "[Pasted text #1 +41 lines]", "grok": "[Pasted: 41 lines]", "claude": "[Pasted text #1 +41 lines]"}[s.family]
 		},
 		"a word behind it": func(s *boxSeat) { s.extra = " and mine" },
 	} {
@@ -521,7 +552,7 @@ func TestBoxText_ALongDialogDoesNotEatTheWait(t *testing.T) {
 // The turn shows late, and the same text stands in the box again: the agent
 // had it.
 func TestBoxText_ALateTurnEndsIt(t *testing.T) {
-	for _, family := range []string{"codex", "agy"} { // Grok's reader has no turns
+	for _, family := range []string{"codex", "agy", "claude"} { // Grok's reader has no turns
 		t.Run(family, func(t *testing.T) {
 			sendBubble(t, func(t *testing.T) {
 				s := newBoxSeat(t, family)
@@ -539,8 +570,9 @@ func TestBoxText_ALateTurnEndsIt(t *testing.T) {
 }
 
 // A label stands for our text only in a box that was read empty before.
+// On Claude the label itself has to be new (TestUnknownRetry_TheCapturedShapes).
 func TestBoxText_ALabelNeedsAnEmptyBoxBefore(t *testing.T) {
-	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+	eachWaitingEngine(t, func(t *testing.T, s *boxSeat) {
 		s.set(func() { s.box = s.foldLabel(boxLong) })
 		f := s.p.readAgentFrame()
 		for draft, want := range map[string]bool{"": true, "a person's words": false} {
@@ -719,7 +751,8 @@ func TestBoxText_AStuckEnterCountsAsPressed(t *testing.T) {
 		if n := s.f.enters.Load(); n != 3 {
 			t.Fatalf("%d Enters, want 3", n)
 		}
-		if gap := s.firstEnterGap(); gap < boxEnterGap {
+		// Claude gets its second Enter within the send's own second.
+		if gap := s.firstEnterGap(); gap < boxEnterGap && s.family != "claude" {
 			t.Fatalf("the second Enter came %v after the first", gap)
 		}
 	})
@@ -927,7 +960,7 @@ func TestBoxText_AFrozenAgentGetsOneEnter(t *testing.T) {
 func TestBoxText_ASilentAgentLeavesTheKeyToTheSender(t *testing.T) {
 	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
 		s.silent = true
-		s.ignores = 2 // Codex gets its retry inside the send
+		s.ignores = 2 // Codex and Claude get their retry inside the send
 		v := s.send(boxNote)
 		s.ticks(70 * time.Second)
 		oneLine(t, s, v, silentWords)

@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -173,46 +172,28 @@ func TestSubmitRetry_ASwallowedEnterIsResentOnceAndDelivered(t *testing.T) {
 	}
 }
 
-// AC 2: a second miss is surfaced as NOT delivered, within 2s, not 5 min.
-func TestSubmitRetry_ASecondMissIsSurfacedWithinTwoSeconds(t *testing.T) {
-	nma5Window(t, time.Second) // the production window
-	p, submits, events := proofPane(t)
-	nma5Paint(p, "❯ "+nma5Body)
-	n := nma5Enters(t, submits, func(int) {}) // ignores every Enter
-	start := time.Now()
-	sendSubmitKey(p.emu, p.submitKey)
-	confirmAndRetrySubmit(p, newPendingSubmit(nma5Body, "bracketed", ""))
-	ev, got := nma5Undelivered(events, 3*time.Second)
-	if !got {
-		t.Fatal("a twice-ignored Enter was never surfaced")
-	}
-	if el := time.Since(start); el > 2500*time.Millisecond {
-		t.Fatalf("surfaced after %s, want about 2s", el)
-	}
-	if !strings.HasPrefix(ev.Detail, undeliveredSubmitPrefix) || !strings.Contains(ev.Detail, "Enter not taken twice") {
-		t.Fatalf("surfaced %q, want the NOT delivered report naming the cause", ev.Detail)
-	}
-	if n.Load() != 2 {
-		t.Fatalf("sent %d Enters, want exactly 2 (never a third)", n.Load())
-	}
+// AC 2: a second miss is answered within 2s, not after 5 min, and initech goes
+// on with the text.
+func TestSubmitRetry_ASecondMissIsHeldWithinTwoSeconds(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		start := time.Now()
+		_, b, enters := keptAfter(t, nma5Body, "❯ "+nma5Body, time.Second, nothing) // the production window
+		if el := time.Since(start); el > 2500*time.Millisecond {
+			t.Fatalf("answered after %s, want about 2s", el)
+		}
+		if b.claude.unsure != "Enter not taken twice" || !b.seen || b.enters != 2 || enters() != 2 {
+			t.Fatalf("record %+v, %d Enters, want exactly 2 in the send's own time", b, enters())
+		}
+	})
 }
 
-// No composer visible: nothing is pressed blind. Since ini-k3g2 the unknown
-// outcome is reported as "could not confirm" rather than passed over in
-// silence; it is never reported as NOT delivered.
+// No composer visible: nothing is pressed blind, and the text is held as not
+// seen (ini-k3g2); it is never reported as NOT delivered.
 func TestSubmitRetry_NoComposerVisiblePressesNothing(t *testing.T) {
-	nma5Window(t, 200*time.Millisecond)
-	p, submits, events := proofPane(t)
-	nma5Paint(p, "Loading conversation...")
-	n := nma5Enters(t, submits, func(int) {})
-	sendSubmitKey(p.emu, p.submitKey)
-	confirmAndRetrySubmit(p, newPendingSubmit(nma5Body, "bracketed", ""))
-	time.Sleep(50 * time.Millisecond)
-	if n.Load() != 1 {
-		t.Fatalf("sent %d Enters with no composer visible, want only the original 1", n.Load())
-	}
-	ev, got := nma5Undelivered(events, time.Second)
-	if !got || !strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix) || !strings.Contains(ev.Detail, "no composer visible") {
-		t.Fatalf("reported %q (got=%v), want the could-not-confirm report naming no composer", ev.Detail, got)
-	}
+	sendBubble(t, func(t *testing.T) {
+		_, b, enters := keptAfter(t, nma5Body, "Loading conversation...", 200*time.Millisecond, nothing)
+		if enters() != 1 || b.seen || b.claude.unsure != "no composer visible" {
+			t.Fatalf("%d Enters with no composer visible, record %+v, unsure %q", enters(), b, b.claude.unsure)
+		}
+	})
 }

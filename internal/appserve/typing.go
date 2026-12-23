@@ -123,7 +123,8 @@ func refuse(w http.ResponseWriter, code int, words string) {
 // own code, so the verdict and words are the command's, never rebuilt here.
 type MessageTypist interface {
 	// Send types text into pane of rig r (one Enter after it when enter)
-	// and answers the command's verdict and words: delivered, deferred (a
+	// and answers the command's words and its verdict: delivered (also when a
+	// running task took it), held also for the agent's own queue, deferred (a
 	// dialog is open; the text is kept), held (do-not-disturb; kept),
 	// unchecked, unconfirmed or not_delivered.
 	Send(r Rig, pane, text string, enter bool) Typed

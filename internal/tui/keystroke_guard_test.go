@@ -422,7 +422,7 @@ func withheldKeyRig(t *testing.T, body string) (*Pane, *pkinFake, <-chan AgentEv
 	t.Helper()
 	p, f, events := delayedComposer(t, body)
 	v := p.SendTextVerdictFrom(body, true, sendOrigin{From: "eng5"})
-	if v.Outcome != DeliveryUnconfirmed || v.Receipt == "" || p.book().state(p.name, v.Receipt).State != ReceiptHeld {
+	if v.Outcome != DeliveryHeld || v.Receipt == "" || p.book().state(p.name, v.Receipt).State != ReceiptHeld {
 		t.Fatalf("expected a live withheld send: %+v", v)
 	}
 	repaintReports(events)
@@ -438,43 +438,41 @@ func TestKeystrokeSettlesWithheldReceipt(t *testing.T) {
 		tu := newTestTUI(p)
 		tu.keystrokeIdentify = keyCaller("eng1")
 		v := keyCall(t, tu, IPCRequest{Target: p.name, Keys: []string{"enter"}})
-		p.maybeRetryWithheldSubmit()
-		out := repaintReports(events)
-		state := p.book().state(p.name, id)
-		if !v.OK || child.enters.Load() != 1 || xl9Pending(p) != nil || state.State != ReceiptTyped ||
-			len(out) != 1 || out[0].From != "eng5" || !strings.Contains(out[0].ToSender, id) {
-			t.Fatalf("reply %+v, Enters %d, receipt %+v, reports %+v", v, child.enters.Load(), state, out)
+		lookAtBox(p, 2)
+		if got := p.book().state(p.name, id); !v.OK || child.enters.Load() != 1 || standing(p) == nil || got.State != ReceiptHeld {
+			t.Fatalf("reply %+v, Enters %d, receipt %+v before the text is gone", v, child.enters.Load(), got)
+		}
+		r0q14Paint(t, p, []string{"✻ Done.", rule, "❯ ", rule, "  ⏵⏵ bypass permissions on", ""})
+		lookAtBox(p, 2)
+		out, state := repaintReports(events), p.book().state(p.name, id)
+		if child.enters.Load() != 1 || standing(p) != nil || state.State != ReceiptTyped || len(out) != 0 {
+			t.Fatalf("Enters %d, receipt %+v, reports %+v", child.enters.Load(), state, out)
 		}
 	})
 }
 
-func TestKeystrokeWithheldClaimAtDrain(t *testing.T) {
+// A key that did not reach the agent is no Enter: the text stays, unsubmitted,
+// and its sender is told nothing yet.
+func TestKeystrokeWithheldKeyThatFailsCountsForNothing(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		const body = "one withheld message"
-		for _, lostClaim := range []bool{true, false} {
-			p, child, events, id := withheldKeyRig(t, body)
-			rule := strings.Repeat("─", 80)
-			r0q14Paint(t, p, []string{"✻ Done.", rule, "❯ " + body, rule, "  ⏵⏵ bypass permissions on", ""})
-			p.input.draining = true
-			done := make(chan SendVerdict, 1)
-			go func() { done <- keystrokePane(p, "enter", lzbuSuper) }()
-			synctest.Wait()
-			if len(p.input.q) != 1 {
-				t.Fatal("the key did not reach the queue")
-			}
-			if lostClaim {
-				p.endRemovedSubmit()
-			} else {
-				p.ptmx.Close()
-			}
-			p.drainInput()
-			v := <-done
-			out := repaintReports(events)
-			state := p.book().state(p.name, id)
-			if v.Outcome != DeliveryNotDelivered || child.enters.Load() != 0 || xl9Pending(p) != nil ||
-				state.State != ReceiptDropped || len(out) != 1 || !strings.Contains(out[0].ToSender, id) {
-				t.Fatalf("lost claim %t: %+v, Enters %d, receipt %+v, reports %+v", lostClaim, v, child.enters.Load(), state, out)
-			}
+		p, child, events, id := withheldKeyRig(t, body)
+		rule := strings.Repeat("─", 80)
+		r0q14Paint(t, p, []string{"✻ Done.", rule, "❯ " + body, rule, "  ⏵⏵ bypass permissions on", ""})
+		p.input.draining = true
+		done := make(chan SendVerdict, 1)
+		go func() { done <- keystrokePane(p, "enter", lzbuSuper) }()
+		synctest.Wait()
+		if len(p.input.q) != 1 {
+			t.Fatal("the key did not reach the queue")
+		}
+		p.ptmx.Close()
+		p.drainInput()
+		v := <-done
+		b := standing(p)
+		if v.Outcome != DeliveryNotDelivered || child.enters.Load() != 0 || b == nil || b.enters != 0 ||
+			p.book().state(p.name, id).State != ReceiptHeld || len(repaintReports(events)) != 0 {
+			t.Fatalf("%+v, Enters %d, record %+v", v, child.enters.Load(), b)
 		}
 	})
 }
@@ -494,7 +492,7 @@ func TestKeystrokeClaudeWholeBody(t *testing.T) {
 			v := keystrokePane(p, "enter", lzbuSuper)
 			synctest.Wait()
 			if draft == body {
-				if v.Outcome != DeliveryDelivered || f.enters.Load() != 1 || p.pendingSubmit != nil {
+				if v.Outcome != DeliveryDelivered || f.enters.Load() != 1 || standing(p) == nil || standing(p).enters != 1 {
 					t.Fatalf("exact send: %+v", v)
 				}
 			} else if v.Outcome != DeliveryNotDelivered || f.enters.Load() != 0 {

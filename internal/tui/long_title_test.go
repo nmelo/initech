@@ -6,6 +6,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 	"github.com/mattn/go-runewidth"
 )
@@ -114,15 +115,16 @@ func TestLongTitle_WithWideCharactersInEveryLocale(t *testing.T) {
 		"English":  longTitle,
 		"Japanese": strings.Repeat("日本の庭 fence ", 20),
 		"an emoji": "🙂 " + longTitle,
+		"a sign":   "⚠️ ❤️ " + longTitle, // two columns each, by a variation sign
 	} {
 		for _, cols := range []int{34, 51, 80} {
 			runewidth.DefaultCondition.EastAsianWidth = false
 			cut := title
-			for displayWidth(cut) > cols-4 {
+			for ansi.StringWidth(cut) > cols-4 {
 				r := []rune(cut)
 				cut = string(r[:len(r)-1])
 			}
-			if displayWidth(cut) < cols-4 { // a wide one did not fit
+			if ansi.StringWidth(cut) < cols-4 { // a wide one did not fit
 				cut += "x"
 			}
 			screen := strings.Split(titledBox(cols, longTitle, "Paint it green"), "\n")

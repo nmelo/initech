@@ -90,45 +90,49 @@ func TestK3g2_NoConfirmationBeforeTheFiftyMillisecondFloor(t *testing.T) {
 	}
 }
 
-// AC2: an UNKNOWN outcome is surfaced to the operator as "could not
-// confirm", and presses nothing.
-func TestK3g2_UnknownIsSurfacedAsCouldNotConfirmAndPressesNothing(t *testing.T) {
-	nma5Window(t, 200*time.Millisecond)
+// keptAfter runs the send's own second on a pane that shows screen, and returns
+// the record it leaves. onEnter is what the agent does at each Enter, the
+// send's first one included.
+func keptAfter(t *testing.T, body, screen string, window time.Duration, onEnter func(p *Pane, n int)) (*Pane, *boxText, func() int) {
+	t.Helper()
+	nma5Window(t, window)
 	p, submits, events := proofPane(t)
-	nma5Paint(p, "❯ ")
-	n := nma5Enters(t, submits, func(int) {})
+	nma5Paint(p, screen)
+	n := nma5Enters(t, submits, func(k int) { onEnter(p, k) })
 	sendSubmitKey(p.emu, p.submitKey)
-	confirmAndRetrySubmit(p, newPendingSubmit(nma5Body, "bracketed", ""))
-	ev, got := nma5Undelivered(events, 2*time.Second)
-	if !got {
-		t.Fatal("an unconfirmable submit was not reported to the operator")
+	v := confirmAndRetrySubmit(p, newPendingSubmit(body, "bracketed", ""))
+	time.Sleep(100 * time.Millisecond)
+	if got := repaintReports(events); len(got) != 0 {
+		t.Fatalf("reported %+v while initech still goes on with it", got)
 	}
-	if !strings.Contains(ev.Detail, "could not confirm") {
-		t.Fatalf("reported %q, want a could-not-confirm report", ev.Detail)
+	want := inTheBox
+	if b := standing(p); b != nil && !b.seen {
+		want = notSeenYet
 	}
-	if strings.HasPrefix(ev.Detail, undeliveredSubmitPrefix) {
-		t.Fatalf("reported %q: unknown is not NOT delivered", ev.Detail)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if n.Load() != 1 {
-		t.Fatalf("sent %d Enters for an unknown outcome, want only the original 1", n.Load())
-	}
+	return p, checkHeld(t, p, v, want), func() int { return int(n.Load()) }
+}
+
+func nothing(*Pane, int) {}
+
+// AC2: an UNKNOWN outcome is held and presses nothing.
+func TestK3g2_UnknownIsHeldAndPressesNothing(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		_, b, enters := keptAfter(t, nma5Body, "❯ ", 200*time.Millisecond, nothing)
+		if b.seen || enters() != 1 {
+			t.Fatalf("record %+v, %d Enters for an unknown outcome, want only the original 1", b, enters())
+		}
+	})
 }
 
 // The reason names what was not recognised, so a Claude that counts lines
-// differently shows up in the operator's report rather than as a delivery.
+// differently shows up in the event log rather than as a delivery.
 func TestK3g2_AMismatchedPlaceholderIsNamedInTheReport(t *testing.T) {
-	nma5Window(t, 200*time.Millisecond)
-	p, _, events := proofPane(t)
-	nma5Paint(p, "❯ [Pasted text #1 +12 lines]")
-	confirmAndRetrySubmit(p, newPendingSubmit(longBody(40), "bracketed", ""))
-	ev, got := nma5Undelivered(events, 2*time.Second)
-	if !got {
-		t.Fatal("a mismatched placeholder was not reported")
-	}
-	if !strings.Contains(ev.Detail, "line count") {
-		t.Fatalf("reported %q, want the reason to name the line count", ev.Detail)
-	}
+	sendBubble(t, func(t *testing.T) {
+		_, b, _ := keptAfter(t, longBody(40), "❯ [Pasted text #1 +12 lines]", 200*time.Millisecond, nothing)
+		if !strings.Contains(b.claude.unsure, "line count") {
+			t.Fatalf("kept %q, want the reason to name the line count", b.claude.unsure)
+		}
+	})
 }
 
 func TestK3g2_TheCouldNotConfirmReportKeepsTheVersionPairInTheLog(t *testing.T) {
@@ -142,42 +146,27 @@ func TestK3g2_TheCouldNotConfirmReportKeepsTheVersionPairInTheLog(t *testing.T) 
 // text is not provably still there, so this is not "not taken" and gets no
 // blind resend; it is not "taken" either, because no composer showed it gone.
 func TestK3g2_SeenThenNoComposerIsUnknownAndPressesNothing(t *testing.T) {
-	nma5Window(t, 300*time.Millisecond)
-	p, submits, events := proofPane(t)
-	nma5Paint(p, "❯ "+nma5Body)
-	n := nma5Enters(t, submits, func(int) { nma5Repaint(p, "Loading conversation...") })
-	sendSubmitKey(p.emu, p.submitKey)
-	confirmAndRetrySubmit(p, newPendingSubmit(nma5Body, "bracketed", ""))
-	ev, got := nma5Undelivered(events, time.Second)
-	if !got || !strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix) {
-		t.Fatalf("reported %q (got=%v), want could not confirm", ev.Detail, got)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if n.Load() != 1 {
-		t.Fatalf("sent %d Enters, want only the original 1", n.Load())
-	}
-}
-
-// The resend's own watch reports too: held through the first window, the
-// resend makes the composer vanish, and that is surfaced, not dropped.
-func TestK3g2_AnUnknownAfterTheResendIsSurfaced(t *testing.T) {
-	nma5Window(t, 300*time.Millisecond)
-	p, submits, events := proofPane(t)
-	nma5Paint(p, "❯ "+nma5Body)
-	n := nma5Enters(t, submits, func(k int) {
-		if k >= 2 {
-			nma5Repaint(p, "Loading conversation...")
+	sendBubble(t, func(t *testing.T) {
+		_, b, enters := keptAfter(t, nma5Body, "❯ "+nma5Body, 300*time.Millisecond, func(p *Pane, _ int) { nma5Repaint(p, "Loading conversation...") })
+		if b.enters != 1 || enters() != 1 {
+			t.Fatalf("sent %d Enters, counted %d, want only the original 1", enters(), b.enters)
 		}
 	})
-	sendSubmitKey(p.emu, p.submitKey)
-	confirmAndRetrySubmit(p, newPendingSubmit(nma5Body, "bracketed", ""))
-	ev, got := nma5Undelivered(events, time.Second)
-	if !got || !strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix) {
-		t.Fatalf("reported %q (got=%v), want could not confirm after the resend", ev.Detail, got)
-	}
-	if n.Load() != 2 {
-		t.Fatalf("sent %d Enters, want 2 (the Enter and one resend)", n.Load())
-	}
+}
+
+// The resend's own watch counts too: held through the first window, the
+// resend makes the composer vanish, and the record knows of both Enters.
+func TestK3g2_AnUnknownAfterTheResendIsHeld(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		_, b, enters := keptAfter(t, nma5Body, "❯ "+nma5Body, 300*time.Millisecond, func(p *Pane, k int) {
+			if k >= 2 {
+				nma5Repaint(p, "Loading conversation...")
+			}
+		})
+		if !b.seen || b.enters != 2 || enters() != 2 {
+			t.Fatalf("sent %d Enters, record %+v, want 2 (the Enter and one resend)", enters(), b)
+		}
+	})
 }
 
 // A sample is one frame. Here a repaint lands inside the second sample,
@@ -246,15 +235,12 @@ func TestK3g2_APlaceholderForABodyEndingInANewlineIsOurs(t *testing.T) {
 // sample: a mismatched placeholder that was submitted and cleared is still
 // the explanation the operator needs.
 func TestK3g2_AMismatchSeenEarlierIsTheReasonEvenAfterTheBoxClears(t *testing.T) {
-	nma5Window(t, 300*time.Millisecond)
-	p, _, events := proofPane(t)
-	nma5Paint(p, "❯ [Pasted text #1 +12 lines]")
-	go func() { time.Sleep(100 * time.Millisecond); nma5Paint(p, "❯ ") }()
-	confirmAndRetrySubmit(p, newPendingSubmit(longBody(40), "bracketed", ""))
-	ev, got := nma5Undelivered(events, time.Second)
-	if !got || !strings.Contains(ev.Detail, "+12") || !strings.Contains(ev.Detail, "+39") {
-		t.Fatalf("reported %q (got=%v), want the reason naming +12 shown and +39 expected", ev.Detail, got)
-	}
+	sendBubble(t, func(t *testing.T) {
+		_, b, _ := keptAfter(t, longBody(40), "❯ [Pasted text #1 +12 lines]", 300*time.Millisecond, func(p *Pane, _ int) { nma5Repaint(p, "❯ ") })
+		if why := b.claude.unsure; !strings.Contains(why, "+12") || !strings.Contains(why, "+39") {
+			t.Fatalf("kept %q, want the reason naming +12 shown and +39 expected", why)
+		}
+	})
 }
 
 // Exact, not near: a placeholder one off ours either way is someone else's

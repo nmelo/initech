@@ -47,6 +47,7 @@ func (p *Pane) agentReader() agentReader {
 const agentFolderTrust = "folder trust"
 
 type agentFrame struct {
+	screen        []string // the whole screen, for a Claude box only (boxText.frame)
 	box           bool
 	draft         string
 	draftRows     []string

@@ -744,8 +744,15 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 		}
 	}
 
-	// A withheld submit gets its fate before this send touches the composer.
-	pane.settlePendingSubmit()
+	// One text at a time: this one waits while initech still goes on with one
+	// it typed before. A text that was left is passed like a person's draft.
+	pane.tendBoxTextLocked()
+	if v, held := pane.holdBehindBox(text, enter); held {
+		return v
+	}
+	if b := pane.boxText; b != nil {
+		defer func() { b.passed = time.Now() }()
+	}
 	pane.untakenText = ""
 
 	rawBody := pane.noBracketedPaste && !(openCode && strings.ContainsAny(text, "\n\t"))
@@ -823,6 +830,7 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 		tailBefore, _, hasComposer = composerTailFromRows(rows)
 		cols, _ := pane.emuSize()
 		paste.hadDraft = paste.hadDraft || !hasComposer || submitHasDraft(rows, cols)
+		paste.screenBefore = rows
 	}
 
 	var wrote childWrite
@@ -836,6 +844,12 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	} else {
 		// Bracketed paste: ESC[200~ + text + ESC[201~ directly to PTY.
 		wrote = pane.writeBody(bracketedBody(text), mode)
+	}
+	if wrote == childPartial && paste != nil && !pane.isClosing() {
+		// The rest cannot be recalled: it goes in when Claude reads again, and
+		// the text then stands in the box.
+		LogWarn("inject", "pane stopped reading while the message was written", "pane", pane.Name(), "bytes", len(text))
+		return pane.keepClaudeText(paste)
 	}
 	if wrote != childWritten {
 		return endStuckSend(pane, text, enter, wrote)
@@ -867,17 +881,12 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	// delayed delivery, not delivery. That is why the belt is a positive check
 	// on our own echo rather than a blanket withholding of the terminator --
 	// in the normal case it passes and the submit goes out unchanged.
-	withhold := func(last string) SendVerdict {
-		// Only this pane observed the paste. A replacement can inherit
-		// the automatic retry but never this manual Enter.
-		pane.untakenText = text
-		pane.untakenOperatorKey = paste.keysBeforePaste.Load()
-		return withholdSubmit(pane, paste, tailBefore, last)
-	}
 	if hasComposer {
-		if accepted, lastTail := composerAcceptedBody(pane, tailBefore, paste); !accepted {
-			return withhold(lastTail)
+		accepted, lastTail := composerAcceptedBody(pane, tailBefore, paste)
+		if !accepted {
+			return withholdSubmit(pane, paste, tailBefore, lastTail)
 		}
+		paste.echoed = true
 	}
 
 	if openCode || pane.noBracketedPaste {
@@ -904,11 +913,10 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	if hasComposer && !paste.provesSubmit(pane, emuRowsBlocking(pane.emu), true) {
 		sighting.wait()
 		last, _ := composerTail(pane)
-		return withhold(last)
+		return withholdSubmit(pane, paste, tailBefore, last)
 	}
 	LogDebug("inject", "submit", "pane", pane.Name(), "mode", mode, "method", "emulator", "delay_ms", bracketedPasteSubmitDelay.Get().Milliseconds())
 	sendSubmitKey(pane.emu, pane.submitKey)
-	paste.withheldAt = time.Now()
 	paste.seenInBox, paste.census = sighting.wait()
 	return confirmAndRetrySubmit(pane, paste)
 }
@@ -1335,93 +1343,43 @@ func boxLine(tail *string) string {
 	return strconv.Quote(logSnippet(*tail))
 }
 
-// submitRetryDialogReason is the could-not-confirm reason when the one resend
-// is withheld because a dialog is open (ini-ytxc).
-const submitRetryDialogReason = "dialog open at the retry"
-
 // confirmAndRetrySubmit watches the Enter land; if the composer provably
-// still holds OUR body it resends Enter ONCE, and a second miss is surfaced
-// as NOT delivered, within about two seconds (ini-nma5 AC 2). An unknown
-// outcome presses nothing (a blind Enter could answer a dialog) and is
-// surfaced as "could not confirm" (ini-k3g2): never counted as taken.
-//
-// It returns what it surfaced, for a sender waiting on the reply (ini-69fy):
-// the same outcome and reason as the report, decided at the same moment.
+// still holds OUR body it resends Enter ONCE (ini-nma5 AC 2). An unknown
+// outcome presses nothing here: a blind Enter could answer a dialog. Whatever
+// this second does not settle goes on in the record (keepClaudeText), which
+// owns every later Enter and tells the sender only if it fails.
 func confirmAndRetrySubmit(pane *Pane, ps *pendingSubmit) SendVerdict {
+	taken := func() SendVerdict { return SendVerdict{Outcome: DeliveryDelivered, Reason: leftInBoxNote(pane)} }
+	ps.enters, ps.enteredAt = 1, time.Now()
 	switch outcome, why := watchSubmit(pane, ps, time.Now()); outcome {
 	case submitTaken:
-		return SendVerdict{Outcome: DeliveryDelivered, Reason: leftInBoxNote(pane)}
+		return taken()
 	case submitUnknown:
-		pane.emitUnconfirmedSubmit(ps, why, time.Since(ps.withheldAt).Round(time.Second))
-		keepUnknownSubmit(pane, ps)
-		return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: why}
+		ps.unsure = why
+		return pane.keepClaudeText(ps)
 	}
-	// NEVER INTO A DIALOG (ini-ytxc), the guard deliverWithheldSubmit has:
-	// the verdict above rests on a sample up to one poll old, and a
-	// permission prompt that opened since would take this Enter and select
-	// its highlighted option. Checked at the moment of pressing; under a
-	// dialog nothing is pressed and the sender is told, never counted taken.
+	ps.echoed = true // it was read in the box after the Enter
+	// NEVER INTO A DIALOG (ini-ytxc): the verdict above rests on a sample up to
+	// one poll old, and a permission prompt that opened since would take this
+	// Enter and select its highlighted option. Checked at the moment of
+	// pressing; under a dialog the text waits in the record.
 	if paneHasModal(pane) {
 		LogInfo("inject", "submit retry withheld: dialog open", "pane", pane.Name(), "mode", ps.mode, "text", ps.preview)
-		pane.emitUnconfirmedSubmit(ps, submitRetryDialogReason, time.Since(ps.withheldAt).Round(time.Second))
-		return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: submitRetryDialogReason}
+		ps.unsure = "a dialog was open at the second Enter"
+		return pane.keepClaudeText(ps)
 	}
 	LogInfo("inject", "submit retry: Enter not taken, resending once", "pane", pane.Name(), "mode", ps.mode, "text", ps.preview)
 	sendSubmitKey(pane.emu, pane.submitKey)
-	switch outcome, why := watchSubmit(pane, ps, time.Now()); outcome {
+	ps.enters, ps.enteredAt = 2, time.Now()
+	outcome, why := watchSubmit(pane, ps, time.Now())
+	switch outcome {
+	case submitTaken:
+		return taken()
 	case submitNotTaken:
-		pane.emitUndeliveredSubmit(ps, retryMissVerdictReason, time.Since(ps.withheldAt).Round(time.Second))
-		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: retryMissVerdictReason}
-	case submitUnknown:
-		pane.emitUnconfirmedSubmit(ps, why, time.Since(ps.withheldAt).Round(time.Second))
-		keepUnknownSubmit(pane, ps)
-		return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: why}
+		why = "Enter not taken twice"
 	}
-	return SendVerdict{Outcome: DeliveryDelivered, Reason: leftInBoxNote(pane)}
-}
-
-// keepUnknownSubmit keeps a send whose outcome was UNKNOWN as the pane's
-// pending submit, for one bounded retry (ini-xl9 (d)). Before this an UNKNOWN
-// was the end of the story: a body that sat in the composer behind a lost
-// Enter was never submitted, and each later send stashed it, submitted its own
-// and had Claude restore it, so only a bare Enter, or a resend that then
-// duplicated, ever sent it.
-//
-// Kept, it is resolved by the same three paths a withheld submit has, each
-// with one rule: our own text provably in the box and no dialog gets ONE
-// Enter (deliverWithheldSubmit claims it first, so never a second); a box
-// that reads and no longer holds our text ends it quietly, since the sender
-// was already told it could not be confirmed and it may well have arrived; a
-// screen with no readable box keeps waiting, to withheldSubmitWindow. A pane
-// already holding a withheld submit keeps that one. Caller holds sendMu.
-func keepUnknownSubmit(pane *Pane, ps *pendingSubmit) {
-	tail, _ := composerTail(pane)
-	ps.fromUnknown, ps.tailAtWithhold = true, tail
-	ps.deadline = time.Now().Add(withheldSubmitWindow)
-	pane.mu.Lock()
-	kept := pane.pendingSubmit == nil
-	if kept {
-		// A drain settles this receipt as unconfirmed on return. A later
-		// proven Enter must update the same receipt and report to its owner.
-		if m := pane.sending; m != nil {
-			ps.receipt, ps.from = m.Receipt, m.From
-		}
-		pane.pendingSubmit = ps
-	}
-	pane.mu.Unlock()
-	if kept {
-		LogInfo("inject", "submit UNKNOWN kept for one retry", "pane", pane.Name(), "mode", ps.mode, "text", ps.preview)
-	}
-}
-
-// endUnknownSubmit ends a kept UNKNOWN with no Enter and no report beyond the
-// "could not confirm" its sender already has: one log line naming why.
-func (p *Pane) endUnknownSubmit(ps *pendingSubmit, why string) {
-	if !p.takePendingSubmit(ps) {
-		return
-	}
-	LogInfo("inject", "kept UNKNOWN submit ended without a retry", "pane", p.name, "mode", ps.mode,
-		"why", why, "waited", time.Since(ps.withheldAt).Round(time.Second), "text", ps.preview)
+	ps.unsure = why
+	return pane.keepClaudeText(ps)
 }
 
 // submitStillHeld reports whether the composer still shows our body after an
@@ -1788,49 +1746,12 @@ func composerAcceptedBody(p *Pane, before string, ps *pendingSubmit) (accepted b
 	}
 }
 
-// withholdSubmit records a submit the belt refused to send, and ARMS a retry
-// for it (ini-vpwg). Before this, withholding was the end of the story: the
-// body sat in the composer, the submit never went, and nothing re-delivered
-// it -- a message the fleet was holding with no holder.
+// withholdSubmit is the end of a send whose text the belt could not prove to be
+// in the box: no Enter goes out. The text goes on in the record, which presses
+// the key once the box provably holds it (ini-vpwg).
 func withholdSubmit(pane *Pane, ps *pendingSubmit, tailBefore, lastPolled string) SendVerdict {
 	tail, found := composerTail(pane)
-	ps.withheldAt = time.Now()
-	ps.deadline = ps.withheldAt.Add(withheldSubmitWindow)
-	ps.tailAtWithhold = tail
-	m := pane.beingSent("", true)
-	ps.from, ps.receipt = m.From, m.Receipt
-	pane.mu.Lock()
-	waited := pane.sendWaited
-	pane.mu.Unlock()
-	if utf8.RuneCountInString(ps.bodyFlat) < minProvenRunes {
-		const why = "too short to prove it is ours"
-		if _, announced := pane.book().lookup(pane.name, ps.receipt); !announced {
-			ps.receipt = "" // refused with its answer: no hold ever named it
-		}
-		if waited {
-			ps.from = "" // the synchronous refusal is the sender's one report
-		}
-		pane.finishUnsubmitted(ps, why)
-		return SendVerdict{Outcome: DeliveryNotDelivered, Receipt: ps.receipt,
-			Reason: fmt.Sprintf("not submitted: %s; your text is in %s's box, peek %s", why, pane.name, pane.name)}
-	}
-	pane.noteReceiptKind(ps.message(), "withheld", ReceiptHeld, "")
-
-	// THE DEADLINE IS ENFORCED BY sweepWithheldSubmits, NOT FROM HERE, and
-	// that is the whole point (ini-vpwg, finding 4, found by eng2 against
-	// their own code). The retry hook runs on pane OUTPUT, so an agent that
-	// withholds and then goes quiet -- crashed, wedged, or simply finished --
-	// never re-enters it, never reaches its own deadline, and holds the
-	// message forever: this bead's exact sin, reintroduced one level down by
-	// the mechanism meant to fix it.
-	//
-	// A per-withhold time.AfterFunc would also fire without output and was
-	// the first repair written here. The sweep replaced it because it guards
-	// the CLASS rather than the instance: every pane holding a pendingSubmit
-	// is bounded, however that field came to be set, so a future arming path
-	// that forgets to start a clock is bounded anyway. A timer armed beside
-	// each write is a rule someone has to remember; a sweep is a rule the
-	// structure keeps.
+	receipt := pane.beingSent(ps.text, true).Receipt
 
 	// INFO, not Debug (ini-vpwg, applying the rule ini-9gvn already bought).
 	// The comment twenty lines up in this file states it for the modal-guard
@@ -1845,9 +1766,8 @@ func withholdSubmit(pane *Pane, ps *pendingSubmit, tailBefore, lastPolled string
 	// Claude Code screen shows first, so it is kept like an UNKNOWN's.
 	cols, rows := pane.emuSize()
 	screen := emuRowsBlocking(pane.emu)
-	ps.screenAtWithhold = screen
 	capture := writeWithheldCapture(pane.Name(), cols, rows, screen)
-	LogInfo("inject", "submit WITHHELD: composer ownership not proven", "pane", pane.Name(), "mode", ps.mode, "receipt", ps.receipt,
+	LogInfo("inject", "submit WITHHELD: composer ownership not proven", "pane", pane.Name(), "mode", ps.mode, "receipt", receipt,
 		"cols", cols, "rows", rows, "capture", capture,
 		"tail_before", logSnippet(tailBefore), "last_polled", logSnippet(lastPolled),
 		"composer", composerSnapshot(pane), "body_in_block", found && submitStillHeld(pane, tail, ps),
@@ -1855,20 +1775,9 @@ func withholdSubmit(pane *Pane, ps *pendingSubmit, tailBefore, lastPolled string
 	EmitEvent(pane.eventCh, AgentEvent{
 		Type:   EventMessageSent,
 		Pane:   pane.Name(),
-		Detail: withheldVerdictReason + receiptLine(ps.receipt) + ": " + ps.preview,
+		Detail: withheldVerdictReason + receiptLine(receipt) + ": " + ps.preview,
 	})
-	// Publish a complete watch. A repaint racing this send is also checked
-	// by maintenance once sendMu is free.
-	pane.mu.Lock()
-	closed := pane.closed
-	if !closed {
-		pane.pendingSubmit = ps
-	}
-	pane.mu.Unlock()
-	if closed {
-		pane.finishUnsubmitted(ps, "the pane closed during the paste")
-	}
-	return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldVerdictReason, Receipt: ps.receipt}
+	return pane.keepClaudeText(ps)
 }
 
 // bracketedBody wraps text in the bracketed-paste markers.
@@ -2453,48 +2362,42 @@ func (t *TUI) handleIPCAttention(conn net.Conn, req IPCRequest) {
 	writeIPCResponse(conn, IPCResponse{OK: true})
 }
 
-// pendingSubmit is a submit the never-submit belt withheld, held until the
-// composer repaints (ini-vpwg).
+// pendingSubmit is one Claude send's own first second, and after it the proof
+// its record (boxText) asks before every Enter: what a box must show to hold
+// our text and nothing else. Who sent it, how long it waits and what became of
+// it is the record's.
 //
-// THE WITHHELD THING IS THE SUBMIT, SO THE RETRY IS THE SUBMIT. The body is
-// already sitting in the composer; re-pasting it would double-deliver, which
-// is why the modal guard's enqueue-the-whole-message shape is wrong here and
-// was correctly left out rather than forgotten.
+// THE WITHHELD THING IS THE SUBMIT, SO THE RETRY IS THE SUBMIT (ini-vpwg). The
+// body is already sitting in the composer; re-pasting it would double-deliver.
 type pendingSubmit struct {
-	receipt         string        // Kept across a hold and any replacement pane.
-	keysBeforePaste atomic.Uint64 // Reset on transfer while a former reader may still be finishing.
+	text            string        // Exactly what was typed.
+	keysBeforePaste atomic.Uint64 // Reset when the text moves to a replacement pane.
 	hadDraft        bool          // A scrolled box may hide text that preceded this paste.
 	bodyLines       []string      // Our body's distinct non-blank lines, the evidence a composer must show to prove it holds OURS.
 	pasteCount      int           // The +M a COLLAPSED paste of our body shows: its newline count (ini-vpwg, re-measured ini-k3g2).
 	bodyRunes       int           // The body's length, which decides whether a one-line paste of it collapses with no count (ini-dmi).
-	withheldAt      time.Time     // When we withheld, so the operator is told how long a message waited.
+	bodyFlat        string        // The whole body with every whitespace rune removed: what a box holding only our text is a run of (ini-xl9).
 	preview         string        // For operator-facing records.
-	from            string        // Who receives the final outcome.
+	mode            string        // Injection mode, for the log.
 	echoRows        []string      // The proven echo before the first Enter's paste delay.
-	// Two stable samples can show an external submit or another draft.
-	screenAtWithhold []string
-	previousSample   []string
-	mode             string       // Injection mode, for the log.
-	tailAtWithhold   string       // The composer tail when we withheld: "nothing has changed yet".
-	stashedDraft     string       // Before Ctrl+S. Only used during the bounded restore window.
-	seenInBox        bool         // Our body was already seen in the box before the watch began (ini-pkin).
-	census           submitCensus // What this send's samples saw, before the Enter and after, for the UNKNOWN line (ini-s1kd).
-	lastRows         []string     // The screen the last sample read, for the UNKNOWN capture (ini-xl9); written only by the goroutine sampling this pendingSubmit.
-	bodyFlat         string       // The whole body with every whitespace rune removed: what a box holding only our text is a run of (ini-xl9).
-	fromUnknown      bool         // Kept after an UNKNOWN outcome for one bounded retry (ini-xl9 (d)); its sender was already told "could not confirm".
-	retrying         atomic.Bool  // The sweep's retry of a kept UNKNOWN is running; one at a time (ini-xl9 (d)).
-	deadline         time.Time    // Bounded: we do not wait forever.
+	screenBefore    []string      // The screen right before the paste.
+	tailAtWithhold  string        // The composer tail before the paste.
+	stashedDraft    string        // Before Ctrl+S. Only used during the bounded restore window.
+	seenInBox       bool          // Our body was already seen in the box before the watch began (ini-pkin).
+	echoed          bool          // The belt proved our body in the box, or the watch read it there after an Enter.
+	enters          int           // Enters this send pressed.
+	enteredAt       time.Time     // The last of them.
+	unsure          string        // What the send could not read, for the event log.
+	census          submitCensus  // What this send's samples saw, before the Enter and after, for the UNKNOWN line (ini-s1kd).
+	lastRows        []string      // The screen the last sample read, for the UNKNOWN capture (ini-xl9); written only by the goroutine sampling this pendingSubmit.
 }
 
-// withheldSubmitWindow bounds how long a withheld submit waits for the
-// composer to repaint. Generous, because the state it is waiting out is a BUSY
-// agent and the alternative to waiting is surfacing a message the operator
-// then has to re-send by hand.
-// Raised from 60s (ini-vpwg repair): the state this waits out is a genuinely
-// BUSY agent, measured -- a live Claude writing a 600-word essay does not
-// repaint its composer for the belt's whole window -- and a turn that runs
-// tools routinely outlasts a minute. The surface message states how long the
-// message actually waited, so a generous bound does not become a silent one.
+// withheldSubmitWindow bounds how long initech goes on with a text in a box
+// that is not at a dialog. Generous, because the state it waits out is a BUSY
+// agent and the alternative is a message the sender has to look after by hand.
+// Measured (ini-vpwg): a live Claude writing a 600-word essay does not repaint
+// its composer for the belt's whole window, and a turn that runs tools
+// routinely outlasts a minute.
 const withheldSubmitWindow = 5 * time.Minute
 
 // submitMarker returns a distinctive slice of the text to look for in the
@@ -2514,17 +2417,15 @@ func newPendingSubmit(text, mode, tailAtWithhold string) *pendingSubmit {
 	if len(preview) > 60 {
 		preview = preview[:57] + "..."
 	}
-	now := time.Now()
 	return &pendingSubmit{
+		text:           text,
 		bodyLines:      bodyEvidenceLines(text),
 		bodyFlat:       stripSpace(text),
 		pasteCount:     collapsedPasteCount(text),
 		bodyRunes:      utf8.RuneCountInString(text),
-		withheldAt:     now,
 		preview:        preview,
 		mode:           mode,
 		tailAtWithhold: tailAtWithhold,
-		deadline:       now.Add(withheldSubmitWindow),
 	}
 }
 
@@ -2775,75 +2676,6 @@ func composerHoldsOurBody(p *Pane, tail string, ps *pendingSubmit) bool {
 	return true
 }
 
-// maybeRetryWithheldSubmit is called on every chunk of pane output. It sends a
-// withheld submit ONLY when the composer provably still holds our text, and
-// otherwise surfaces rather than guessing.
-func (p *Pane) maybeRetryWithheldSubmit() {
-	p.mu.Lock()
-	ps := p.pendingSubmit
-	p.mu.Unlock()
-	if ps == nil {
-		return
-	}
-
-	// THE LOCK SPANS THE CHECK AND THE WRITE (ini-vpwg repair, finding 3).
-	// This runs on the readLoop goroutine; sendSubmitKey used to be called
-	// with no send lock at all, so a concurrent sender could be mid-bracketed
-	// paste on this pane when the submit landed -- inside somebody else's
-	// half-written body. Its sibling hook one line up (maybeDrainModalQueue)
-	// re-delivers through SendText, which DOES take sendMu; this one did not.
-	//
-	// TryLock, NOT Lock, and this fork was decided rather than defaulted.
-	//
-	//   Lock     -> correct every time, but blocks the readLoop behind a
-	//               sender that can hold sendMu through a whole bracketed
-	//               paste. readLoop is what feeds the emulator, so that is a
-	//               RENDER STALL on this pane: we would trade a forged submit
-	//               for a frozen screen.
-	//   TryLock  -> never stalls rendering, but the retry cannot run at the
-	//               moment output arrives while a sender holds the lock. A
-	//               SILENTLY SKIPPED RETRY WOULD BE THIS BEAD'S OWN BUG AGAIN,
-	//               so it is only safe with a re-arm path.
-	//
-	// TryLock is chosen because the re-arm path exists and is cheap: the
-	// pending submit is NOT cleared here, so the very next chunk of output
-	// retries it, and output is exactly what a repainting composer produces.
-	// The case with no further output at all -- the one a re-arm cannot cover,
-	// and the one where a declined round would otherwise compound with a
-	// deadline that never fires -- is covered by sweepWithheldSubmits, which
-	// runs off the maintenance tick and needs the pane to say nothing.
-	if !p.sendMu.TryLock() {
-		return
-	}
-	defer p.sendMu.Unlock()
-
-	tail, found := composerTail(p)
-	switch {
-	// OUR TEXT VISIBLE needs no transition (ini-cg8y): the transition guards the
-	// collapsed-placeholder proof, where an earlier paste's placeholder could
-	// look like ours; our own runes cannot. Requiring it here is why the retry
-	// delivered 0 times in a month while bodies sat in the composer.
-	case ps.fromUnknown && !time.Now().Before(ps.deadline):
-		p.endUnknownSubmit(ps, "the retry window ended")
-	case ps.fromUnknown && stuckBodyProven(p, ps):
-		// A kept UNKNOWN's own text, and nothing else, is in the box (ini-xl9).
-		p.deliverWithheldSubmit(ps, "our text still in the box after an unconfirmed send")
-	case !ps.fromUnknown && time.Now().Before(ps.deadline) && ps.provesSubmit(p, emuRowsBlocking(p.emu), false):
-		// PROVABLE: our text is in the composer. Send the submit, nothing else.
-		// Claim it first: if the sweep already reported this message as
-		// undelivered, sending it now would make that report a lie.
-		p.deliverWithheldSubmit(ps, "composer repainted holding our text")
-	case ps.fromUnknown && (!found || tail == ps.tailAtWithhold):
-		// Wait for a readable box or the deadline.
-	case ps.fromUnknown:
-		// The box reads and does not hold our text: taken, or never there.
-		p.endUnknownSubmit(ps, "the box reads without our text")
-	default:
-		// No proof for Enter. Decide whether another repaint can help.
-		p.judgeWithheld(ps, time.Now())
-	}
-}
-
 // shortPaneRows is the smallest pane height at which a long send is proven
 // (ini-w6kr, measured on Claude Code 2.1.326): at 6 rows the scrolled box
 // shows its rule and one row, read by the open-bottom read; at 5 and fewer
@@ -2872,275 +2704,15 @@ func shortPaneRefusal(name, text string, p *Pane) string {
 		name, rows, fit)
 }
 
-// Withheld verdict evidence and reasons (ini-e1lp), as the log and the
-// sender read them.
-const (
-	withheldSeenAbove   = "our body newly above the prompt in two samples, the box empty"
-	withheldSeenQueued  = "our body in Claude's queued line"
-	withheldOtherText   = "the box holds other text and our body is nowhere above it"
-	withheldEmptiedWhy  = "the box was emptied"
-	withheldUnchangeWhy = "the five-minute wait ended without proof of our text"
-)
-
-// judgeWithheld never presses a key. Even evidence that another key
-// cleared the box is not a submission by initech. At the bound no more
-// samples are requested, including when the last frame is ambiguous.
-func (p *Pane) judgeWithheld(ps *pendingSubmit, now time.Time) {
-	expired := !now.Before(ps.deadline)
-	rows := emuRowsBlocking(p.emu)
-	shape, _ := submitFrameRows(rows)
-	dialog := screenShowsModal(rows) || p.dialogLatched()
-	whole := !dialog && shape == wholeBox
-	cols, _ := p.emuSize()
-	empty := whole && !submitHasDraft(rows, cols)
-	if expired {
-		why := withheldUnchangeWhy
-		initial, _ := submitFrameRows(ps.screenAtWithhold)
-		if dialog {
-			why = "the five-minute wait ended with a dialog open"
-		} else if empty && initial == wholeBox && submitHasDraft(ps.screenAtWithhold, cols) {
-			why = "the five-minute wait ended: " + withheldEmptiedWhy
-		}
-		p.surfaceUndeliveredSubmit(ps, why)
-		return
-	}
-	if p.operatorKeys.Load() != ps.keysBeforePaste.Load() {
-		p.surfaceUndeliveredSubmit(ps, "operator input reached the pane after the paste began")
-		return
-	}
-	above := whole && bodyShownAbove(rows, ps)
-	newAbove := above && ps.screenAtWithhold != nil && !bodyShownAbove(ps.screenAtWithhold, ps)
-	tail, _, _ := composerTailFromRows(rows)
-	other := whole && !empty && !above && tail != ps.tailAtWithhold && !boxRunIsOurs(p, ps)
-	// A replacement can take ownership while this pane reads the screen.
-	// Only consecutive complete samples may end a watch on text alone.
-	p.mu.Lock()
-	if p.pendingSubmit != ps {
-		p.mu.Unlock()
-		return
-	}
-	prev := ps.previousSample
-	ps.previousSample = nil
-	if (empty && newAbove) || other {
-		ps.previousSample = rows
-	}
-	p.mu.Unlock()
-	switch {
-	case newAbove && screenShowsQueuedLine(rows):
-		p.surfaceUndeliveredSubmit(ps, withheldEmptiedWhy+": "+withheldSeenQueued)
-	case empty && newAbove && slices.Equal(prev, rows):
-		p.surfaceUndeliveredSubmit(ps, withheldEmptiedWhy+": "+withheldSeenAbove)
-	case other && slices.Equal(prev, rows):
-		p.surfaceUndeliveredSubmit(ps, withheldOtherText)
-	}
-}
-
-// screenShowsQueuedLine reports Claude's queued-message hint on screen: the
-// box row reads "❯ Press up to edit queued messages" while a message queued
-// mid-turn shows above the box. Space-stripped across rows, so a hint a
-// narrow pane wraps onto a second row still counts.
-func screenShowsQueuedLine(rows []string) bool {
-	return strings.Contains(stripSpace(strings.Join(rows, "")), stripSpace(queuedMessagesHint))
-}
-
 // withheldUnknownLine is what the sender of a withheld message hears when its
 // fate was never seen: the held-mail words.
 func withheldUnknownLine(pane string, sentAt time.Time) string {
 	return fmt.Sprintf("the message to %s sent at %s may or may not have arrived", pane, sentAt.Format("15:04"))
 }
 
-// deliverWithheldSubmit sends a withheld submit whose body is provably in the
-// composer, and records it as DELIVERED in the event log. Caller holds sendMu.
-// Claimed first: if another resolver already reported it, sending now would
-// make that report a lie.
-func (p *Pane) deliverWithheldSubmit(ps *pendingSubmit, how string) bool {
-	// NEVER INTO A DIALOG (ini-cg8y, from a security review of this change).
-	// The retry runs on pane output with no modal guard of its own, and it
-	// now delivers on our text being visible rather than on a row change.
-	// A dialog that happens to show text matching our body -- a permission
-	// prompt quoting a command, say -- must never be answered by this Enter.
-	// So layer 1 is consulted here, at the one place a withheld submit is
-	// sent: with a dialog up we keep waiting, and the deadline sweep still
-	// bounds the wait.
-	if paneHasModal(p) {
-		return false
-	}
-	// An operator paste or stream key must not slip between the last
-	// edit check and responseLoop queueing the encoded Enter.
-	release := p.holdOperatorInput()
-	if !time.Now().Before(ps.deadline) ||
-		(!ps.fromUnknown && p.operatorKeys.Load() != ps.keysBeforePaste.Load()) ||
-		!p.takePendingSubmit(ps) {
-		release()
-		return false
-	}
-	sendSubmitKey(p.emu, p.submitKey)
-	p.awaitEncodedInput()
-	release()
-	LogInfo("inject", "withheld submit DELIVERED: "+how, "receipt", ps.receipt,
-		"pane", p.name, "mode", ps.mode, "waited", time.Since(ps.withheldAt).Round(time.Second), "text", ps.preview)
-	p.reportWithheldDelivery(ps)
-	return true
-}
-
-// The automatic retry and a manual Enter complete the same receipt.
-// Only the caller that claimed the pending submit may report its outcome.
-func (p *Pane) reportWithheldDelivery(ps *pendingSubmit) {
-	p.noteReceiptKind(ps.message(), "withheld", ReceiptTyped, "")
-	waited := time.Since(ps.withheldAt).Round(time.Second)
-	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), AgentEvent{
-		Type: EventMessageSent, Pane: p.name, // a good end: the log and the receipt, no line
-		Detail: deliveredLateSubmitPrefix + waited.String() + " held)" + receiptLine(ps.receipt) + ": " + ps.preview,
-	})
-}
-
-// settlePendingSubmit gives a withheld submit its fate before the next send
-// reaches the composer (ini-cg8y, AC 2). Before this the next send simply
-// carried on: a second withhold overwrote the first with no fate line, and
-// the new paste changed the composer under the old retry, which then
-// reported a FALSE "no longer holds our text". The next send's stash would
-// also tuck a stranded body away as a draft that is never sent.
-// So: if OUR old body is provably still in the composer it is delivered
-// now; otherwise it is SUPERSEDED, reported not delivered. Exactly one
-// terminal line either way. Caller holds sendMu.
-func (p *Pane) settlePendingSubmit() {
-	p.mu.Lock()
-	ps := p.pendingSubmit
-	p.mu.Unlock()
-	if ps == nil {
-		return
-	}
-	proven := ps.fromUnknown && stuckBodyProven(p, ps) ||
-		!ps.fromUnknown && ps.provesSubmit(p, emuRowsBlocking(p.emu), false)
-	if proven && time.Now().Before(ps.deadline) {
-		if p.deliverWithheldSubmit(ps, "settled by the next send, our text still in the composer") {
-			// Let Claude take it before the next send's stash and paste.
-			time.Sleep(bracketedPasteSubmitDelay.Get())
-			return
-		}
-	}
-	if ps.fromUnknown {
-		p.endUnknownSubmit(ps, "a later send arrived and the box does not show our text")
-		return
-	}
-	p.surfaceUndeliveredSubmit(ps, "superseded by a later send before its submit went out")
-}
-
-func (p *Pane) clearPendingSubmit() {
-	p.mu.Lock()
-	p.pendingSubmit = nil
-	p.mu.Unlock()
-}
-
-// takePendingSubmit claims a withheld submit for exactly one resolver.
-//
-// There are now two paths that can resolve a message -- the output hook and
-// the sweep -- and a plain "read it, then clear it" lets both act on the same
-// pendingSubmit: the operator gets told a message was NOT delivered by one
-// path while the other is delivering it. Compare-and-clear under the pane lock
-// makes resolution a single atomic event; the loser does nothing at all.
-func (p *Pane) takePendingSubmit(ps *pendingSubmit) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.pendingSubmit != ps {
-		return false
-	}
-	p.pendingSubmit = nil
-	return true
-}
-
-// sweepWithheldSubmits checks for repaints missed while a send held the
-// lock. The deadline also applies to panes that produce no further output.
-func (t *TUI) sweepWithheldSubmits(now time.Time) {
-	sweepWithheldSubmitsIn(t.panes, now)
-}
-
-// sweepWithheldSubmitsIn is sweepWithheldSubmits over a given pane list, so
-// a daemon's panes get the same bound (ini-dbqy).
-func sweepWithheldSubmitsIn(panes []PaneView, now time.Time) {
-	for _, pv := range panes {
-		p, ok := pv.(*Pane)
-		if !ok {
-			continue
-		}
-		p.mu.Lock()
-		ps := p.pendingSubmit
-		p.mu.Unlock()
-		if ps == nil {
-			continue
-		}
-		// A repaint may have been the last output while sendMu was held.
-		// Recheck off the main loop, at most once in flight for this watch.
-		if ps.fromUnknown || now.Before(ps.deadline) {
-			if (ps.fromUnknown || p.IsAlive()) && ps.retrying.CompareAndSwap(false, true) {
-				sweepGo(func() {
-					defer ps.retrying.Store(false)
-					p.maybeRetryWithheldSubmit()
-				})
-			}
-			continue
-		}
-		// A replacement can inherit a draft. Only at the deadline does
-		// an unreplaced pane end its pending message.
-		dead := !p.IsAlive()
-		if ps.retrying.CompareAndSwap(false, true) {
-			sweepGo(func() {
-				defer ps.retrying.Store(false)
-				if dead {
-					p.surfaceUndeliveredSubmit(ps, "the pane exited and was not replaced")
-					return
-				}
-				p.judgeWithheld(ps, now)
-			})
-		}
-	}
-}
-
-// sweepGo runs the sweep's verdict work off the maintenance goroutine; a
-// variable so a test runs it in line and sees what it decided.
-var sweepGo = func(f func()) { go f() }
-
-// surfaceUndeliveredSubmit reports only for the resolver that wins the
-// claim against the output hook, maintenance and the next send.
-func (p *Pane) surfaceUndeliveredSubmit(ps *pendingSubmit, why string) {
-	if p.takePendingSubmit(ps) {
-		p.finishUnsubmitted(ps, why)
-	}
-}
-
-// emitUndeliveredSubmit reports a failed confirmation after Enter.
-func (p *Pane) emitUndeliveredSubmit(ps *pendingSubmit, why string, waited time.Duration) {
-	// The WAIT is in the message: a bound that is generous still leaves the
-	// operator needing to know a message sat for 90s rather than arriving
-	// late for no stated reason (super, 2026-08-22).
-	p.emitSubmitReportTo(undeliveredSubmitPrefix,
-		"after "+waited.String()+" ("+why+"), re-send it: "+ps.preview,
-		ps.from, withheldNotDeliveredLine(p.name, waited, why, ps.preview))
-}
-
-// withheldNotDeliveredLine identifies a message whose Enter was not taken.
-func withheldNotDeliveredLine(pane string, waited time.Duration, why, preview string) string {
-	return fmt.Sprintf("%s did not get your message (not delivered after %s: %s); send it again: %s",
-		pane, waited, why, preview)
-}
-
-// emitUnconfirmedSubmit reports a submit whose fate the send path could not
-// see either way (ini-k3g2): the box never showed our text, or showed a
-// placeholder that is not ours. Not "NOT delivered" -- it may well have
-// arrived -- and never "delivered": the operator is the one who can look.
-func (p *Pane) emitUnconfirmedSubmit(ps *pendingSubmit, why string, waited time.Duration) {
-	p.emitSubmitReport(unconfirmedSubmitPrefix,
-		"after "+waited.String()+" ("+why+"), re-send it if the agent did not get it: "+ps.preview)
-}
-
-// emitSubmitReport sends one submit report event: the prefix, the measured
-// Claude version pair, then the detail.
-func (p *Pane) emitSubmitReport(prefix, detail string) {
-	p.emitSubmitReportTo(prefix, detail, "", "")
-}
-
-// emitSubmitReportTo is emitSubmitReport carrying a sender and the one line
-// window 1 says to them (tellSender); a report with no sender tells no one.
+// emitSubmitReportTo sends one submit report event: the prefix, the measured
+// Claude version pair, then the detail, with a sender and the one line window 1
+// says to them (tellSender); a report with no sender tells no one.
 func (p *Pane) emitSubmitReportTo(prefix, detail, from, toSender string) {
 	event := AgentEvent{
 		Type:     EventAgentStalled,
@@ -3158,13 +2730,9 @@ func (p *Pane) emitSubmitReportTo(prefix, detail, from, toSender string) {
 		probe = sessionClaudeVersion
 	}
 	events, sink := p.eventCh, p.reportSink.Load()
-	var quit <-chan struct{}
-	if prefix == notSubmittedPrefix {
-		quit = p.eventQuit
-	}
 	probe.report(func(versions string) {
 		event.Detail = prefix + versions + ") " + event.Detail
-		deliverReport(events, quit, sink, event)
+		deliverReport(events, nil, sink, event)
 	})
 }
 

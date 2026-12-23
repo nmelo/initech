@@ -123,22 +123,10 @@ func otherRigKeyReason(p *Pane, rows []string, s keystrokeScreenRead) string {
 	return ""
 }
 
-// An outside key changes the box without starting the typing hold. Cancel
-// the late Enter even on an unchanged repaint. An exact manual Enter has
-// already claimed its own receipt in the input drain.
+// An outside key changes the box without starting the typing hold. It ends
+// every later Enter of ours, even on an unchanged repaint. One Enter on exactly
+// our text is not such a key (ownEnter).
 func (p *Pane) outsideKeyWritten() {
 	p.operatorKeys.Add(1)
 	p.untakenText = ""
-	p.mu.Lock()
-	ps := p.pendingSubmit
-	p.mu.Unlock()
-	if ps == nil {
-		return
-	}
-	const why = "a keystroke reached the pane after the paste began"
-	if ps.fromUnknown {
-		p.endUnknownSubmit(ps, why)
-	} else {
-		p.surfaceUndeliveredSubmit(ps, why)
-	}
 }

@@ -37,7 +37,6 @@ type keystrokeScreenRead struct {
 	kind  keystrokeKind
 	draft []string       // physical rows of a nonempty composer, excluding hints
 	acct  *accountDialog // the dialog, for kindAccount
-	held  *pendingSubmit // the exact withheld Claude submission observed on this read
 	why   string         // a reader's own refusal for this screen, if it has one
 }
 
@@ -157,7 +156,7 @@ func keystrokeClassifyRows(p *Pane, rows []string) keystrokeScreenRead {
 		return keystrokeScreenRead{kind: kindDialog}
 	}
 	top, bottom, ok := lowestComposerFrame(rows)
-	if !ok || len(rows) < shortPaneRows || isScrolledBoxRule(rows[top]) {
+	if !ok || len(rows) < shortPaneRows || isScrolledTop(rows, top) {
 		return keystrokeScreenRead{kind: kindUnknown}
 	}
 	// A new prompt can leave the old box above it. Only Claude's own
@@ -186,10 +185,7 @@ func keystrokeClassifyRows(p *Pane, rows []string) keystrokeScreenRead {
 	if len(lines) == 1 && lines[0] == "" {
 		return keystrokeScreenRead{kind: kindComposer}
 	}
-	p.mu.Lock()
-	held := p.pendingSubmit
-	p.mu.Unlock()
-	return keystrokeScreenRead{kind: kindComposer, draft: lines, held: held}
+	return keystrokeScreenRead{kind: kindComposer, draft: lines}
 }
 
 // keystrokeOptionList reports a ❯ option row in the live dialog rows that is
@@ -248,13 +244,10 @@ func keystrokeJudge(p *Pane, s keystrokeScreenRead, key string, super bool) stri
 // Only a complete, unedited draft may receive a single Enter. The sweep’s
 // partial-body evidence is deliberately insufficient for a manual key.
 func (s keystrokeScreenRead) ownsUntakenText(p *Pane) bool {
-	if b := p.boxText; b != nil && p.agentReader() != noAgentReader {
-		return b.holdsExactly(p, p.readAgentFrame())
+	if b := p.boxText; b != nil {
+		return b.holdsByHand(p, b.frame(p))
 	}
 	if p.untakenText == "" || p.untakenOperatorKey != p.operatorKeys.Load() {
-		return false
-	}
-	if p.isClaudePane() && (s.held == nil || s.held.fromUnknown || !time.Now().Before(s.held.deadline)) {
 		return false
 	}
 	return p.agentReader().matchesUntakenDraft(s.draft, p.untakenText)

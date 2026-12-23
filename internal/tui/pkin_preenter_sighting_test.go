@@ -345,20 +345,18 @@ func TestPkin_ABusyAgentThatQueuesTheMessageIsConfirmed(t *testing.T) {
 }
 
 // Criterion 3: a box that keeps our text after the Enter still gets one
-// resend and then the NOT delivered report, from the real entry point.
-func TestPkin_TextLeftInTheBoxIsStillResentOnceThenNotDelivered(t *testing.T) {
+// resend in the send's own time, and is then held, from the real entry point.
+func TestPkin_TextLeftInTheBoxIsStillResentOnceThenHeld(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		nma5Window(t, 300*time.Millisecond)
 		f := &pkinFake{body: nma5Body, after: "❯ ", takes: func(int) bool { return false }}
 		p, events := pkinSendRig(t, f)
-		pkinSend(p, nma5Body)
-		select {
-		case ev := <-events:
-			if !strings.HasPrefix(ev.Detail, undeliveredSubmitPrefix) || !strings.Contains(ev.Detail, "Enter not taken twice") {
-				t.Fatalf("reported %q, want NOT delivered", ev.Detail)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("a message left in the box was never reported")
+		v := pkinSend(p, nma5Body)
+		if b := checkHeld(t, p, v, inTheBox); b.enters != 2 || b.claude.unsure != "Enter not taken twice" {
+			t.Fatalf("record %+v, unsure %q", b, b.claude.unsure)
+		}
+		if got := repaintReports(events); len(got) != 0 {
+			t.Fatalf("reported %+v while initech still goes on with it", got)
 		}
 		if n := f.enters.Load(); n != 2 {
 			t.Fatalf("sent %d Enters, want 2 (the Enter and one resend)", n)
@@ -373,16 +371,17 @@ func TestPkin_ABoxThatOnlyChangedIsNeverConfirmed(t *testing.T) {
 		f := &pkinFake{body: nma5Body, shows: "❯ lunch?", after: "❯ ", takes: func(int) bool { return true }}
 		p, events := pkinSendRig(t, f)
 		v := pkinSend(p, nma5Body)
-		if v.Outcome != DeliveryUnconfirmed || v.Receipt == "" || f.enters.Load() != 0 {
+		if v.Outcome != DeliveryHeld || v.Receipt == "" || f.enters.Load() != 0 {
 			t.Fatalf("foreign text: verdict %+v, Enters %d", v, f.enters.Load())
 		}
 		if ev := nextSubmitReport(events); !strings.HasPrefix(ev.Detail, withheldVerdictReason) {
 			t.Fatalf("missing withheld report: %+v", ev)
 		}
-		ps := xl9Pending(p)
-		p.judgeWithheld(ps, ps.deadline)
-		if ev := nextSubmitReport(events); !strings.HasPrefix(ev.Detail, notSubmittedPrefix) || f.enters.Load() != 0 {
-			t.Fatalf("foreign text: report %+v, Enters %d", ev, f.enters.Load())
+		ageBox(p, emptyBoxHoldBound)
+		lookAtBox(p, 1)
+		toldFailed(t, events, "holds text initech cannot prove is yours; peek before you send it again")
+		if f.enters.Load() != 0 {
+			t.Fatalf("foreign text: %d Enters", f.enters.Load())
 		}
 	})
 }

@@ -130,8 +130,7 @@ func TestWithheldFrameBeforePrompt(t *testing.T) {
 					f.shows = "❯ "
 					checkFirstEnter(t, p, f, 0)
 					f.paint("❯ " + tc.box)
-					p.maybeRetryWithheldSubmit()
-					p.maybeRetryWithheldSubmit()
+					lookAtBox(p, 2)
 					synctest.Wait()
 					if got := int(f.enters.Load()); got != tc.want {
 						t.Fatalf("got %d late Enters, want %d", got, tc.want)
