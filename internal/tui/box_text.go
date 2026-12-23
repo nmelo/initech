@@ -442,7 +442,7 @@ func (p *Pane) correctBoxSender(b *boxText, v SendVerdict) {
 	p.settleReceipt(b.msg, v)
 	mail := p.mailbox()
 	mail.mu.Lock()
-	b.msg.told = false // the same words again are "already submitted" once
+	b.msg.told = time.Time{} // the same words again are "already submitted" once
 	mail.mu.Unlock()
 	line := fmt.Sprintf("your message to %s%s did go in, at %s", p.name, receiptLine(b.msg.Receipt), time.Now().Format("15:04"))
 	ev := b.msg.lateEvent(p.name, line, true)

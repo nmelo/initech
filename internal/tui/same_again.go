@@ -81,7 +81,7 @@ func (p *Pane) noteAnswered(from, text string) {
 	mail.mu.Lock()
 	defer mail.mu.Unlock()
 	if m := mail.by[from]; m != nil && !m.running && m.Text == text && !m.went.IsZero() {
-		m.told = true
+		m.told = time.Now()
 	}
 }
 
@@ -93,7 +93,7 @@ func (p *Pane) noteTold(m *Message) {
 	mail := p.mailbox()
 	mail.mu.Lock()
 	defer mail.mu.Unlock()
-	m.told = true
+	m.told = time.Now()
 }
 
 // joinWaiting answers a resend of from's newest message while that one is on
@@ -150,12 +150,28 @@ func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
 	if p.agentReader() == noAgentReader {
 		return SendVerdict{}, false
 	}
-	p.sendMu.Lock()
-	defer p.sendMu.Unlock()
-	p.tendBoxTextLocked()
 	mail := p.mailbox()
 	mail.mu.Lock()
 	m := mail.by[o.From]
+	mail.mu.Unlock()
+	if m == nil || m.Text != text {
+		return SendVerdict{}, false
+	}
+	// Another send can hold the lock for its whole look at the box. If it is
+	// this sender's own, with these words, there is nothing to wait for.
+	for !p.sendMu.TryLock() {
+		mail.mu.Lock()
+		v, joined := p.joinRunningLocked(mail, text, o.From)
+		mail.mu.Unlock()
+		if joined {
+			return v, true
+		}
+		time.Sleep(composerEchoPoll)
+	}
+	defer p.sendMu.Unlock()
+	p.tendBoxTextLocked()
+	mail.mu.Lock()
+	m = mail.by[o.From] // it can be another one by now
 	mail.mu.Unlock()
 	if m == nil || m.Text != text {
 		return SendVerdict{}, false
@@ -179,8 +195,8 @@ func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
 	case !m.refused && (m.unknown || r.State == ReceiptUnconfirmed):
 		m.refused = true
 		return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: fmt.Sprintf("not typed again: your same message to %s may have arrived; peek first, and send it once more if it did not", p.name)}, true
-	case !m.told && (r.State == ReceiptTyped || !m.went.IsZero()):
-		m.told = true
+	case !m.toldBefore(o.Msg.Time) && (r.State == ReceiptTyped || !m.went.IsZero()):
+		m.told = time.Now()
 		if m.went.IsZero() {
 			m.went = r.At
 		}
@@ -203,7 +219,7 @@ func (p *Pane) sendersEnter(b *boxText, o sendOrigin) SendVerdict {
 	b.left, b.told, b.waitSince = false, false, time.Now()
 	mail := p.mailbox()
 	mail.mu.Lock()
-	b.msg.told = false
+	b.msg.told = time.Time{}
 	mail.mu.Unlock()
 	return SendVerdict{Outcome: DeliveryHeld, Receipt: b.msg.Receipt,
 		Reason: fmt.Sprintf("held: your text stood in %s's box, Enter is pressed on it now; initech tells you how it ends; do not send it again (receipt %s)", p.name, b.msg.Receipt)}

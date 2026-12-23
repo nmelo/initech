@@ -31,7 +31,7 @@ type Message struct {
 	running bool      // the send is still on its way: waiting, or typing
 	joined  bool      // the same words came again meanwhile, and were promised the end
 	went    time.Time // when it went in, for one that ended with its answer
-	told    bool      // the sender knows that it went in
+	told    time.Time // since when the sender knows that it went in
 	unknown bool      // it ended "may have arrived"
 	refused bool      // a resend was already told that it may have arrived
 }
@@ -54,6 +54,12 @@ func restoredMessage(e heldEntry) *Message {
 		receipt = newAgentReceipt()
 	}
 	return &Message{Text: e.Text, From: e.From, Receipt: receipt, Enter: e.Enter, Time: e.Time, WatchIDs: e.WatchIDs}
+}
+
+// toldBefore reports whether the sender knew that m went in when he sent the
+// message at. Words sent before that are no second order. Under the lock.
+func (m *Message) toldBefore(at time.Time) bool {
+	return !m.told.IsZero() && !m.told.After(at)
 }
 
 // newestMail is each sender's newest message to one agent, and the lock of

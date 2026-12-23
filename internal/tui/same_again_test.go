@@ -383,3 +383,50 @@ func TestSend_ARefusalWithTheAnswerNamesNoReceipt(t *testing.T) {
 		})
 	}
 }
+
+// The second send took its look just before the first was entered, and stands
+// at the send lock while the first is typed, ends and is answered. It was sent
+// before anybody could know that, so it is no new message.
+func TestSameAgain_SentBeforeTheAnswerItIsTheSameMessage(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		second := newMessage(boxNote, "eng1", true)
+		time.Sleep(time.Second)
+		if v := s.resend(boxNote, "eng1", true, false); v.Outcome != DeliveryDelivered {
+			t.Fatalf("the first is answered %+v", v)
+		}
+		v, joined := s.p.joinTyped(second.Text, sendOrigin{From: "eng1", Msg: second, Verify: &senderCheck{func() bool { return true }}})
+		if !joined || !strings.Contains(v.Reason, "already submitted") {
+			t.Fatalf("the second: joined %v, answer %+v", joined, v)
+		}
+		// One sent after the answer is meant.
+		s.resend(boxNote, "eng1", true, false)
+		if s.got(boxNote) != 2 {
+			t.Fatalf("the agent has it %d times", s.got(boxNote))
+		}
+	})
+}
+
+// The first holds the send lock for its whole look at the box. The second does
+// not wait it out.
+func TestSameAgain_IsAnsweredWhileTheFirstHoldsTheLock(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		s := newBoxSeat(t, "codex")
+		s.p.sendMu.Lock()
+		s.p.beginSend(newMessage(boxNote, "eng1", true))
+		answer := make(chan SendVerdict, 1)
+		go func() {
+			v, _ := s.p.joinTyped(boxNote, sendOrigin{From: "eng1", Msg: newMessage(boxNote, "eng1", true)})
+			answer <- v
+		}()
+		time.Sleep(time.Second)
+		select {
+		case v := <-answer:
+			if !strings.Contains(v.Reason, "on its way") {
+				t.Errorf("answer %+v", v)
+			}
+		default:
+			t.Error("still waits for the lock")
+		}
+		s.p.sendMu.Unlock()
+	})
+}
