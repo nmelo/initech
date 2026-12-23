@@ -547,7 +547,7 @@ final class PaneFlowUITests: XCTestCase {
         for _ in 0..<20 where !older.isHittable { conversation.swipeDown(velocity: .fast) }
         XCTAssertTrue(older.isHittable, "no Show older messages at the top")
         Thread.sleep(forTimeInterval: 1)
-        XCTAssertEqual(topEntry()?.label, entry(71).label, "control: the first entry held is not at the top")
+        XCTAssertEqual(topEntry()?.label, "entry 71 of the transcript", "control: the first entry held is not at the top")
         older.tap()
         XCTAssertTrue(olderPagesRead(1), "the tap brought no older page")
         Thread.sleep(forTimeInterval: 1)
@@ -597,7 +597,7 @@ final class PaneFlowUITests: XCTestCase {
         conversation.swipeDown(velocity: .slow)
         Thread.sleep(forTimeInterval: 1)
         let before = try XCTUnwrap(topEntry(), "no entry on screen before leaving")
-        XCTAssertNotEqual(before.label, entry(120).label, "control: he is still at the end")
+        XCTAssertNotEqual(before.label, "entry 120 of the transcript", "control: he is still at the end")
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 2)
         app.activate()
