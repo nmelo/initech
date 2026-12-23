@@ -11,9 +11,13 @@ package tui
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/clipperhouse/uax29/v2/graphemes"
+	"github.com/mattn/go-runewidth"
 )
 
 // modalScanWholePane makes the modal scan cover EVERY rendered row of the pane
@@ -329,13 +333,14 @@ func composerFrame(rows []string, width int) (top, bottom int, ok bool) {
 		if !isRule(rows[bottom]) {
 			continue
 		}
+		isTop := func(i int) bool { return isTopRule(rows[i]) || isLongTitleTop(rows, i, bottom) }
 		top := bottom - 1
-		for top > 0 && bottom-top <= composerFrameMaxRows && !isTopRule(rows[top]) {
+		for top > 0 && bottom-top <= composerFrameMaxRows && !isTop(top) {
 			top--
 		}
 		// A scrolled box (Claude Code 2.1.326) draws no prompt: its first
 		// row is the middle of the text, under the "↑ N more" rule.
-		if top <= 0 || top == bottom-1 || !isTopRule(rows[top]) ||
+		if top <= 0 || top == bottom-1 || !isTop(top) ||
 			(!isComposerPromptRow(rows[top+1]) && !isScrolledBoxRule(rows[top])) {
 			continue
 		}
@@ -343,6 +348,47 @@ func composerFrame(rows []string, width int) (top, bottom int, ok bool) {
 	}
 	return 0, 0, false
 }
+
+// longTitleRule is the top line of the input box of a session whose title is
+// long. MEASURED, Claude Code 2.1.357, a title of 165 characters: up to 80
+// columns the title takes the whole line and is cut, one space before it and
+// " ─" at the right edge; at 200 columns a rule stands before the whole title.
+// It is matched on the raw row: Claude indents everything it prints in a
+// conversation, so a quoted box does not start in the first or second column.
+var longTitleRule = regexp.MustCompile(`^(?: [^\s\x{2500}\x{2502}][^\x{2500}\x{2502}]*\x{2026}|\x{2500}+ [^\s\x{2500}\x{2502}][^\x{2500}\x{2502}]*) \x{2500}$`)
+
+// isLongTitleTop reports row i as the top line of the box whose lower rule is
+// bottom. A line of text ends like this only by chance, so the rest of the box
+// must be there whole: the prompt right under it, a lower rule exactly as wide,
+// and a footer below.
+func isLongTitleTop(rows []string, i, bottom int) bool {
+	row := strings.TrimRight(rows[i], " ")
+	if !longTitleRule.MatchString(row) || !isComposerPromptRow(rows[i+1]) {
+		return false
+	}
+	lower := strings.TrimRight(rows[bottom], " ")
+	if !strings.HasPrefix(lower, "\u2500") || !spansColumns(row, utf8.RuneCountInString(lower)) {
+		return false
+	}
+	return slices.ContainsFunc(rows[bottom+1:], func(r string) bool { return strings.TrimSpace(r) != "" })
+}
+
+// spansColumns reports a row that is cols columns wide. A row read from a
+// pane's screen has one character cluster for every column: the second cell of
+// a wide character reads as a space (copyScreenRows). In a row read as a
+// message that space is left out, and a wide character stands for two columns.
+func spansColumns(row string, cols int) bool {
+	n := 0
+	for g := graphemes.FromString(row); g.Next(); {
+		n++
+	}
+	return n == cols || anyLocaleWidth.StringWidth(row) == cols
+}
+
+// anyLocaleWidth counts columns the same on every machine. displayWidth asks
+// the locale, and in a Japanese, Chinese or Korean one it counts two columns
+// for "\u2500" and "\u2026", which an agent draws in one.
+var anyLocaleWidth = &runewidth.Condition{}
 
 // answerRowJustAbove reports whether the last non-blank row above row index
 // frameTop offers an answer: the shape of a dialog drawn above the input box.

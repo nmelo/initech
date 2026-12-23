@@ -145,13 +145,11 @@ func (p *Pane) surfaceHeldMail(msgs []QueuedMessage, why string, now time.Time) 
 		}
 		LogInfo("inject", "held message NOT DELIVERED", "pane", p.name, "reason", why,
 			"waited", waited, "text", preview)
-		p.reportEvent(AgentEvent{
-			Type: EventAgentStalled,
-			Pane: p.name,
-			Detail: undeliveredSubmitPrefix + "held " + waited.String() + ", " + why +
-				"), re-send it: " + preview,
-			Time: now,
-		})
+		// The sender was told that it goes in: he hears that it did not.
+		ev := m.lateEvent(p.name, fmt.Sprintf("your message to %s%s was not delivered, nothing was typed: %s", p.name, receiptLine(m.Receipt), why))
+		ev.Type, ev.Time = EventAgentStalled, now
+		ev.Detail = undeliveredSubmitPrefix + "held " + waited.String() + ", " + why + "), re-send it: " + preview
+		p.reportEvent(ev)
 	}
 }
 
