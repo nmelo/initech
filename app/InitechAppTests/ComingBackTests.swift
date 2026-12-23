@@ -23,6 +23,7 @@ final class ComingBackTests: XCTestCase {
         server.pins = [Pin(rig: "rig-a", pane: "eng1", name: "eng1", order: 0)]
         server.setTranscript(rig: "rig-a", pane: "eng1", (1...120).map { Fx.msg("m\($0)", .agent, "entry \($0) of the transcript") }, pageSize: 50)
         let place = Place()
+        place.opened(ref) // the app opens the pane it was in
         func app() -> AnyView {
             AnyView(MainView(home: HomeModel(service: HTTPService(pairing: server.pairing)),
                              push: PushRegistrar(asking: FakeAsking(.denied), memory: MemoryTokens()) { _ in }, inbox: PushInbox(), place: place) {}
@@ -35,13 +36,19 @@ final class ComingBackTests: XCTestCase {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
 
-        place.opened(ref) // as after an unlock: the app opens the pane it was in
-        host.rootView = AnyView(Color.black)
-        host.rootView = app()
-        try await waitForMain { self.conversation(in: window) != nil }
+        func below(_ v: UIScrollView) -> CGFloat { v.contentSize.height - v.contentOffset.y - v.bounds.height }
+        // The pane opens at its end; only from there can he scroll up.
+        try await waitForMain { self.conversation(in: window).map { below($0) < 40 && $0.contentOffset.y > 700 } ?? false }
+        for _ in 0..<5 { await Task.yield() }
         let first = try XCTUnwrap(conversation(in: window))
         first.setContentOffset(CGPoint(x: 0, y: first.contentOffset.y - 700), animated: false)
-        try await waitForMain { place.reading != nil }
+        // The place is written as the view lays itself out: taken once it has stopped changing.
+        var last: Reading?, same = 0
+        try await waitForMain {
+            same = place.reading != nil && place.reading == last ? same + 1 : 0
+            last = place.reading
+            return same > 10
+        }
         let read = try XCTUnwrap(place.reading)
 
         host.rootView = AnyView(Color.black) // the lock
@@ -52,7 +59,7 @@ final class ComingBackTests: XCTestCase {
         try await waitForMain { self.conversation(in: window) != nil }
         // The place is written again once the view stands: until then it is the kept one.
         let back = try XCTUnwrap(conversation(in: window))
-        try await waitForMain { back.contentSize.height - back.contentOffset.y - back.bounds.height > 400 }
+        try await waitForMain { below(back) > 400 }
         try await waitForMain { place.reading.map { $0.id == read.id && abs($0.y - read.y) < 2 } ?? false }
     }
 }
