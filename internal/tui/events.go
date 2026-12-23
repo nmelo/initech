@@ -108,6 +108,9 @@ type AgentEvent struct {
 	// window 1 owes them when a withheld submit ends.
 	From     string
 	ToSender string
+	// GoodEnd marks a ToSender line that reports a success. A sender with no
+	// pane in this rig is not told of one: it stays on the receipt.
+	GoodEnd bool
 	// Receipt is a receipt's change (ini-yjcy): onReceipt is told, and
 	// nothing else (no toast, no event log line).
 	Receipt *ReceiptState
@@ -175,7 +178,7 @@ func (t *TUI) handleAgentEvent(ev AgentEvent) {
 	// into the pane that failed: initech's own line to a stuck super tells
 	// "initech", which tellSender routes to super, into the same stuck box,
 	// and that line fails in turn (north, 10:27: three in five seconds).
-	if ev.From != "" && ev.ToSender != "" {
+	if t.owesSender(ev) {
 		// The operator reads the report in the log, including when the
 		// recipient of this follow-up would be the failed pane itself.
 		if to := t.tellSenderPane(ev.From); to == ev.Pane {
@@ -361,4 +364,9 @@ func (t *TUI) pruneNotifications() {
 		}
 	}
 	t.notifications = alive
+}
+
+// owesSender reports whether ev carries a line for its sender. Main goroutine.
+func (t *TUI) owesSender(ev AgentEvent) bool {
+	return ev.From != "" && ev.ToSender != "" && (!ev.GoodEnd || t.hasLocalPane(ev.From))
 }

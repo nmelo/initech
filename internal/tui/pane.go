@@ -2561,6 +2561,7 @@ func (p *Pane) stopChild() {
 // releaseTerminal frees what a send reads: the emulator and the PTY field. A
 // caller off the main goroutine holds sendMu, so no send is using them.
 func (p *Pane) releaseTerminal() {
+	p.endClosedBoxText()
 	// readLoop has exited, so nothing records after this.
 	closePaneRecorder(p.name, p.rec)
 	// responseLoop has exited; safe to call emu.Close() now.

@@ -36,6 +36,8 @@ type boxText struct {
 	before     agentFrame // the box before the paste
 	turnBefore bool       // the same text was already up as a turn or queue entry
 
+	kept      bool // the send answered "held": its sender is owed the end
+	told      bool // and has been given it
 	typed     bool // the whole paste reached the pane
 	split     bool // typed as several pastes: no one label can stand for it
 	seen      bool // the box held exactly our text at some read
@@ -171,6 +173,7 @@ func (p *Pane) keepBoxText(b *boxText) SendVerdict {
 	}
 	mintReceipt(&b.msg)
 	b.waitSince = time.Now()
+	b.kept = true
 	p.boxText = b
 	p.boxStands.Store(true)
 	p.noteReceipt(b.msg, ReceiptHeld)
@@ -193,9 +196,36 @@ func (p *Pane) endBoxText(b *boxText, v SendVerdict) SendVerdict {
 	if b.msg.Receipt != "" && !b.left {
 		p.settleReceipt(b.msg, v)
 	}
+	p.tellBoxSender(b, v)
 	LogInfo("inject", "text in the box ended", "pane", p.name, "receipt", b.msg.Receipt, "outcome", v.Outcome,
 		"reason", v.Reason, "enters", b.enters, "seen", b.seen, "waited", time.Since(b.msg.Time).Round(time.Second))
 	return v
+}
+
+// tellBoxSender gives the sender the one line it was promised with "held".
+// What a send answered itself is never said again here.
+func (p *Pane) tellBoxSender(b *boxText, v SendVerdict) {
+	if !b.kept || b.told {
+		return
+	}
+	b.told = true
+	good := v.Outcome == DeliveryDelivered
+	what := v.Reason
+	if good {
+		what = "went in at " + time.Now().Format("15:04")
+	}
+	line := fmt.Sprintf("your message to %s%s: %s", p.name, receiptLine(b.msg.Receipt), what)
+	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), AgentEvent{
+		Type: EventMessageSent, Pane: p.name, From: b.msg.From, ToSender: line, Detail: line, GoodEnd: good,
+	})
+}
+
+// endClosedBoxText ends the record with its pane: a stop, a restart, a
+// suspend, a clear. Nobody looks at that pane again. The caller holds sendMu.
+func (p *Pane) endClosedBoxText() {
+	if b := p.boxText; b != nil {
+		p.endBoxText(b, boxClosedVerdict(p, b))
+	}
 }
 
 // startBoxTend looks at the text in the box on its own goroutine, one at a
@@ -247,6 +277,11 @@ func (p *Pane) tendBoxTextLocked() {
 		p.endBoxText(b, p.typedAfterVerdict())
 		return
 	}
+	if p.InDND() {
+		// No key of ours goes in, and the wait stands still.
+		b.oursReads, b.emptyReads, b.waitSince = 0, 0, now
+		return
+	}
 	f := p.readAgentFrame()
 	if stuck := p.inputWedged(); stuck || b.stuck {
 		b.stuck = stuck
@@ -270,8 +305,8 @@ func (p *Pane) tendBoxTextLocked() {
 		b.dialogFrom, b.waitSince = time.Time{}, now
 	}
 	r := p.agentReader()
-	if f.busy {
-		b.waitSince = now // the wait is of an idle box
+	if f.busy && !(f.box && f.draft == "") {
+		b.waitSince = now // a text in the box may only be waiting for the turn
 	}
 	// Before any Enter a turn with these words is an older one come into view.
 	if b.enters > 0 && !b.turnBefore && (b.proof.userTurn(r, f.transcript) || b.proof.queueIndex(r, f.queued) != -1) {
@@ -317,14 +352,21 @@ func (p *Pane) tendBoxTextLocked() {
 // boxGoneVerdict is the end of a text that is no longer in the box. Every
 // Enter was pressed only on a frame that held exactly our text.
 func (p *Pane) boxGoneVerdict(b *boxText) SendVerdict {
-	closed := p.isClosing() || !p.IsAlive()
 	switch {
-	case b.enters == 0 && b.seen && closed:
-		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: %s ended with your text in its box", p.name)}
+	case p.isClosing() || !p.IsAlive():
+		return boxClosedVerdict(p, b)
 	case b.enters == 0 && b.seen:
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text left %s's box without an Enter; send it again", p.name)}
-	case b.enters > 0 && !closed:
+	case b.enters > 0:
 		return SendVerdict{Outcome: DeliveryDelivered}
+	}
+	return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Time)}
+}
+
+// boxClosedVerdict is the end of a text whose pane ended with it.
+func boxClosedVerdict(p *Pane, b *boxText) SendVerdict {
+	if b.enters == 0 && b.seen {
+		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: %s ended with your text in its box; send it again", p.name)}
 	}
 	return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Time)}
 }
@@ -335,7 +377,9 @@ func (p *Pane) boxGoneVerdict(b *boxText) SendVerdict {
 // read empty: anything in it may be the text, and somebody may submit it.
 func (p *Pane) giveUpBoxText(b *boxText) {
 	leave := func(why string) {
-		p.settleReceipt(b.msg, SendVerdict{Outcome: DeliveryNotDelivered, Reason: "not submitted: " + why})
+		v := SendVerdict{Outcome: DeliveryNotDelivered, Reason: "not submitted: " + why}
+		p.settleReceipt(b.msg, v)
+		p.tellBoxSender(b, v)
 		LogInfo("inject", "text left in the box", "pane", p.name, "receipt", b.msg.Receipt, "enters", b.enters, "reason", why)
 		b.left = true
 	}

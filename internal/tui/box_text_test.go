@@ -17,6 +17,7 @@ type boxSeat struct {
 	p      *Pane
 	f      *pkinFake
 	family string
+	events chan AgentEvent
 
 	mu      sync.Mutex
 	box     string
@@ -40,6 +41,8 @@ func newBoxSeat(t *testing.T, family string) *boxSeat {
 	if family == "grok" {
 		s.p.cfg.Command = []string{"/opt/bin/grok"}
 	}
+	s.events = make(chan AgentEvent, 64)
+	s.p.eventCh = s.events
 	s.f.pasted = func() {
 		s.f.shows = s.screen()
 		s.mu.Lock()
@@ -768,6 +771,44 @@ func TestBoxText_AnOldTurnDoesNotHideAnIgnoredEnter(t *testing.T) {
 		s.ticks(time.Minute)
 		if s.got(boxNote) != 2 || s.f.enters.Load() != 3 {
 			t.Fatalf("the agent has it %d times after %d Enters, want the old one and ours after 3", s.got(boxNote), s.f.enters.Load())
+		}
+	})
+}
+
+// Do-not-disturb can begin after the paste. It stops the later Enter like
+// every other key of an agent, and the wait stands still with it.
+func TestBoxText_DoNotDisturbHoldsTheEnter(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.late = 3 * time.Second
+		s.send(boxNote)
+		dnd := func(on bool) {
+			s.p.mu.Lock()
+			s.p.dnd, s.p.dndSince = on, time.Now()
+			s.p.mu.Unlock()
+		}
+		dnd(true)
+		s.ticks(emptyBoxHoldBound + 2*time.Minute)
+		if n := s.f.enters.Load(); n != 0 {
+			t.Fatalf("%d Enters in do-not-disturb", n)
+		}
+		dnd(false)
+		s.ticks(5 * time.Second)
+		if s.got(boxNote) != 1 || s.f.enters.Load() != 1 {
+			t.Fatalf("after it: got it %d times with %d Enters", s.got(boxNote), s.f.enters.Load())
+		}
+	})
+}
+
+// A paste that vanished: work does not keep the seat blocked over an empty box.
+func TestBoxText_AnEmptyBoxEndsTheWaitWhileTheAgentWorks(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		s := newBoxSeat(t, "grok")
+		s.f.pasted = func() { s.f.shows = s.screen() }
+		v := s.send(boxNote)
+		s.set(func() { s.working = true })
+		s.ticks(6 * time.Minute)
+		if state, why := s.end(v); s.p.boxText != nil || state != ReceiptDropped || !strings.Contains(why, "never showed") {
+			t.Fatalf("record %v, ended %s %q", s.p.boxText, state, why)
 		}
 	})
 }
