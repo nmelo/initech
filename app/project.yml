@@ -85,6 +85,7 @@ targets:
     sources:
       - InitechAppUITests
       - InitechCore/Sources/InitechCore/Models.swift
+      - InitechCore/Sources/InitechCore/EngineWord.swift
       - InitechCore/Sources/InitechCore/Pairing.swift
       - InitechAppTests/FixtureServer.swift
     dependencies:

@@ -11,6 +11,10 @@ enum WalkFixtures {
                       banner: String = "none", screen: [String]? = nil, strip: [String]? = nil) -> AgentStatus {
         var a = AgentStatus(role: role, state: state, alive: alive, beads: bead.map { [$0] }, contextPercent: context, banner: banner, screen: screen)
         a.strip = strip
+        // Four engines among the panes that are pictured; every other pane is of an initech that names none.
+        let runs: [String: (String, String?)] = ["super": ("claude", "claude-opus-5-6"), "eng2": ("codex", "gpt-6.3-astra"), "arch": ("grok", "grok-4.5"),
+                                                 "qa1": ("agy", nil), longPane: ("claude", "claude-fable-5-2-20261101[1m]")]
+        if let (engine, model) = runs[role] { (a.engine, a.account) = (engine, .init(model: model)) }
         return a
     }
 

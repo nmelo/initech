@@ -238,7 +238,8 @@ longer than 15 bytes, or an optimised build would hide it from that check.
   back. On iPhone a swipe in from the left edge goes back too (`BackSwipe.swift` keeps the system's swipe
   working with the bar hidden). A reply is drawn in the blocks it is written in (`BlocksView.swift`; the parser
   is `InitechCore/.../MessageBlocks.swift`). Whether the view follows or stays is `InitechCore/.../EndKeeper.swift`;
-  what became of a message he sent is judged in `InitechCore/.../SentText.swift` alone. A run of tool calls is one line (`InitechCore/.../ToolSummary.swift`). While the pane sits at something (a dialog,
+  what became of a message he sent is judged in `InitechCore/.../SentText.swift` alone. The engine and model in the header, and what of that
+  line is cut first, are `InitechCore/.../EngineWord.swift`. A run of tool calls is one line (`InitechCore/.../ToolSummary.swift`). While the pane sits at something (a dialog,
   a banner, unsent text) its last screen lines show in a block named "on its screen now"
   (`InitechCore/.../ScreenTail.swift` tidies them); for unsent text the block shows that text alone, cut from
   those lines, and is named "unsent in its input box". A draft taller than Claude Code's own box shows

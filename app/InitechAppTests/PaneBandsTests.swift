@@ -57,6 +57,25 @@ final class PaneBandsTests: XCTestCase {
         try await waitForMain { band().map { $0.contentOffset.y + $0.bounds.height >= $0.contentSize.height - 1 } ?? false }
     }
 
+    /// The line under a pane's name at every text size the header allows, on the
+    /// narrowest iPhone and wider: the characters counted for it really fit, so
+    /// the state and the engine are never cut by the screen.
+    func testTheHeadersLine_FitsWhatWasCountedForIt() throws {
+        let word = EngineWord(engine: "codex", model: "gpt-6.3-astra-long-model-name-of-the-year")
+        for size in [DynamicTypeSize.large, .xxLarge, .xxxLarge] {
+            let category: UIContentSizeCategory = size == .large ? .large : size == .xxLarge ? .extraExtraLarge : .extraExtraExtraLarge
+            let points = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: UITraitCollection(preferredContentSizeCategory: category)).pointSize
+            let font = UIFont.monospacedSystemFont(ofSize: points, weight: .regular)
+            let column = UIFontMetrics(forTextStyle: .caption2).scaledValue(for: 6.9, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+            for width in [205.0, 260, 330, 560] {
+                let line = HeaderLine.fit(state: "working", place: "integration-and-release-engineer-two@warehouse", word: word, columns: Int(width / column))
+                let needs = (line as NSString).size(withAttributes: [.font: font]).width
+                XCTAssertTrue(line.hasPrefix("working") && line.contains(" · codex"), line)
+                XCTAssertLessThanOrEqual(needs, width, "\(size), \(width) wide: \(line)")
+            }
+        }
+    }
+
     /// An unsent text is read from its start.
     func testAnUnsentTextTallerThanItsBand_ShowsItsFirstLines() async throws {
         let (window, scroll) = try await hosted(ScreenLines(title: "unsent in its input box", lines: Self.dialog, most: 120, from: .topLeading))
