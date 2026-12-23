@@ -79,6 +79,10 @@ func TestCodexMenu_ARealScreenReadsAsWhatItIs(t *testing.T) {
 		{"hooks_w80", 80, StateWaitingInput, bannerTrust, "none", codexHooksReview},
 		{"hooks_w40", 40, StateWaitingInput, bannerTrust, "none", codexHooksReview},
 		{"hooks_second_w120", 120, StateWaitingInput, bannerTrust, "none", codexHooksReview},
+		// The list behind "Review hooks": the chosen row has no number.
+		{"review_w120", 120, StateWaitingInput, bannerTrust, "none", codexHooksReview},
+		{"review_w80", 80, StateWaitingInput, bannerTrust, "none", codexHooksReview},
+		{"review_w40", 40, StateWaitingInput, bannerTrust, "none", codexHooksReview},
 		{"approval_w120", 120, StateWaitingInput, bannerPermission, "none", codexApproval},
 		{"approval_w80", 80, StateWaitingInput, bannerPermission, "none", codexApproval},
 		{"approval_w40", 40, StateWaitingInput, bannerPermission, "none", codexApproval},
@@ -302,7 +306,7 @@ func TestCodexMenu_TheWaitFollowsTheReader(t *testing.T) {
 // Nothing is typed into the hooks menu, the sender hears its name, and no agent
 // may answer it.
 func TestCodexMenu_HoldsAMessageAndRefusesAnAgentsKey(t *testing.T) {
-	for _, name := range []string{"hooks_w80", "hooks_w40", "hooks_second_w120", "approval_w40"} {
+	for _, name := range []string{"hooks_w80", "hooks_w40", "hooks_second_w120", "review_w80", "approval_w40"} {
 		sendBubble(t, func(t *testing.T) {
 			_, p, f := agentCaptureRig(t, "codex", codexDialogScreen(t, name))
 			v := p.SendTextVerdictFrom("Mend the fence", true, sendOrigin{From: "owner"})

@@ -51,7 +51,8 @@ const agentFolderTrust = "folder trust"
 const codexShortcuts = "shortcuts"
 
 // codexHooksReview is Codex's question whether hooks that are new or changed
-// may run, which they do outside its sandbox.
+// may run, which they do outside its sandbox: the question itself, and the list
+// behind its "Review hooks".
 const codexHooksReview = "hooks review"
 
 type agentFrame struct {
@@ -307,7 +308,7 @@ func readCodexFrame(rows []string, bottomBlank bool) agentFrame {
 	switch {
 	case codexEndsWith(rows, "Press enter to confirm or esc to cancel"):
 		return agentFrame{dialog: true, dialogName: codexApproval}
-	case codexEndsWith(rows, "enter confirm · esc skip"):
+	case codexEndsWith(rows, "enter confirm · esc skip"), codexEndsWith(rows, "t trust all · enter review · esc close"):
 		return agentFrame{dialog: true, dialogName: codexHooksReview}
 	}
 	return readCodexBox(rows, bottomBlank)
