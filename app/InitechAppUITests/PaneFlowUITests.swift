@@ -548,10 +548,12 @@ final class PaneFlowUITests: XCTestCase {
         XCTAssertTrue(older.isHittable, "no Show older messages at the top")
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(topEntry()?.label, "entry 71 of the transcript", "control: the first entry held is not at the top")
+        let before = entry(71).frame.minY
         older.tap()
         XCTAssertTrue(olderPagesRead(1), "the tap brought no older page")
         Thread.sleep(forTimeInterval: 1)
-        XCTAssertEqual(topEntry()?.label, "entry 71 of the transcript", "the older page threw him off the message he was on")
+        XCTAssertTrue(entry(71).exists && entry(71).isHittable, "the older page threw him off the message he was on")
+        XCTAssertEqual(entry(71).frame.minY, before, accuracy: 4, "the message he was on moved")
         conversation.swipeDown(velocity: .slow)
         Thread.sleep(forTimeInterval: 1)
         let above = try XCTUnwrap(topEntry()?.label.split(separator: " ").dropFirst().first.flatMap { Int($0) })
@@ -606,6 +608,7 @@ final class PaneFlowUITests: XCTestCase {
         XCTAssertTrue(element(before.label).waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(topEntry()?.label, before.label, "he is not where he was reading")
+        XCTAssertEqual(topEntry()?.y ?? 0, before.y, accuracy: 4, "he is not at the exact place")
 
         if app.buttons["BackButton"].exists { app.buttons["BackButton"].tap() }
         row(paneB).tap()

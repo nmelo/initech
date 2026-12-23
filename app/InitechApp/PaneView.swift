@@ -278,14 +278,18 @@ extension PaneView {
     func put(_ was: Reading, _ proxy: ScrollViewProxy) async {
         guard let id = ConversationRow.id(holding: was.id, in: rows) else { return }
         proxy.scrollTo(id, anchor: .top)
-        for _ in 0..<4 {
+        // y is measured from the screen's edge, the scroll from under the header:
+        // so each step moves by what is still missing, never to y itself.
+        var y = 0.0
+        for _ in 0..<5 {
             try? await Task.sleep(for: .milliseconds(40))
             guard let now = frames.of[id], abs(now.minY - was.y) > 0.5 else { return }
-            let spare = frames.room - now.height
             // The anchor is one point of the row laid on the same point of the
             // screen; it places the row's top at y when its share of the spare room is y.
+            let spare = frames.room - now.height
             guard abs(spare) > 1 else { return }
-            proxy.scrollTo(id, anchor: UnitPoint(x: 0.5, y: was.y / spare))
+            y += was.y - now.minY
+            proxy.scrollTo(id, anchor: UnitPoint(x: 0.5, y: y / spare))
         }
     }
 

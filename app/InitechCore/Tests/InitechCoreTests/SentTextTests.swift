@@ -42,6 +42,14 @@ final class SentTextTests: XCTestCase {
         XCTAssertEqual(sent(after: "gone").carrier(in: [his("m8", "yes", 3600), his("m9", "yes", -4)])?.id, "m9")
     }
 
+    /// Of a message the Mac has, an entry with its text is that message, also
+    /// where the conversation was replaced and no time is given: it never stands twice.
+    func testAMessageTheMacHas_IsTakenForItsEntry_WithoutATime() {
+        let has = sent(after: "gone", .answered(SendResult(verdict: "delivered", words: "")))
+        XCTAssertEqual(has.carrier(in: [his("t9", "yes")])?.id, "t9")
+        XCTAssertNil(has.carrier(in: [his("t9", "yes", 3600)]), "an hour older")
+    }
+
     func testOnlyWhatIsStillHisOwnText_IsKept() {
         for s: SentText.State in [.going, .notIn("x"), .lost, .unknown] { XCTAssertTrue(sent(s).waits) }
         XCTAssertFalse(sent(.answered(SendResult(verdict: "delivered", words: ""))).waits)

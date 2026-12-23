@@ -173,6 +173,8 @@ final class ServiceClientTests: XCTestCase {
         // Missed while disconnected: replayed on reconnect via Last-Event-ID.
         server.emit("stuck", #"{"rig":"r","pane":"eng1","reason":"dialog"}"#)
         server.feedsPaused = false
+        let back = await it.next()
+        XCTAssertEqual(back, .back, "the connection's return is said first, so a screen in trouble reads again")
         let second = await it.next()
         XCTAssertEqual(second, .stuck(rig: "r", pane: "eng1", reason: "dialog"))
         let reconnect = server.requests.last { $0.path == "/v1/feed" }
@@ -191,6 +193,8 @@ final class ServiceClientTests: XCTestCase {
         server.emit("stuck", #"{"rig":"r","pane":"b","reason":"x"}"#)
         server.forgetBefore(2) // event 2 aged out of the window
         server.feedsPaused = false
+        let back = await it.next()
+        XCTAssertEqual(back, .back)
         let next = await it.next()
         XCTAssertEqual(next, .reset)
     }

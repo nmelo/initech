@@ -62,12 +62,12 @@ public struct SentText: Equatable, Sendable, Identifiable {
     /// carrier is this message's entry on a page of the conversation. "yes" said
     /// yesterday is not the "yes" just sent: only an entry after the newest one
     /// held at sending counts, or, when that one is not on the page, one whose
-    /// own time says so.
+    /// own time says so. Of a message the Mac surely has, an entry without a time will do.
     public func carrier(in page: [Message]) -> Message? {
         if let after, let i = page.firstIndex(where: { $0.id == after }) {
             return page[(i + 1)...].first(where: isCarried)
         }
-        return page.first { Self.time($0) != nil && isCarried(by: $0) }
+        return page.first { (!waits || Self.time($0) != nil) && isCarried(by: $0) }
     }
 
     /// Again is what he may do with it: send again only where it surely did not

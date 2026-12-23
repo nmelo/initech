@@ -59,11 +59,12 @@ final class ShownErrorSitesTests: XCTestCase {
         XCTAssertNotNil(pane.problem)
     }
 
-    func testPane_ARefusedSendAndAnUnansweredSendEachLogOneEntry() async {
-        for (error, code) in [(refused, 409), (unreachable, -1)] {
+    /// An unanswered send reads the conversation again; that read fails too and is shown, so it is logged as well.
+    func testPane_ARefusedSendLogsOneEntry_AndAnUnansweredOneAlsoItsFailedRead() async {
+        for (error, codes) in [(refused, [409]), (unreachable, [-1, -1])] {
             let pane = PaneModel(service: FailingService(error), ref: ref)
             let got = await logged { await pane.send("hello") }
-            XCTAssertEqual(got, [entry("pane", code)], "\(error)")
+            XCTAssertEqual(got, codes.map { entry("pane", $0) }, "\(error)")
         }
     }
 
