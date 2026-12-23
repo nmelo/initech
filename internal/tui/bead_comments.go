@@ -82,9 +82,16 @@ func (c *pollComments) of(id string) (cs []progress.Comment, ok bool) {
 		return nil, false
 	}
 	c.kept = make(map[string]keptComments, len(c.counts))
+	short := 0
 	for bead, n := range c.counts {
 		cs, ok := all.Of(bead, n)
+		if !ok {
+			short++
+		}
 		c.kept[bead] = keptComments{count: n, cs: cs, ok: ok, at: c.now}
+	}
+	if short > 0 {
+		LogWarn("beads", "comments not read: bd export held fewer than bd list counted", "beads", short)
 	}
 	k = c.kept[id]
 	return k.cs, k.ok

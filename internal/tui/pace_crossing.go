@@ -36,6 +36,7 @@ type paceCandidate struct {
 	bead   progress.Bead
 	pollAt time.Time
 	prev   paceRead // the bead's last check
+	again  bool     // no new crossing: prev's comments were not read, and are asked for again
 }
 
 // paceReadBudget bounds the crossing reads of one poll; what it does not reach
@@ -152,7 +153,9 @@ func (t *TUI) staleCrossings(now time.Time) map[string]time.Time {
 
 // paceCrossings combines the independent panel and pace thresholds. A
 // lookup before the latest crossing cannot rule out an intervening move.
-// Marked beads stay out of the counts until the read lands. Main loop only.
+// Beads at a new crossing are marked and stay out of the counts until the read
+// lands; one only checked again keeps its last reading, so the counts do not
+// blink while bd fails. Main loop only.
 func (t *TUI) paceCrossings(now time.Time) []paceCandidate {
 	t.paceUnread = map[string]bool{}
 	if !projectHasBeads(t.projectRoot) {
@@ -175,12 +178,15 @@ func (t *TUI) paceCrossings(now time.Time) []paceCandidate {
 			}
 		}
 		prev := t.paceReads[b.ID]
+		crossing := at.After(prev.checkedAt)
 		again := prev.unread && !at.IsZero() && now.Sub(prev.checkedAt) >= commentRetryAfter
-		if !at.After(prev.checkedAt) && !again {
+		if !crossing && !again {
 			continue
 		}
-		t.paceUnread[b.ID] = true
-		due = append(due, paceCandidate{bead: pb, pollAt: now, prev: prev})
+		if crossing {
+			t.paceUnread[b.ID] = true
+		}
+		due = append(due, paceCandidate{bead: pb, pollAt: now, prev: prev, again: !crossing})
 	}
 	return due
 }
@@ -201,13 +207,10 @@ func (t *TUI) readPaceCrossings(due []paceCandidate) {
 			break
 		}
 		comments, ok := t.pollComments.of(c.bead.ID)
-		if !ok {
-			LogWarn("beads", "crossing read: comments not read; the bead reads by the poll", "bead", c.bead.ID)
-			if c.prev.unread { // still not read: what the last check found stands, with no git call
-				c.prev.checkedAt = c.pollAt
-				reads[c.bead.ID] = c.prev
-				continue
-			}
+		if !ok && c.again { // still not read: what the last check found stands, with no git call
+			c.prev.checkedAt = c.pollAt
+			reads[c.bead.ID] = c.prev
+			continue
 		}
 		var commits []progress.Commit
 		if clone != "" {

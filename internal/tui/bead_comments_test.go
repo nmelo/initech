@@ -3,11 +3,13 @@ package tui
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nmelo/initech/internal/beadcomments"
 	"github.com/nmelo/initech/internal/progress"
+	"github.com/nmelo/initech/internal/rignumbers"
 	"github.com/nmelo/initech/internal/watch"
 )
 
@@ -216,5 +218,89 @@ func TestWatchWiring_ACommentWatchNotReadDoesNotEndMissed(t *testing.T) {
 	tu.pollBeadsOnce(wcT0.Add(130 * time.Second))
 	if got := storedState(t, path, id); got != watch.Fired {
 		t.Fatalf("%s once read, want fired: the comment came before the deadline", got)
+	}
+}
+
+// boardShows is what the board counts for ini-c.2 now: the pace line's stuck
+// beads, the panel's stale ones, and the rig number a threshold is set on.
+func boardShows(tui *TUI, now time.Time) (string, rignumbers.Numbers) {
+	tui.paceAt = time.Time{}
+	tui.refreshPaceLines(now)
+	agents, beads := tui.panelSnapshot(now)
+	stale := ""
+	for _, a := range panelTitleOf(beads, agents, now, tui.staleWindow()).Alarms {
+		if strings.HasPrefix(a.Label, "stale") {
+			stale = strings.Join(a.Names, " ")
+		}
+	}
+	return "stuck " + strings.Join(tui.paceStuckIDs["p03"], " ") + ", stale " + stale, rignumbers.Compute(tui.rigInput(now))
+}
+
+// While bd keeps failing, the board stands still: a check made again leaves
+// the bead's last reading in place until an answer lands, so the counts do not
+// drop and come back, and a threshold on them sends one line, not one a retry.
+func TestCrossing_ACheckMadeAgainDoesNotBlinkTheBoard(t *testing.T) {
+	now := time.Now()
+	r := &crossingRig{beads: []bdBead{{ID: "ini-c.2", Status: "in_progress", Assignee: "p03", UpdatedAt: now.Add(-3 * time.Hour)}}, bdErr: errors.New("database is locked")}
+	tui := crossingTUI(t, r)
+	crossingPoll(tui, now)
+	var alarm rignumbers.Alarm
+	var lines []string
+	look := func(at time.Time, when string) {
+		shows, n := boardShows(tui, at)
+		if shows != "stuck ini-c.2, stale ini-c.2" {
+			t.Errorf("%s: %s, want ini-c.2 in both", when, shows)
+		}
+		lines = append(lines, alarm.Check(n, rignumbers.Thresholds{"no_move_20m_max": 0})...)
+	}
+	look(now, "after the first failed read")
+	again := now.Add(time.Minute)
+	during := 0
+	r.duringRead = func() { during++; look(again, "while the check made again runs") }
+	crossingPoll(tui, again)
+	look(again, "after the check made again")
+	if during != 1 || len(lines) != 1 {
+		t.Errorf("%d checks made again, lines %q; want one check and one line", during, lines)
+	}
+}
+
+// A bead that moved after a failed read and crosses again is a new crossing:
+// its commits are read though its comments still cannot be.
+func TestCrossing_ANewCrossingReadsTheCommitsThoughBdStillFails(t *testing.T) {
+	now := time.Now()
+	r := &crossingRig{beads: []bdBead{{ID: "ini-c.2", Status: "in_progress", Assignee: "p03", UpdatedAt: now.Add(-3 * time.Hour)}}, bdErr: errors.New("database is locked")}
+	tui := crossingTUI(t, r)
+	crossingPoll(tui, now)
+	r.beads[0].UpdatedAt = now.Add(time.Minute)
+	crossingPoll(tui, now.Add(2*time.Minute))
+	r.commits = map[string][]progress.Commit{"ini-c.2": {{Subject: "fix (ini-c.2)", When: now.Add(15 * time.Minute)}}}
+	if got := crossingPoll(tui, now.Add(20*time.Minute)); got != "" {
+		t.Errorf("stuck %q with a commit 5 minutes old, want none", got)
+	}
+	if _, git := r.calls(); git != 2 {
+		t.Errorf("%d git calls over two crossings, want 2", git)
+	}
+}
+
+// One failed read is one line in the log however many beads it reaches, and
+// so is an export short of the list's counts.
+func TestCrossing_AFailedReadLogsOneLine(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name string
+		err  error
+	}{{"failed", errors.New("database is locked")}, {"short", nil}} {
+		t.Run(c.name, func(t *testing.T) {
+			r := &crossingRig{bdErr: c.err}
+			for _, id := range []string{"ini-c.2", "ini-c.3", "ini-c.4"} {
+				r.beads = append(r.beads, bdBead{ID: id, Status: "in_progress", Assignee: "p03", UpdatedAt: now.Add(-3 * time.Hour), CommentCount: 2})
+			}
+			tui := crossingTUI(t, r)
+			logs := captureLogs(t)
+			crossingPoll(tui, now)
+			if n := strings.Count(logs.String(), "comments not read"); n != 1 {
+				t.Errorf("%d lines for one read, want 1:\n%s", n, logs)
+			}
+		})
 	}
 }

@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +46,24 @@ type progressFake struct {
 	tags      string            // git ls-remote --tags output
 	runs      map[string]string // gh run view <id> status; absent is "not found"
 	comments  map[string]string // by bead id: its comments, a JSON list, instead of the fixture's
+}
+
+// listByStatus is the beads of raw that bd list with args answers: with
+// --status only those statuses, as bd does. A fake that gave them all put
+// reports in the phone's contract that no phone was sent (ini-s4uv).
+func listByStatus(raw string, args []string) (string, error) {
+	i := slices.Index(args, "--status")
+	if i < 0 {
+		return raw, nil
+	}
+	want := strings.Split(args[i+1], ",")
+	var beads []map[string]any
+	if err := json.Unmarshal([]byte(raw), &beads); err != nil {
+		return "", err
+	}
+	beads = slices.DeleteFunc(beads, func(b map[string]any) bool { return !slices.Contains(want, fmt.Sprint(b["status"])) })
+	out, err := json.Marshal(beads)
+	return string(out), err
 }
 
 // export is bd --readonly export over the fixture's comment files and
@@ -87,10 +107,14 @@ func (f *progressFake) RunInDir(dir, name string, args ...string) (string, error
 		if f.bdErr != nil {
 			return "", f.bdErr
 		}
-		if f.list != "" {
-			return f.list, nil
+		raw := f.list
+		if raw == "" {
+			var err error
+			if raw, err = readFixture(data, "list.json"); err != nil {
+				return "", err
+			}
 		}
-		return readFixture(data, "list.json")
+		return listByStatus(raw, args)
 	case name == "bd" && strings.Join(args, " ") == "--readonly export":
 		return f.export(data)
 	case name == "gh" && len(args) > 1 && args[0] == "run" && args[1] == "view":
