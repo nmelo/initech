@@ -91,7 +91,7 @@ func (p *Pane) holdAgentMessage(m QueuedMessage, f agentFrame, reason string) Se
 		if f.dialogName != "" {
 			name = " (" + f.dialogName + ")"
 		}
-		return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("held: %s is at a dialog%s, nothing typed; it goes in when that closes, %d ahead (receipt %s)", p.name, name, ahead, m.Receipt)}
+		return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("held: %s is at a dialog%s, nothing typed; it goes in when that closes, and after %d minutes it is given up and reported, %d ahead (receipt %s)", p.name, name, int(heldMessageDeadline.Minutes()), ahead, m.Receipt)}
 	}
 	return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("held for %s: %s, %d ahead (receipt %s)", p.name, reason, ahead, m.Receipt)}
 }
