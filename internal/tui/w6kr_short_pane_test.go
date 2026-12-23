@@ -151,7 +151,9 @@ func TestShortPaneW6kr_ARestartCarriesTheMessageToTheNewPane(t *testing.T) {
 		t.Fatal("our own cropped draft in the new box ended the message")
 	}
 	paintRows(t, np, e1Delivered)
-	lookAtBox(np, 2)
+	lookAtBox(np, 1)
+	ageBox(np, boxEnterGap) // a kept draft can still come for ten seconds
+	lookAtBox(np, 1)
 	toldFailed(t, npEvents, "may or may not have arrived")
 }
 

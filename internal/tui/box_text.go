@@ -431,7 +431,7 @@ func (p *Pane) tendBoxTextLocked() {
 			return
 		}
 		b.count(&b.emptyReads, now)
-		if b.emptyReads < 2 || !b.seen && !b.left && !b.above {
+		if b.emptyReads < 2 || !b.seen && !b.left {
 			break // never seen: it may still be drawn, for the whole wait
 		}
 		v := p.boxGoneVerdict(b)
@@ -497,6 +497,8 @@ func (p *Pane) giveUpBoxText(b *boxText) {
 		leave(fmt.Sprintf("%s is not reading its input; your text may show in its box when it does; peek before you send it again", p.name))
 	case blocked:
 		leave(fmt.Sprintf("%s is at a dialog over your text; peek before you send it again", p.name))
+	case f.box && f.draft == "" && b.above: // it, or an older one with the same words
+		p.endBoxText(b, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Arrived)})
 	case f.box && f.draft == "":
 		p.endBoxText(b, SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text never showed in %s's box; send it again", p.name)})
 	default:

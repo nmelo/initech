@@ -54,7 +54,7 @@ func ageBox(p *Pane, d time.Duration) {
 	p.sendMu.Lock()
 	defer p.sendMu.Unlock()
 	b := p.boxText
-	for _, at := range []*time.Time{&b.waitSince, &b.lastEnter, &b.dialogFrom, &b.passed} {
+	for _, at := range []*time.Time{&b.waitSince, &b.lastEnter, &b.dialogFrom, &b.passed, &b.gone, &b.boxAt} {
 		if !at.IsZero() {
 			*at = at.Add(-d)
 		}

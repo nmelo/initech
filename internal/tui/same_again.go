@@ -136,7 +136,8 @@ func (p *Pane) putBack(m QueuedMessage) {
 	p.heldChanged()
 }
 
-// joinTyped answers a resend of from's newest message once that was typed: it
+// joinTyped answers a resend of from's newest message, or of one that was left
+// in the box, once that was typed: it
 // stands in the box, was left there, or ended without from knowing. It may
 // type nothing and press one Enter, the sender's own.
 func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
@@ -147,7 +148,7 @@ func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
 	mail.mu.Lock()
 	m := mail.by[o.From]
 	mail.mu.Unlock()
-	if m == nil || m.Text != text {
+	if (m == nil || m.Text != text) && !p.boxStands.Load() {
 		return SendVerdict{}, false
 	}
 	// Another send can hold the lock for its whole look at the box. If it is
@@ -166,10 +167,16 @@ func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
 	mail.mu.Lock()
 	m = mail.by[o.From] // it can be another one by now
 	mail.mu.Unlock()
+	b := p.boxText
+	// He was told that this text was not submitted. Its words again mean it,
+	// also after another message of his: typed anew, both would go in.
+	if b != nil && b.left && b.msg.From == o.From && b.msg.Text == text {
+		m = b.msg.Message
+	}
 	if m == nil || m.Text != text {
 		return SendVerdict{}, false
 	}
-	if b := p.boxText; b != nil && b.msg.Message == m {
+	if b != nil && b.msg.Message == m {
 		switch {
 		case !b.left:
 			return p.heldBoxVerdict(b), true

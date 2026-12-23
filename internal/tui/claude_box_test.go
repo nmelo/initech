@@ -109,17 +109,21 @@ func TestClaudeBox_MailBehindATextKeepsItsOrder(t *testing.T) {
 		s.send(boxNote)
 		s.send("Then feed the hens")
 		s.set(func() { s.late = 0 })
-		for s.got(boxNote) == 0 {
-			s.ticks(time.Second)
+		drains := func(off bool) {
+			s.p.mu.Lock()
+			defer s.p.mu.Unlock()
+			s.p.modalDraining = off
 		}
-		s.p.sendMu.Lock()
-		s.p.tendBoxTextLocked()
-		time.Sleep(2 * boxTendGap)
-		s.p.tendBoxTextLocked()
-		s.p.sendMu.Unlock()
+		drains(true) // the first is gone, and the second not typed yet
+		s.ticks(20 * time.Second)
+		if s.p.boxText != nil || s.p.QueueLen() != 1 {
+			t.Fatalf("record %v, %d waiting", s.p.boxText, s.p.QueueLen())
+		}
 		if v := s.send("Last, lock the gate"); v.Outcome != DeliveryHeld {
 			t.Errorf("the third is answered %+v", v)
 		}
+		drains(false)
+		s.p.drainModalQueue()
 		s.ticks(time.Minute)
 		if got := s.sent(); got != boxNote+"|Then feed the hens|Last, lock the gate" {
 			t.Fatalf("the agent got %q", got)
@@ -364,12 +368,18 @@ func TestClaudeBox_ALockedScreenLetsNoMailPass(t *testing.T) {
 		s.startedAgo(time.Hour)
 		s.set(func() { s.ignores = 99 })
 		s.send(boxNote)
+		s.p.sendMu.Lock()
+		defer s.p.sendMu.Unlock()
+		b := s.p.boxText
 		s.p.emu.Lock()
-		for range 12 {
-			time.Sleep(time.Second)
-			s.p.tendBoxText()
-		}
+		f := b.frame(s.p)
 		s.p.emu.Unlock()
+		if f.screen != nil {
+			t.Fatal("the fixture read a locked screen")
+		}
+		for i := range 12 {
+			s.p.noteBlind(b, f, time.Now().Add(time.Duration(i+1)*time.Second))
+		}
 		if !s.p.boxWaits.Load() {
 			t.Fatal("ten seconds without a reading let the mail pass a text that stands in the box")
 		}

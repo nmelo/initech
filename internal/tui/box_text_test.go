@@ -328,7 +328,8 @@ func TestBoxText_AMessageDrawnLateGoesInOnce(t *testing.T) {
 			eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
 				s.late = late
 				v := s.send(boxNote)
-				if v.Outcome != DeliveryHeld {
+				// Claude's own wait for its echo is as long as the shortest of these.
+				if v.Outcome != DeliveryHeld && !(s.family == "claude" && late <= composerEchoWindow) {
 					t.Errorf("answer %+v; initech still means to submit it", v)
 				}
 				s.ticks(late + 30*time.Second)

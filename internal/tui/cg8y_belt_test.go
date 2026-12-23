@@ -57,10 +57,8 @@ func TestWithheldRetry_DeliversWhenOurTextIsVisibleWithoutATransition(t *testing
 	if keys := (&e1Rig{p: p, submits: submits}).keys(t); keys != "\r" {
 		t.Fatalf("keys %q for a body provably in the composer, want one Enter", keys)
 	}
-	select {
-	case ev := <-events:
-		t.Fatalf("reported %q before the text left the box", ev.Detail)
-	default:
+	if got := drainRetryEvents(events); len(got) != 0 {
+		t.Fatalf("reported %+v before the text left the box", got)
 	}
 }
 

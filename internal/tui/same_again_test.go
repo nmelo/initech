@@ -498,3 +498,19 @@ func TestSameAgain_LeftInTheBoxDoNotDisturbDecides(t *testing.T) {
 		})
 	}
 }
+
+// Left in the box, then another message of his, then the first words again:
+// still his Enter on the one that stands there, never a second copy.
+func TestSameAgain_LeftInTheBoxAndAnotherSinceIsStillHisEnter(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.ignores = 3
+		s.resend(boxNote, "eng1", true, false)
+		s.ticks(time.Minute)
+		s.resend("Then feed the hens", "eng1", true, false)
+		s.resend(boxNote, "eng1", true, false)
+		s.ticks(2 * time.Minute)
+		if s.got(boxNote) != 1 || s.got("Then feed the hens") != 1 {
+			t.Fatalf("the agent got %q", s.sent())
+		}
+	})
+}

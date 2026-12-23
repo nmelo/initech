@@ -133,6 +133,7 @@ func TestWithheldE1lp_ASeenTextThatIsGoneIsReportedAtOnce(t *testing.T) {
 // the conversation, so nobody is told to send it again.
 func TestWithheldE1lp_TwoLooksAboveThePromptReportAnExternalSubmit(t *testing.T) {
 	r := e1Withhold(t, e1Before)
+	lookAtBox(r.p, 1) // seen
 	r.show(t, e1Delivered)
 	lookAtBox(r.p, 1)
 	if !r.pending() {
@@ -173,6 +174,7 @@ func TestWithheldE1lp_TheQueuedLineReportsAnExternalSubmit(t *testing.T) {
 	paintRows(t, p, []string{strings.Repeat("─", 40), "❯ " + e1Body, strings.Repeat("─", 40)})
 	withholdSubmit(p, newPendingSubmit(e1Body, "bracketed", ""), "", "")
 	nextSubmitReport(events)
+	lookAtBox(p, 1) // seen
 	paintRows(t, p, rows)
 	lookAtBox(p, 2)
 	toldFailed(t, events, "may or may not have arrived")
@@ -233,4 +235,18 @@ func TestWithheldE1lp_NothingToReadReportsNoSubmitAtTheBound(t *testing.T) {
 	r.pastDeadline()
 	lookAtBox(r.p, 1)
 	toldFailed(t, r.events, "not submitted")
+}
+
+// The words above an empty box can be an older message. While ours was never
+// seen that ends nothing, and at the end nobody is asked for a second copy.
+func TestWithheldE1lp_ATurnWithTheSameWordsEndsNothingUnseen(t *testing.T) {
+	r := e1Withhold(t, e1Before)
+	r.show(t, e1Delivered)
+	lookAtBox(r.p, 3)
+	if !r.pending() {
+		t.Fatal("a turn with these words ended a text that was never seen")
+	}
+	r.pastDeadline()
+	lookAtBox(r.p, 1)
+	toldFailed(t, r.events, "may or may not have arrived")
 }
