@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -210,6 +211,19 @@ func TestPaneText_AskedOnlyWhileAPhoneListens(t *testing.T) {
 	done := make(chan struct{})
 	go func() { r.s.RunPaneText(ctx); close(done) }()
 	defer func() { cancel(); <-done }()
+	// questions is how many were asked since the last call, once none is still
+	// on its way: each runs on a goroutine of its own.
+	questions := func() (n int) {
+		for busy := true; busy; runtime.Gosched() {
+			r.s.texts.mu.Lock()
+			busy = r.s.texts.rig("/r/alpha").asking
+			r.s.texts.mu.Unlock()
+		}
+		for ; len(asked) > 0; n++ {
+			<-asked
+		}
+		return n
+	}
 	round := func(after time.Duration) {
 		clk.Add(after)
 		ticks <- clk.Now()
@@ -221,8 +235,8 @@ func TestPaneText_AskedOnlyWhileAPhoneListens(t *testing.T) {
 	for range 5 {
 		round(PaneTextEvery)
 	}
-	if len(asked) != 0 {
-		t.Fatalf("asked %d times with nobody on the feed", len(asked))
+	if n := questions(); n != 0 {
+		t.Fatalf("asked %d times with nobody on the feed", n)
 	}
 
 	hs := httptest.NewServer(r.s.Handler())
@@ -235,21 +249,25 @@ func TestPaneText_AskedOnlyWhileAPhoneListens(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	<-asked // at once, with no tick
-	<-waits
+	<-waits // it went round at once, with no tick
+	if n := questions(); n != 1 {
+		t.Errorf("asked %d times when a phone joined, want once", n)
+	}
 	round(PaneTextEvery / 2)
-	if len(asked) != 0 {
+	if n := questions(); n != 0 {
 		t.Error("asked again after one second")
 	}
 	round(PaneTextEvery / 2)
-	<-asked
+	if n := questions(); n != 1 {
+		t.Errorf("asked %d times after two seconds, want once", n)
+	}
 	leave()
 	hs.Close() // returns when the stream has ended
 	for range 3 {
 		round(PaneTextEvery)
 	}
-	if len(asked) != 0 {
-		t.Errorf("asked %d times after the phone left", len(asked))
+	if n := questions(); n != 0 {
+		t.Errorf("asked %d times after the phone left", n)
 	}
 }
 

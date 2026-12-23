@@ -601,7 +601,7 @@ func TestAppServePanes_ACodexSeatHasItsOwnConversation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	panes := `[{"name":"a","engine":"codex","alive":true,"session_file":"` + own + `"},
+	panes := `[{"name":"a","engine":"codex","alive":true,"session_file":"` + own + `","strip":["one"],"draft":"half a"},
 	 {"name":"b","engine":"codex","alive":true,"session_file":"` + auth + `"},
 	 {"name":"c","engine":"codex","alive":true,"session_none":true},
 	 {"name":"d","engine":"grok","alive":true,"session_file":"` + own + `"}]`
@@ -615,6 +615,10 @@ func TestAppServePanes_ACodexSeatHasItsOwnConversation(t *testing.T) {
 		if got[i].SessionFile != want || !got[i].OtherEngine || got[i].SaidNothing != (i == 2) {
 			t.Errorf("%s: %+v, want file %q", got[i].Name, got[i], want)
 		}
+	}
+	// What the poll compares for a TUI too old to say whose texts changed.
+	if a, b := got[0], got[1]; a.Strip == nil || len(*a.Strip) != 1 || a.Draft == nil || *a.Draft != "half a" || b.Strip != nil || b.Draft != nil {
+		t.Errorf("texts %v %v and %v %v, want as the list has them", a.Strip, a.Draft, b.Strip, b.Draft)
 	}
 }
 

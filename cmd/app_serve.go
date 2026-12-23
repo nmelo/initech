@@ -639,15 +639,12 @@ func (b *appBackend) PaneTexts(r appserve.Rig, mark string) (string, []appserve.
 		b.textMu.Unlock()
 		return "", nil, appserve.ErrNoPaneText
 	}
-	if !resp.OK {
-		return "", nil, fmt.Errorf("%s", resp.Error)
-	}
 	var answer struct {
 		Mark  string              `json:"mark"`
 		Panes []appserve.PaneText `json:"panes"`
 	}
 	if err := json.Unmarshal([]byte(resp.Data), &answer); err != nil {
-		return "", nil, errors.New("the TUI's answer could not be read") // without its words
+		return "", nil, errors.New("no answer that can be read") // without its words: they are his
 	}
 	return answer.Mark, answer.Panes, nil
 }

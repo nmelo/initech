@@ -106,7 +106,14 @@ func TestPaneTexts_AMarkIsItsHoldersOwn(t *testing.T) {
 			t.Errorf("%s hears of %q, want eng1", who, names(got))
 		}
 	}
-	_, other := askTexts(t, newTestTUI(testPane("eng1")), "")
+	// Another TUI that counted further than this one.
+	far := testPane("eng1")
+	tuFar := newTestTUI(far)
+	other := ""
+	for i := range 9 {
+		far.setStrip([]string{fmt.Sprint(i)})
+		_, other = askTexts(t, tuFar, other)
+	}
 	id, _, _ := strings.Cut(a, ":")
 	for _, mark := range []string{other, "", ":", id + ":", id + ":x", id} {
 		if got, _ := askTexts(t, tu, mark); names(got) != "eng1 eng2" {
@@ -185,6 +192,7 @@ func TestPaneTexts_SaysWhatTheListSays(t *testing.T) {
 	for _, c := range []struct{ name, engine, capture string }{
 		{"codex-draft", "codex", "codex-0177-standard-120-idle-draft.txt"}, {"codex-idle", "codex", "codex-0177-standard-120-idle.txt"},
 		{"codex-asks", "codex", "local-codex-0170-approval.txt"}, {"agy-draft", "agy", "local-agy-1511-draft.txt"}, {"grok-asks", "grok", "local-grok-w100h24-approve.txt"},
+		{"grok-draft", "grok", "local-grok-w100h24-five.txt"},
 	} {
 		p := textPane(t, c.name, c.engine, strings.TrimSuffix(c.capture, ".txt"))
 		p.setStrip([]string{"for " + c.name})
