@@ -10,13 +10,17 @@ import (
 // titledBox is Claude's input box with a long session title, in the shapes
 // measured on Claude Code 2.1.357. The title is made up.
 func titledBox(cols int, title, input string) string {
+	cut := func(row string) string { // the footer too ends at the pane's edge
+		r := []rune(row)
+		return string(r[:min(cols, len(r))])
+	}
 	var top string
 	if n := len([]rune(title)); n+3 < cols {
 		top = strings.Repeat("─", cols-n-3) + " " + title + " ─"
 	} else { // cut, so that the line is as wide as the lower border
 		top = " " + string([]rune(title)[:cols-4]) + "… ─"
 	}
-	return strings.Join([]string{top, "❯\u00a0" + input, strings.Repeat("─", cols), "  Model │ 5% │ 40%", "  ⏵⏵ auto mode on (shift+tab to cycle)"}, "\n")
+	return strings.Join([]string{top, "❯\u00a0" + input, strings.Repeat("─", cols), "  Model │ 5% │ 40%", cut("  ⏵⏵ auto mode on (shift+tab to cycle)")}, "\n")
 }
 
 const longTitle = "Mend the fence behind the shed and write down which boards are gone, then tell the foreman which of the three rows you would mend first, and why you think that it is so"
@@ -29,8 +33,9 @@ func TestLongTitle_TheBoxIsFoundAtEveryWidth(t *testing.T) {
 			if !ok || top != 2 || bottom != 4 {
 				t.Errorf("%d columns, input %q: top %d bottom %d found %v", cols, input, top, bottom, ok)
 			}
-			if idle := screenShowsIdleComposer(screen); idle != (input == "") {
-				t.Errorf("%d columns, input %q: idle %v", cols, input, idle)
+			// At its prompt, whatever stands in the box: no dialog is up.
+			if !screenShowsIdleComposer(screen) {
+				t.Errorf("%d columns, input %q: not at its prompt", cols, input)
 			}
 		}
 	}
