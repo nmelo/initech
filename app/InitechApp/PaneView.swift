@@ -41,6 +41,7 @@ struct PaneView: View {
     /// height is the room this screen has, which the keyboard takes from.
     @State private var height: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.scenePhase) private var phase
     /// end is the id of the conversation's true end.
     static let end = "pane-end"
     /// compact is the pane stacked over the list, where it needs a way back.
@@ -158,6 +159,8 @@ struct PaneView: View {
                 .onScrollGeometryChange(for: EndKeeper.Shape.self) { g in
                     EndKeeper.Shape(room: g.containerSize.height, content: g.contentSize.height, offset: g.contentOffset.y + g.contentInsets.top)
                 } action: { old, now in
+                    // A view on its way off the screen has no room: that says nothing of where he is.
+                    guard now.room > 0, now.content > 0 else { return }
                     frames.room = now.room
                     let pull = keeper.changed(from: old, to: now)
                     if pull, !going { proxy.scrollTo(Self.end, anchor: .bottom) }
@@ -255,7 +258,8 @@ extension PaneView {
     /// keepPlace remembers where he reads: the first message on screen and where
     /// it stands. At the end it remembers nothing: a pane opens at its end.
     func keepPlace() {
-        guard returning == nil, held == nil, model.loaded, place.pane == model.ref else { return }
+        // Once the app is not in front, what the view does as it goes is not his reading.
+        guard phase == .active, returning == nil, held == nil, model.loaded, place.pane == model.ref else { return }
         guard !keeper.atEnd else { place.reading = nil; return }
         guard let top = frames.of.filter({ $0.value.maxY > 0 }).min(by: { $0.value.minY < $1.value.minY }) else { return }
         place.reading = Reading(id: top.key, y: top.value.minY)
@@ -281,9 +285,13 @@ extension PaneView {
         // y is measured from the screen's edge, the scroll from under the header:
         // so each step moves by what is still missing, never to y itself.
         var y = 0.0
-        for _ in 0..<5 {
+        for _ in 0..<10 {
             try? await Task.sleep(for: .milliseconds(40))
-            guard let now = frames.of[id], abs(now.minY - was.y) > 0.5 else { return }
+            guard let now = frames.of[id] else {
+                proxy.scrollTo(id, anchor: .top) // not drawn yet: a pane just opened is still being laid out
+                continue
+            }
+            guard abs(now.minY - was.y) > 0.5 else { return }
             // The anchor is one point of the row laid on the same point of the
             // screen; it places the row's top at y when its share of the spare room is y.
             let spare = frames.room - now.height
