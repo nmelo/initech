@@ -425,12 +425,9 @@ func (p *Pane) giveUpBoxText(b *boxText) {
 
 // leaveBoxText ends every automatic Enter with the text in the box, and tells
 // the sender. The record stays: he can press the key, and if an Enter is out,
-// the agent may still take it. The receipt then says "not known", not "no".
+// the agent may still take it. So the receipt says "not known", not "no".
 func (p *Pane) leaveBoxText(b *boxText, why string) {
-	v := SendVerdict{Outcome: DeliveryNotDelivered, Reason: why}
-	if b.enters > 0 {
-		v.Outcome = DeliveryUnconfirmed
-	}
+	v := SendVerdict{Outcome: DeliveryUnconfirmed, Reason: why}
 	p.settleReceipt(b.msg, v)
 	p.tellBoxSender(b, v)
 	b.left = true

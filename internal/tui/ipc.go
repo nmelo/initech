@@ -462,12 +462,11 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 			concretePane = lp
 			clean, _ := cleanMessage(req.Text)
 			o := req.origin()
-			if wakeVerdict, joined = lp.joinWaiting(clean, &o); joined {
+			wakeVerdict, joined = lp.queueNew(clean, req.Enter, o, func(o sendOrigin) SendVerdict {
+				return lp.queueForWake(req.Text, req.Enter, o)
+			})
+			if joined {
 				return // its first copy already wakes the agent
-			}
-			wakeVerdict = lp.queueForWake(req.Text, req.Enter, o)
-			if req.Enter && o.From != "" {
-				lp.noteSent(clean, o.From, wakeVerdict)
 			}
 			if wakeVerdict.Outcome == DeliveryNotDelivered {
 				queueRefused = wakeVerdict.Reason
@@ -547,13 +546,9 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 	if lp, ok := pv.(*Pane); ok && lp.startingNow(time.Now()) {
 		clean, _ := cleanMessage(req.Text)
 		o := req.origin()
-		v, again := lp.joinWaiting(clean, &o)
-		if !again {
-			v = lp.holdWhileStarting(req.Text, req.Enter, o)
-			if req.Enter && o.From != "" {
-				lp.noteSent(clean, o.From, v)
-			}
-		}
+		v, _ := lp.queueNew(clean, req.Enter, o, func(o sendOrigin) SendVerdict {
+			return lp.holdWhileStarting(req.Text, req.Enter, o)
+		})
 		writeIPCResponse(conn, verdictIPCResponse(req.Target, v, ""))
 		return
 	}
@@ -615,7 +610,11 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 			Detail: "Message sent to " + req.Target + ": " + preview,
 		})
 	})
-	writeIPCResponse(conn, resp)
+	err := writeIPCResponse(conn, resp)
+	if lp, ok := pv.(*Pane); ok && err == nil {
+		clean, _ := cleanMessage(req.Text)
+		lp.noteAnswered(req.From, clean)
+	}
 }
 
 // CeilingDeferral is the deferred reply to a send held at the machine
@@ -2411,10 +2410,10 @@ func (t *TUI) handleIPCPeers(conn net.Conn) {
 	writeIPCResponse(conn, IPCResponse{OK: true, Data: string(data)})
 }
 
-func writeIPCResponse(conn net.Conn, resp IPCResponse) {
+func writeIPCResponse(conn net.Conn, resp IPCResponse) error {
 	data, _ := json.Marshal(resp)
-	conn.Write(data)
-	conn.Write([]byte("\n"))
+	_, err := conn.Write(append(data, '\n'))
+	return err
 }
 
 // handleIPCAttention marks a pane as waiting on the operator, from the

@@ -262,7 +262,7 @@ func runSend(cmd *cobra.Command, args []string) error {
 	if sendAfter {
 		action = "send_after"
 	}
-	_, err = deliverRequestVia(cmd.ErrOrStderr(), ipcCall, tui.IPCRequest{Action: action, Target: target, Host: host, Text: text, Enter: !sendNoEnter, Urgent: sendUrgent})
+	_, err = deliverRequestVia(cmd.ErrOrStderr(), ipcCall, withPaneKey(tui.IPCRequest{Action: action, Target: target, Host: host, Text: text, Enter: !sendNoEnter, Urgent: sendUrgent}))
 	return err
 }
 

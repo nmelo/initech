@@ -646,7 +646,7 @@ func TestBoxText_LeftBehindADialogItStaysTheSenders(t *testing.T) {
 		s.p.tendBoxText()
 		s.set(func() { s.over = goalOverlay(4, 72, 1, "Resume paused goal?", overlayPick) })
 		s.ticks(11 * time.Minute)
-		if state, why := s.end(v); state != ReceiptDropped || !strings.HasPrefix(why, "not submitted") {
+		if state, why := s.end(v); state != ReceiptUnconfirmed || !strings.HasPrefix(why, "not submitted") {
 			t.Fatalf("ended %s %q", state, why)
 		}
 		s.set(func() { s.over = nil })

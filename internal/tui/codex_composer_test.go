@@ -111,7 +111,7 @@ func TestCodexUnreadableSend(t *testing.T) {
 		for _, urgent := range []bool{false, true} {
 			go func() {
 				replies <- i35wIPC(t, func(conn net.Conn) {
-					app.handleIPCSend(conn, IPCRequest{Action: "send", Target: p.name, From: "super", Text: msg, Enter: true, Urgent: urgent})
+					app.handleIPCSend(conn, IPCRequest{Action: "send", Target: p.name, From: "super", Text: fmt.Sprint(msg, urgent), Enter: true, Urgent: urgent}) // two messages: the same words would join
 				})
 			}()
 			synctest.Wait()

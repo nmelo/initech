@@ -518,10 +518,8 @@ type Pane struct {
 	heldCount       atomic.Int32
 	holdClk         holdClock
 
-	// Each sender's newest message, and the receipt whose end was told last
-	// (same_again.go). Guarded by mu.
+	// Each sender's newest message (same_again.go). Guarded by mu.
 	lastSent map[string]*sentMail
-	lastTold string
 }
 
 // Region defines a rectangular area on screen (outer bounds including border).

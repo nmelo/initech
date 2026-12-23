@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"io"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +10,13 @@ import (
 
 // resend is one more send by a sender whose process was checked, or not.
 func (s *boxSeat) resend(text, from string, checked, urgent bool) SendVerdict {
+	v := s.unheard(text, from, checked, urgent)
+	s.p.noteAnswered(from, text)
+	return v
+}
+
+// unheard is a send whose answer never reached the sender.
+func (s *boxSeat) unheard(text, from string, checked, urgent bool) SendVerdict {
 	return s.p.SendTextVerdictFrom(text, true, sendOrigin{From: from, Urgent: urgent, Verify: &senderCheck{func() bool { return checked }}})
 }
 
@@ -193,7 +202,8 @@ func TestSameAgain_WaitingMailOfOthersIsNotJoined(t *testing.T) {
 			t.Fatalf("%d waiting after two senders, want 2", n)
 		}
 		// eng1 sent something else since, which is no longer waiting.
-		s.p.noteSent("Then feed the hens", "eng1", SendVerdict{Outcome: DeliverySteered})
+		m, _, _ := s.p.beginSend("Then feed the hens", &sendOrigin{From: "eng1"})
+		s.p.endSend(m, "eng1", SendVerdict{Outcome: DeliverySteered})
 		s.resend(boxNote, "eng1", true, false)
 		if n := s.p.QueueLen(); n != 3 {
 			t.Fatalf("%d waiting after eng1's A, B, A, want 3", n)
@@ -216,6 +226,145 @@ func TestSameAgain_NoAutomaticEnterFollowsTheSenders(t *testing.T) {
 		s.ticks(2 * time.Minute)
 		if n := s.f.enters.Load(); n != 1 {
 			t.Fatalf("%d Enters, want the sender's alone", n)
+		}
+	})
+}
+
+// The entry stands before the send waits for anything. Without it the test
+// below would not fail but hang: its second send waits for a real lock.
+func TestSameAgain_IsEnteredBeforeItWaits(t *testing.T) {
+	p := &Pane{name: "eng2"}
+	m, _, joined := p.beginSend(boxNote, &sendOrigin{From: "eng1"})
+	if joined || m == nil {
+		t.Fatal("the first joined something")
+	}
+	if _, v, joined := p.beginSend(boxNote, &sendOrigin{From: "eng1"}); !joined || v.Receipt != m.receipt {
+		t.Fatalf("the same words while it is on its way: joined %v, answer %+v", joined, v)
+	}
+	if _, _, joined := p.beginSend(boxNote, &sendOrigin{From: "eng3"}); joined {
+		t.Fatal("another sender's words joined")
+	}
+	p.endSend(m, "eng1", SendVerdict{Outcome: DeliveryNotDelivered})
+	if _, _, joined := p.beginSend(boxNote, &sendOrigin{From: "eng1"}); joined {
+		t.Fatal("joined one that had ended")
+	}
+}
+
+// The first send still waits, for the operator to pause or for its own second
+// in the box, when its sender gives up on it and sends the same words again.
+func TestSameAgain_JoinsASendStillOnItsWay(t *testing.T) {
+	for name, wait := range map[string]time.Duration{"the operator types": time.Second, "its own second in the box": 300 * time.Millisecond, "the same instant": 0} {
+		for _, checked := range []bool{true, false} {
+			t.Run(name, func(t *testing.T) {
+				eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+					if wait == time.Second {
+						withTypingHold(t, 4*time.Second, 30*time.Second)
+						s.p.noteTyping()
+					} else {
+						s.late = 700 * time.Millisecond
+					}
+					answers := make(chan SendVerdict, 2)
+					go func() { answers <- s.unheard(boxNote, "eng1", checked, false) }()
+					if wait > 0 {
+						time.Sleep(wait)
+					}
+					go func() { answers <- s.unheard(boxNote, "eng1", checked, false) }()
+					a, b := <-answers, <-answers
+					s.ticks(time.Minute)
+					if s.got(boxNote) != 1 {
+						t.Fatalf("the agent has it %d times; answers %+v, %+v", s.got(boxNote), a, b)
+					}
+					if a.Outcome != DeliveryHeld || !strings.Contains(a.Reason, "on its way") {
+						t.Fatalf("the one that joined is answered %+v", a)
+					}
+					// It was promised the end, and its receipt knows it.
+					_, id := SplitReceipt(a.Reason)
+					if got := s.told(); len(got) != 1 || !strings.Contains(got[0].ToSender, "went in at") || s.p.book().state("", id).State != ReceiptTyped {
+						t.Fatalf("told %+v, receipt %+v", got, s.p.book().state("", id))
+					}
+				})
+			})
+		}
+	}
+}
+
+// "Delivered", said into a closed connection, was told to nobody.
+func TestSameAgain_AnAnswerThatNeverArrivedIsNotTold(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		if v := s.unheard(boxNote, "eng1", true, false); v.Outcome != DeliveryDelivered {
+			t.Fatalf("first answer %+v", v)
+		}
+		v := s.resend(boxNote, "eng1", true, false)
+		if !strings.Contains(v.Reason, "already submitted at ") || s.got(boxNote) != 1 {
+			t.Fatalf("answer %+v, the agent has it %d times", v, s.got(boxNote))
+		}
+	})
+}
+
+// The same over the socket: only a written answer counts.
+func TestSameAgain_TheSocketDecidesWhetherHeWasTold(t *testing.T) {
+	for _, gone := range []bool{true, false} {
+		sendBubble(t, func(t *testing.T) {
+			s := newBoxSeat(t, "codex")
+			app := &TUI{panes: []PaneView{s.p}, keystrokeIdentify: keyCaller("eng1")}
+			req := IPCRequest{Action: "send", Target: s.p.name, Text: boxNote, Enter: true, From: "eng1"}
+			here, there := net.Pipe()
+			if gone {
+				there.Close()
+			} else {
+				go io.Copy(io.Discard, there)
+			}
+			app.handleIPCSend(here, req)
+			here.Close()
+			i35wIPC(t, func(c net.Conn) { app.handleIPCSend(c, req) })
+			if want := map[bool]int{true: 1, false: 2}[gone]; s.got(boxNote) != want {
+				t.Errorf("sender gone %v: the agent has it %d times, want %d", gone, s.got(boxNote), want)
+			}
+		})
+	}
+}
+
+// An urgent resend that is refused leaves the waiting copy where it was.
+func TestSameAgain_ARefusedUrgentResendLosesNothing(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		s := newBoxSeat(t, "codex")
+		s.set(func() { s.box = "a person's words" })
+		first := s.resend(boxNote, "eng1", true, false)
+		s.resend("Then feed the hens", "eng2", true, false)
+		s.set(func() { s.working = true })
+		if v := s.resend(boxNote, "eng1", true, true); v.Outcome != DeliveryNotDelivered {
+			t.Fatalf("the urgent one is answered %+v; this test needs a refusal", v)
+		}
+		s.set(func() { s.box, s.working = "", false })
+		s.p.drainAgentQueue()
+		s.ticks(time.Minute)
+		_, id := SplitReceipt(first.Reason)
+		if got := s.sent(); got != boxNote+"|Then feed the hens" || s.p.book().state("", id).State != ReceiptTyped {
+			t.Fatalf("the agent got %q, receipt %+v", got, s.p.book().state("", id))
+		}
+	})
+}
+
+// Left behind a long dialog with no Enter, then sent by his own key: the
+// receipt says so, and the same words again are not typed.
+func TestSameAgain_AfterHisOwnKeyTheReceiptIsSubmitted(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		s := newBoxSeat(t, "codex")
+		s.late = 1500 * time.Millisecond
+		v := s.resend(boxNote, operatorSender, true, false)
+		time.Sleep(time.Second)
+		s.p.tendBoxText()
+		s.set(func() { s.over = goalOverlay(4, 72, 1, "Resume paused goal?", overlayPick) })
+		s.ticks(11 * time.Minute)
+		s.set(func() { s.over, s.late = nil, 0 })
+		app := &TUI{panes: []PaneView{s.p}, keystrokeIdentify: keyCaller("owner")}
+		keyCall(t, app, IPCRequest{Target: s.p.name, Keys: []string{"enter"}})
+		s.ticks(10 * time.Second)
+		if state, _ := s.end(v); state != ReceiptTyped {
+			t.Errorf("receipt %s", state)
+		}
+		if again := s.resend(boxNote, operatorSender, true, false); !strings.Contains(again.Reason, "already submitted") || s.got(boxNote) != 1 {
+			t.Fatalf("answer %+v, the agent has it %d times", again, s.got(boxNote))
 		}
 	})
 }

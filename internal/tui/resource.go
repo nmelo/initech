@@ -452,6 +452,8 @@ type QueuedMessage struct {
 	// behind such a message: a later one is not steered past it. Not kept in
 	// the held file.
 	behindBox bool
+	// place is where in the queue an urgent resend took it from (putBack).
+	place int
 	// DND marks a message held because the pane was in do-not-disturb
 	// (ini-x432), and Released is when dnd off let it go: from then on it
 	// waits for a dialog like held mail, its deadline counted from Released.
