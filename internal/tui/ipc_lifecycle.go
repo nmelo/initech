@@ -692,7 +692,7 @@ func (t *TUI) handleIPCInterrupt(conn net.Conn, req IPCRequest) {
 		return
 	}
 	wrote, _ := pane.writeInputWait([]byte{b})
-	pane.operatorKeys.Add(1) // no text in the box gets a later Enter now
+	pane.interruptedLocked()
 	pane.sendMu.Unlock()
 	if wrote != childWritten {
 		writeIPCResponse(conn, IPCResponse{Error: fmt.Sprintf("agent %s is not reading its input", req.Target)})

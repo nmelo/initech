@@ -241,6 +241,9 @@ func (p *Pane) typeBoxText(b *boxText, text string, enter bool, before agentFram
 		if wrote == childNotReached {
 			return SendVerdict{Outcome: DeliveryDeferred, Reason: StuckInputDeferral}
 		}
+		// The rest of a stuck paste cannot be recalled: it goes in when the
+		// agent reads again, and the text then stands in the box.
+		b.typed = true
 		return p.unknownAgentSend(start)
 	}
 	b.typed = true
@@ -285,7 +288,7 @@ func (p *Pane) typeBoxText(b *boxText, text string, enter bool, before agentFram
 			if pressed == enterPressed {
 				break
 			}
-			if pressed == enterFailed {
+			if pressed == enterMaybe || pressed == enterFailed {
 				if r == grokReader && keys != p.operatorKeys.Load() {
 					return notSubmitted()
 				}
@@ -420,7 +423,8 @@ type enterResult uint8
 const (
 	enterPressed enterResult = iota
 	enterStale               // not pressed: the screen is no longer the one judged
-	enterFailed              // not pressed, or not known: a person's key, a dialog, a closed or stuck pane
+	enterMaybe               // the write is stuck in the pane: it may still be read, so it counts
+	enterFailed              // not pressed: a person's key, a dialog, a closed or stuck pane
 )
 
 // pressEnterOn presses Enter for the draft read in f, and only while f is
@@ -444,6 +448,8 @@ func (p *Pane) pressEnterOn(f agentFrame, keys uint64) enterResult {
 	switch {
 	case wrote == childWritten:
 		return enterPressed
+	case wrote == childPartial:
+		return enterMaybe
 	case wrote == childNotReached && stale && free():
 		return enterStale
 	}

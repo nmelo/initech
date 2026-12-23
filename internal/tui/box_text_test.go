@@ -29,6 +29,7 @@ type boxSeat struct {
 	working bool          // a Grok turn runs
 	over    []string      // a Codex question over the box
 	inFold  string        // what the label stands for
+	read    int           // how much of the input take has used
 }
 
 func newBoxSeat(t *testing.T, family string) *boxSeat {
@@ -75,19 +76,35 @@ func newBoxSeat(t *testing.T, family string) *boxSeat {
 	return s
 }
 
-// take puts the last paste into the box.
+// take puts every whole paste that has arrived since the last call into the
+// box. A long text comes to agy as several.
 func (s *boxSeat) take() {
 	all, _, _ := s.f.stream()
-	i := strings.LastIndex(all, "\x1b[200~")
-	body := all[i+6:]
-	body = body[:strings.Index(body, "\x1b[201~")]
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.folds {
-		s.inFold = body
-		body = s.foldLabel(body)
+	took := false
+	for {
+		rest := all[s.read:]
+		i := strings.Index(rest, "\x1b[200~")
+		if i < 0 {
+			break
+		}
+		j := strings.Index(rest[i:], "\x1b[201~")
+		if j < 0 {
+			break
+		}
+		body := rest[i+6 : i+j]
+		s.read += i + j + 6
+		if s.folds {
+			s.inFold = body
+			body = s.foldLabel(body)
+		}
+		s.box += body
+		took = true
 	}
-	s.box += body + s.extra
+	if took {
+		s.box += s.extra
+	}
 }
 
 func (s *boxSeat) foldLabel(body string) string {
@@ -278,6 +295,11 @@ func TestBoxText_AnIgnoredEnterIsPressedAgainLater(t *testing.T) {
 }
 
 func (s *boxSeat) lastEnterGap() time.Duration {
+	at := s.enterTimes()
+	return at[len(at)-1].Sub(at[len(at)-2])
+}
+
+func (s *boxSeat) enterTimes() []time.Time {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
 	var at []time.Time
@@ -286,7 +308,7 @@ func (s *boxSeat) lastEnterGap() time.Duration {
 			at = append(at, w.at)
 		}
 	}
-	return at[len(at)-1].Sub(at[len(at)-2])
+	return at
 }
 
 func TestBoxText_ThreeEntersAreTheMost(t *testing.T) {
@@ -395,13 +417,16 @@ func TestBoxText_AnInterruptEndsIt(t *testing.T) {
 			sendBubble(t, func(t *testing.T) {
 				s := newBoxSeat(t, "codex")
 				s.late = 3 * time.Second
-				s.send(boxNote)
+				v := s.send(boxNote)
 				if !interrupt(t, s.p) {
 					t.Fatal("the interrupt was refused")
 				}
 				s.ticks(time.Minute)
 				if n := s.f.enters.Load(); n != 0 || s.p.boxText != nil {
 					t.Fatalf("%d Enters after an interrupt, record %v", n, s.p.boxText)
+				}
+				if state, why := s.end(v); state != ReceiptUnconfirmed || !strings.Contains(why, "was interrupted") {
+					t.Fatalf("ended %s %q", state, why)
 				}
 			})
 		})
@@ -425,10 +450,10 @@ func TestBoxText_OneLookDecidesNothing(t *testing.T) {
 		}
 		s.set(func() { s.box = boxNote })
 		s.p.tendBoxText()
+		s.p.tendBoxText() // the same instant is the same look
 		if n := s.f.enters.Load(); n != 0 {
 			t.Fatalf("%d Enters after one look behind an empty one", n)
 		}
-		s.p.tendBoxText()
 		s.ticks(5 * time.Second)
 		if s.got(boxNote) != 1 || s.f.enters.Load() != 1 {
 			t.Fatalf("got it %d times with %d Enters", s.got(boxNote), s.f.enters.Load())
@@ -524,6 +549,225 @@ func TestBoxText_AWorkingGrokGetsNoEnter(t *testing.T) {
 		s.ticks(5 * time.Second)
 		if s.got(boxNote) != 1 {
 			t.Fatal("not submitted after the turn")
+		}
+	})
+}
+
+// end is the state and the reason the send's receipt ended with.
+func (s *boxSeat) end(v SendVerdict) (state, why string) {
+	_, id := SplitReceipt(v.Reason)
+	r := s.p.book().state("", id)
+	return r.State, r.Why
+}
+
+// "Send it again" is safe only when the box is read empty.
+func TestBoxText_ATextThatCannotBeProvenIsNotCalledMissing(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.folds, s.extra = true, " #2"
+		v := s.send(boxLong)
+		s.ticks(6 * time.Minute)
+		state, why := s.end(v)
+		if state != ReceiptDropped || strings.Contains(why, "send it again;") || strings.Contains(why, "never showed") ||
+			!strings.Contains(why, "cannot prove is yours; peek before you send it again") || s.f.enters.Load() != 0 {
+			t.Fatalf("ended %s %q with %d Enters", state, why, s.f.enters.Load())
+		}
+	})
+}
+
+func TestBoxText_AnEmptyBoxIsSafeToSendAgain(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.f.pasted = func() { s.f.shows = s.screen() }
+		v := s.send(boxNote)
+		s.ticks(6 * time.Minute)
+		if state, why := s.end(v); state != ReceiptDropped || !strings.Contains(why, "never showed") || !strings.Contains(why, "send it again") {
+			t.Fatalf("ended %s %q", state, why)
+		}
+	})
+}
+
+// An older turn with the same words scrolls into view before ours is drawn.
+func TestBoxText_AnOldTurnIsNoProofBeforeAnyEnter(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.late = 20 * time.Second
+		s.send(boxNote)
+		s.ticks(3 * time.Second)
+		s.set(func() { s.turns = []string{boxNote} })
+		s.ticks(time.Minute)
+		if s.got(boxNote) != 2 || s.f.enters.Load() != 1 {
+			t.Fatalf("the agent has it %d times, want the old one and ours; %d Enters", s.got(boxNote), s.f.enters.Load())
+		}
+	})
+}
+
+// Seen in the box, no Enter, and a dialog that outlasts the wait: it is not
+// submitted, and its sender may still press the key.
+func TestBoxText_LeftBehindADialogItStaysTheSenders(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		s := newBoxSeat(t, "codex")
+		s.late = 1500 * time.Millisecond
+		v := s.send(boxNote)
+		time.Sleep(time.Second)
+		s.p.tendBoxText()
+		s.set(func() { s.over = goalOverlay(4, 72, 1, "Resume paused goal?", overlayPick) })
+		s.ticks(11 * time.Minute)
+		if state, why := s.end(v); state != ReceiptDropped || !strings.HasPrefix(why, "not submitted") {
+			t.Fatalf("ended %s %q", state, why)
+		}
+		s.set(func() { s.over = nil })
+		s.ticks(time.Minute)
+		if s.f.enters.Load() != 0 || s.p.boxText == nil {
+			t.Fatalf("%d automatic Enters after the end, record %v", s.f.enters.Load(), s.p.boxText)
+		}
+		app := &TUI{panes: []PaneView{s.p}, keystrokeIdentify: keyCaller("owner")}
+		if r := keyCall(t, app, IPCRequest{Target: s.p.name, Keys: []string{"enter"}}); !r.OK {
+			t.Fatalf("the sender's key: %+v", r)
+		}
+		s.ticks(5 * time.Second)
+		if s.got(boxNote) != 1 {
+			t.Fatal("the sender's key did not submit it")
+		}
+	})
+}
+
+// One torn frame looked at by a send and a drain at once is one read.
+func TestBoxText_ATornFrameSeenTwiceAtOnceEndsNothing(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.ignores = 3
+		s.send(boxNote)
+		s.ticks(2 * time.Second)
+		s.set(func() { s.box = "" })
+		s.p.tendBoxText()
+		s.p.tendBoxText()
+		s.set(func() { s.box = boxNote })
+		if s.p.boxText == nil {
+			t.Fatal("one torn frame ended the record with the text in the box")
+		}
+	})
+}
+
+// An agent that stops reading takes the rest of the paste when it wakes. The
+// text then stands in the box and must still go in.
+func TestBoxText_APasteStuckInAFrozenAgentGoesInOnce(t *testing.T) {
+	for _, frozen := range []time.Duration{5 * time.Second, 7 * time.Minute} {
+		t.Run(frozen.String(), func(t *testing.T) {
+			eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+				var once sync.Once
+				s.f.stall = func(string) { once.Do(func() { time.Sleep(frozen) }) }
+				body := strings.Repeat("x", 5000) // more than the agent takes in one read
+				s.folds = s.family != "agy"       // agy gets it in pieces that show as text
+				v := s.send(body)
+				if v.Outcome != DeliveryHeld {
+					t.Errorf("answer %+v", v)
+				}
+				s.ticks(frozen + time.Minute)
+				if s.got(body) != 1 || s.f.enters.Load() != 1 {
+					t.Fatalf("got it %d times with %d Enters", s.got(body), s.f.enters.Load())
+				}
+			})
+		})
+	}
+}
+
+// An Enter whose write is stuck may still be read: it counts.
+func TestBoxText_AStuckEnterCountsAsPressed(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		var once sync.Once
+		s.f.stall = func(b string) {
+			if strings.Contains(b, "\x1b[201~") {
+				once.Do(func() { time.Sleep(4 * time.Second) })
+			}
+		}
+		s.ignores = 99
+		s.send(boxNote)
+		s.ticks(6 * time.Minute)
+		if n := s.f.enters.Load(); n != 3 {
+			t.Fatalf("%d Enters, want 3", n)
+		}
+		if gap := s.firstEnterGap(); gap < boxEnterGap {
+			t.Fatalf("the second Enter came %v after the first", gap)
+		}
+	})
+}
+
+func (s *boxSeat) firstEnterGap() time.Duration {
+	at := s.enterTimes()
+	return at[1].Sub(at[0])
+}
+
+// The wait is five minutes of an idle box: a long turn does not use it up.
+func TestBoxText_ALongTurnDoesNotEatTheWait(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		s := newBoxSeat(t, "grok")
+		s.late = 2 * time.Second
+		s.send(boxNote)
+		s.set(func() { s.working = true })
+		s.ticks(emptyBoxHoldBound + 2*time.Minute)
+		s.set(func() { s.working = false })
+		s.ticks(5 * time.Second)
+		if s.got(boxNote) != 1 {
+			t.Fatal("not submitted after a long turn")
+		}
+	})
+}
+
+// Nobody pressed a counted key and initech pressed none, so it did not go in.
+func TestBoxText_ATextGoneWithoutAnEnterIsSafeToSendAgain(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.late = 2 * time.Second
+		v := s.send(boxNote)
+		time.Sleep(3 * time.Second)
+		s.p.tendBoxText()
+		s.set(func() { s.box = "" })
+		s.ticks(5 * time.Second)
+		if state, why := s.end(v); state != ReceiptDropped || !strings.Contains(why, "without an Enter; send it again") {
+			t.Fatalf("ended %s %q", state, why)
+		}
+	})
+}
+
+// A scrolled box shows only the end of a text, on every engine.
+func TestBoxText_AScrolledTextNeedsAnEmptyBoxBefore(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		shows, body, _ := rwciScrolledScreens(t)
+		_, p, f, _ := narrowRig(t, "generic", shows, 48)
+		f.paint(shows)
+		frame := p.readAgentFrame()
+		for draft, want := range map[string]bool{"": true, "a person's words": false} {
+			b := p.newBoxText(body, agentFrame{box: true, draft: draft}, p.operatorKeys.Load())
+			if got := b.holds(p, frame); got != want {
+				t.Errorf("before %q: ours=%v, want %v", draft, got, want)
+			}
+		}
+	})
+}
+
+// The look at the end of the wait falls into a repaint.
+func TestBoxText_ATornLookAtTheEndIsNotTheLastWord(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.extra = " and mine"
+		v := s.send(boxNote)
+		s.ticks(2 * time.Second)
+		s.p.boxText.waitSince = time.Now().Add(-emptyBoxHoldBound)
+		s.set(func() { s.box = "" })
+		s.p.tendBoxText()
+		s.set(func() { s.box = boxNote + " and mine" })
+		s.ticks(2 * time.Second)
+		if state, why := s.end(v); state != ReceiptDropped || !strings.Contains(why, "cannot prove") {
+			t.Fatalf("ended %s %q", state, why)
+		}
+	})
+}
+
+// The same, with the first Enters ignored: the old turn is still up, and says
+// nothing about the new message.
+func TestBoxText_AnOldTurnDoesNotHideAnIgnoredEnter(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.set(func() { s.turns = []string{boxNote} })
+		s.ignores = 2
+		s.send(boxNote)
+		s.ticks(time.Minute)
+		if s.got(boxNote) != 2 || s.f.enters.Load() != 3 {
+			t.Fatalf("the agent has it %d times after %d Enters, want the old one and ours after 3", s.got(boxNote), s.f.enters.Load())
 		}
 	})
 }

@@ -36,6 +36,7 @@ type pkinFake struct {
 	busy    bool                         // tear every post-Enter sample while the box holds our text
 	screen  func(composer string) string // the whole screen around the box; nil draws the box alone at the top
 	key     func(b string)               // sees every write outside a paste, before the Enter handling (ini-1etm)
+	stall   func(b string)               // runs after each read is handled; while it blocks, the agent reads nothing
 	pasted  func()                       // runs when a paste ends, before the box is painted
 	mu      sync.Mutex
 	writes  []pkinWrite
@@ -61,6 +62,9 @@ func (f *pkinFake) paint(composer string) {
 }
 
 func (f *pkinFake) saw(b string) {
+	if f.stall != nil {
+		defer f.stall(b)
+	}
 	f.mu.Lock()
 	f.writes = append(f.writes, pkinWrite{time.Now(), b})
 	f.mu.Unlock()

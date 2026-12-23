@@ -1658,7 +1658,7 @@ func (d *Daemon) interruptPane(cmd ControlCmd) ControlResp {
 	if p.ptmx == nil {
 		return ControlResp{Error: fmt.Sprintf("agent %s is not running", cmd.Target)}
 	}
-	p.operatorKeys.Add(1) // no text in the box gets a later Enter now
+	p.interruptedLocked()
 	if wrote, err := p.writeInputWait([]byte{b}); err != nil {
 		return ControlResp{Error: fmt.Sprintf("interrupt %s: %v", cmd.Target, err)}
 	} else if wrote != childWritten {

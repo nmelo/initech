@@ -41,12 +41,14 @@ type boxText struct {
 	seen      bool // the box held exactly our text at some read
 	enters    int
 	lastEnter time.Time
-	left      bool // given up with the text in the box: only a key by hand from here
+	left      bool // given up while the text may stand in the box: only a key by hand from here
 
-	oursReads  int // reads in a row that showed exactly our text
-	emptyReads int // reads in a row that showed an empty box
+	oursReads  int       // reads in a row that showed exactly our text
+	emptyReads int       // reads in a row that showed an empty box
+	countedAt  time.Time // the last read that counted for either
 	waitSince  time.Time
 	dialogFrom time.Time
+	stuck      bool // the pane was not reading at the last look
 }
 
 // codexFoldedDraft is the label Codex 0.177.3 shows for a paste above 1,000
@@ -87,7 +89,7 @@ func (b *boxText) holds(p *Pane, f agentFrame) bool {
 		return ours && emptyBefore && !b.split && f.draftHidden == 0 && len(f.visibleRows) == 1
 	}
 	// A scrolled box shows only the end of a text.
-	if (f.codexScrolled || r == grokReader && f.draftHidden > 0) &&
+	if (f.codexScrolled || f.draftHidden > 0) &&
 		(!emptyBefore || utf8.RuneCountInString(strings.Join(f.draftRows, "")) < 12) {
 		return false
 	}
@@ -122,6 +124,16 @@ func (b *boxText) holdsExactly(p *Pane, f agentFrame) bool {
 	return r.matchesUntakenDraft(f.paddedRows, b.msg.Text) || r.matchesUntakenDraft(f.paddedRows, b.want)
 }
 
+// count adds a read to n, one of the two counters above. A send, a drain and
+// the tick can all look in the same instant: that is one read, not a row.
+func (b *boxText) count(n *int, now time.Time) {
+	if *n > 0 && now.Sub(b.countedAt) < boxTendGap {
+		return
+	}
+	*n++
+	b.countedAt = now
+}
+
 // newBoxText starts the record for the text a send is about to type.
 // The caller holds sendMu.
 func (p *Pane) newBoxText(text string, before agentFrame, keys uint64) *boxText {
@@ -142,7 +154,7 @@ func (p *Pane) newBoxText(text string, before agentFrame, keys uint64) *boxText 
 // enterBoxText presses one Enter for the record, on the frame it was proven in.
 func (p *Pane) enterBoxText(b *boxText, f agentFrame) enterResult {
 	result := p.pressEnterOn(f, b.keys)
-	if result == enterPressed {
+	if result == enterPressed || result == enterMaybe {
 		b.enters++
 		b.lastEnter = time.Now()
 		b.oursReads, b.emptyReads = 0, 0
@@ -236,12 +248,20 @@ func (p *Pane) tendBoxTextLocked() {
 		return
 	}
 	f := p.readAgentFrame()
-	if f.dialog || p.dialogLatched() {
+	if stuck := p.inputWedged(); stuck || b.stuck {
+		b.stuck = stuck
+		if b.enters > 0 {
+			b.lastEnter = now // the agent reads a stuck Enter only when it wakes
+		}
+	}
+	// A pane that does not read its input may still hold part of the paste or
+	// an Enter in its queue. It waits like a dialog.
+	if f.dialog || p.dialogLatched() || p.inputWedged() {
 		b.oursReads, b.emptyReads = 0, 0
 		if b.dialogFrom.IsZero() {
 			b.dialogFrom = now
 		}
-		if now.Sub(b.dialogFrom) >= heldMessageDeadline {
+		if !b.left && now.Sub(b.dialogFrom) >= heldMessageDeadline {
 			p.giveUpBoxText(b)
 		}
 		return
@@ -250,7 +270,11 @@ func (p *Pane) tendBoxTextLocked() {
 		b.dialogFrom, b.waitSince = time.Time{}, now
 	}
 	r := p.agentReader()
-	if !b.turnBefore && (b.proof.userTurn(r, f.transcript) || b.proof.queueIndex(r, f.queued) != -1) {
+	if f.busy {
+		b.waitSince = now // the wait is of an idle box
+	}
+	// Before any Enter a turn with these words is an older one come into view.
+	if b.enters > 0 && !b.turnBefore && (b.proof.userTurn(r, f.transcript) || b.proof.queueIndex(r, f.queued) != -1) {
 		p.endBoxText(b, SendVerdict{Outcome: DeliveryDelivered})
 		return
 	}
@@ -262,7 +286,7 @@ func (p *Pane) tendBoxTextLocked() {
 			b.oursReads = 0
 			break
 		}
-		b.oursReads++
+		b.count(&b.oursReads, now)
 		if b.oursReads < 2 {
 			break
 		}
@@ -273,14 +297,17 @@ func (p *Pane) tendBoxTextLocked() {
 		p.enterBoxText(b, f)
 	case f.box && f.draft == "":
 		b.oursReads = 0
-		b.emptyReads++
-		if b.emptyReads < 2 || !b.seen {
+		b.count(&b.emptyReads, now)
+		if b.emptyReads < 2 || !b.seen && !b.left {
 			break // never seen: it may still be drawn, for the whole wait
 		}
 		p.endBoxText(b, p.boxGoneVerdict(b))
 		return
 	default:
 		b.oursReads, b.emptyReads = 0, 0
+	}
+	if b.emptyReads == 1 {
+		return // one empty look can be a repaint: never the last word
 	}
 	if !b.left && now.Sub(b.waitSince) >= emptyBoxHoldBound {
 		p.giveUpBoxText(b)
@@ -290,32 +317,52 @@ func (p *Pane) tendBoxTextLocked() {
 // boxGoneVerdict is the end of a text that is no longer in the box. Every
 // Enter was pressed only on a frame that held exactly our text.
 func (p *Pane) boxGoneVerdict(b *boxText) SendVerdict {
+	closed := p.isClosing() || !p.IsAlive()
 	switch {
-	case p.isClosing() || !p.IsAlive():
-		if b.enters == 0 && b.seen {
-			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: %s ended with your text in its box", p.name)}
-		}
-	case b.enters > 0:
+	case b.enters == 0 && b.seen && closed:
+		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: %s ended with your text in its box", p.name)}
+	case b.enters == 0 && b.seen:
+		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text left %s's box without an Enter; send it again", p.name)}
+	case b.enters > 0 && !closed:
 		return SendVerdict{Outcome: DeliveryDelivered}
 	}
 	return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Time)}
 }
 
-// giveUpBoxText stops every automatic Enter. A text still proven in the box
-// keeps its record, so that its sender may press the key by hand.
+// giveUpBoxText stops every automatic Enter and says where the text is. While
+// it may still stand in the box as ours the record stays, so that its sender
+// can press the key by hand. "Send it again" is said only of a box that was
+// read empty: anything in it may be the text, and somebody may submit it.
 func (p *Pane) giveUpBoxText(b *boxText) {
+	leave := func(why string) {
+		p.settleReceipt(b.msg, SendVerdict{Outcome: DeliveryNotDelivered, Reason: "not submitted: " + why})
+		LogInfo("inject", "text left in the box", "pane", p.name, "receipt", b.msg.Receipt, "enters", b.enters, "reason", why)
+		b.left = true
+	}
+	f := p.readAgentFrame()
+	blocked := f.dialog || p.dialogLatched() || p.inputWedged()
 	switch {
-	case b.holdsExactly(p, p.readAgentFrame()):
-		if !b.left {
-			p.settleReceipt(b.msg, SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text is in %s's box", p.name)})
-			LogInfo("inject", "text left in the box", "pane", p.name, "receipt", b.msg.Receipt, "enters", b.enters)
-			b.left = true
-			p.boxStands.Store(true)
-		}
-	case b.enters == 0 && !b.seen:
+	case !blocked && b.holdsExactly(p, f):
+		leave(fmt.Sprintf("your text is in %s's box", p.name))
+	case b.enters > 0:
+		p.endBoxText(b, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Time)})
+	case p.inputWedged():
+		leave(fmt.Sprintf("%s is not reading its input; your text may show in its box when it does; peek before you send it again", p.name))
+	case blocked:
+		leave(fmt.Sprintf("%s is at a dialog over your text; peek before you send it again", p.name))
+	case f.box && f.draft == "":
 		p.endBoxText(b, SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text never showed in %s's box; send it again", p.name)})
 	default:
-		p.endBoxText(b, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Time)})
+		p.endBoxText(b, SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: %s's box holds text initech cannot prove is yours; peek before you send it again", p.name)})
+	}
+}
+
+// interruptedLocked records an interrupt written to the pane: what the box and
+// the agent hold is no longer what the send left. The caller holds sendMu.
+func (p *Pane) interruptedLocked() {
+	p.operatorKeys.Add(1)
+	if b := p.boxText; b != nil {
+		p.endBoxText(b, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: fmt.Sprintf("%s was interrupted after your text was typed; initech will not submit it: peek before you send it again", p.name)})
 	}
 }
 
