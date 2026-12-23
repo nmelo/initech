@@ -202,7 +202,7 @@ func TestStartingSend_ASettledPaneIsTypedAtOnceAndAStoppedOneRefused(t *testing.
 		p, _, typed := dndPane(t, "a")
 		tu := newTestTUI(p)
 		r := dndSend(t, tu, "eng1", false, "[from eng1] now")
-		if r.Delivery == DeliveryHeld || !strings.Contains(typed(), "now") || p.QueueLen() != 0 {
+		if waitsUntyped(r.Data) || !strings.Contains(typed(), "now") || p.QueueLen() != 0 {
 			t.Fatalf("settled pane: %+v typed %q", r, typed())
 		}
 		p.mu.Lock()

@@ -180,7 +180,8 @@ func TestQueueCap_AnIPCSendToAFullSuspendedAgentIsRefusedAndWakesNothing(t *test
 // bubble's clock, the reply comes before one drain gap could pass.
 func TestQueueCap_AWakingSendAnswersBeforeTheQueueIsTyped(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
-		parked := NewParkedPane(PaneConfig{Name: "eng1"}, 10, 40)
+		// Raw: a Claude that shows no box takes one message, and the rest waits.
+		parked := NewParkedPane(PaneConfig{Name: "eng1", NoBracketedPaste: true}, 10, 40)
 		fillQueue(parked, 3, 4)
 		tu := newTestTUI(parked)
 		var spawned atomic.Int32

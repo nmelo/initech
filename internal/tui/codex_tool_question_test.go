@@ -22,7 +22,7 @@ func TestCodexToolQuestion_HoldsTheMessageAndIsNamed(t *testing.T) {
 	for name, tc := range map[string]struct{ screen, want string }{
 		"below an earlier turn": {turn + codexToolRows, "at a dialog (tool approval)"},
 		"key row wrapped":       {turn + strings.Replace(codexToolRows, " | esc to cancel", " |\n  esc to cancel", 1), "at a dialog (tool approval)"},
-		"another question":      {turn + strings.Replace(codexToolRows, "MCP server to run tool", "helper to paint", 1), "at a dialog, nothing typed"},
+		"another question":      {turn + strings.Replace(codexToolRows, "MCP server to run tool", "helper to paint", 1), "at a dialog, 0 ahead, nothing typed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sendBubble(t, func(t *testing.T) {

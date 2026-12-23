@@ -118,6 +118,7 @@ func TestReceipts_WakeQueuePrintsItsReceipt(t *testing.T) {
 func TestReceipts_ADeliveredSendHasNone(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		p, _, typed := dndPane(t, "a")
+		p.noBracketedPaste = true // a Claude pane that draws no box holds it as not seen
 		tu := newTestTUI(p)
 		r := dndSend(t, tu, "eng1", false, "[from eng1] now")
 		if r.Delivery == DeliveryHeld || r.Delivery == DeliveryDeferred || strings.Contains(r.Data, "(receipt ") || !strings.Contains(typed(), "now") {

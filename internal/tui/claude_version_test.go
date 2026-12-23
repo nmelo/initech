@@ -74,6 +74,7 @@ func checkVersionsInEventLog(t *testing.T, ev AgentEvent, measured, running stri
 	s.SetSize(180, 24)
 	u := newTestTUI()
 	u.screen = s
+	ev.End = notLate // whom a failed end is told is another test (TestAgentEvent_WhoHearsOfALateEnd)
 	u.handleAgentEvent(ev)
 	if len(u.notifications) != 0 {
 		t.Errorf("delivery diagnostics queued a toast: %+v", u.notifications)

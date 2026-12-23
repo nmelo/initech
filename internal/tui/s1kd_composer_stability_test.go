@@ -182,13 +182,8 @@ func TestS1kdCensus_EverySampleTornIsCountedTorn(t *testing.T) {
 			p.emu.Write([]byte("\x1b[39;1H\x1b[2K" + s1kdRule + " " + strconv.Itoa(k)))
 		})
 		pkinSend(p, nma5Body)
-		select {
-		case ev := <-events:
-			if !strings.HasPrefix(ev.Detail, unconfirmedSubmitPrefix) {
-				t.Fatalf("reported %q, want could not confirm", ev.Detail)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("a send whose every sample tore was not reported")
+		if b := standing(p); b == nil || b.claude.unsure == "" || len(repaintReports(events)) != 0 {
+			t.Fatalf("a send whose every sample tore: record %+v", b)
 		}
 		c := s1kdCensus(t, log())
 		if c["samples_before"] == 0 || c["samples_after"] == 0 {
@@ -205,11 +200,11 @@ func TestS1kdCensus_EverySampleTornIsCountedTorn(t *testing.T) {
 func TestS1kdCensus_NoComposerIsStableAndNeverSighted(t *testing.T) {
 	nma5Window(t, 300*time.Millisecond)
 	log := s1kdLog(t)
-	p, _, events := proofPane(t)
+	p, _, _ := proofPane(t)
 	nma5Paint(p, "Loading conversation...")
 	confirmAndRetrySubmit(p, newPendingSubmit(nma5Body, "bracketed", ""))
-	if ev, got := nma5Undelivered(events, time.Second); !got || !strings.Contains(ev.Detail, "no composer visible") {
-		t.Fatalf("reported %q (got=%v), want could not confirm, no composer visible", ev.Detail, got)
+	if b := standing(p); b == nil || b.claude.unsure != "no composer visible" {
+		t.Fatalf("record %+v, want no composer visible", b)
 	}
 	c := s1kdCensus(t, log())
 	if c["samples_before"] != 0 || c["samples_after"] == 0 {

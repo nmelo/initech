@@ -165,8 +165,8 @@ func TestLabelledBox_NeverSeenNamesItsSamples(t *testing.T) {
 	ps.seenInBox, ps.census = s.wait()
 	lvxwPaint(p, cnpEmptied(t, cnpName("long", 32)))
 	v := confirmAndRetrySubmit(p, ps)
-	m := dmiNeverSeen.FindStringSubmatch(v.Reason)
-	if v.Outcome != DeliveryUnconfirmed || m == nil || m[1] == "0" || m[2] != `"lunch order: two of the usual"` || m[3] != "an empty box" {
+	m := dmiNeverSeen.FindStringSubmatch(ps.unsure)
+	if v.Outcome != DeliveryHeld || m == nil || m[1] == "0" || m[2] != `"lunch order: two of the usual"` || m[3] != "an empty box" {
 		t.Fatalf("other text in the named box answered %q (%s)", v.Outcome, v.Reason)
 	}
 }

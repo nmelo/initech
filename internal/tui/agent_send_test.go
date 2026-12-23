@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -526,10 +527,16 @@ func withdrawDuringRelease(t *testing.T, takesEnter bool, want string) {
 		// forces a withdrawal between announcing completion and any work
 		// the drain leaves until after the save.
 		empty, finish := make(chan struct{}), make(chan struct{})
+		var once sync.Once
 		p.heldHook = func(p *Pane) {
-			if len(p.heldSnapshot()) == 0 {
-				close(empty)
-				<-finish
+			p.mu.Lock()
+			released := p.heldTyping == nil && len(p.messageQueue) == 0
+			p.mu.Unlock()
+			if released {
+				once.Do(func() {
+					close(empty)
+					<-finish
+				})
 			}
 		}
 		go func() { defer close(done); p.drainAgentQueue() }()

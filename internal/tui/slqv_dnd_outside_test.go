@@ -34,7 +34,10 @@ func TestDNDOutside_AScriptsSendIsHeldAndReleasedInOrder(t *testing.T) {
 		}
 		dndSet(t, tu, "a", "off")
 		// In the bubble, dndWait's clock is the bubble's: no real time passes.
-		if !dndWait(15*time.Second, func() bool { return p.QueueLen() == 0 && strings.Contains(typed(), "main moved") }) {
+		if !dndWait(15*time.Second, func() bool {
+			p.startBoxTend() // the tick: the first was typed into a pane that shows no box
+			return p.QueueLen() == 0 && strings.Contains(typed(), "main moved")
+		}) {
 			t.Fatalf("not released: queue %d typed %q", p.QueueLen(), typed())
 		}
 		out := typed()
@@ -55,7 +58,7 @@ func TestDNDOutside_UrgentFromATerminalBreaksThroughAndIsLogged(t *testing.T) {
 		p.startDND()
 		p.SendTextVerdictFrom("[from b] waiting", true, sendOrigin{From: "b"})
 		r := dndSend(t, tu, outsideSender, true, "[operator] stop now")
-		if !r.OK || r.Delivery == DeliveryHeld || !strings.Contains(typed(), "[operator] stop now") {
+		if !r.OK || waitsUntyped(r.Data) || !strings.Contains(typed(), "[operator] stop now") {
 			t.Fatalf("reply %+v typed %q, want delivered now", r, typed())
 		}
 		const line = "urgent from outside a pane broke do-not-disturb on a"
@@ -93,7 +96,7 @@ func TestDNDOutside_TheOperatorsOwnSendStillGoesIn(t *testing.T) {
 		tu := newTestTUI(p)
 		p.startDND()
 		r := dndSend(t, tu, operatorSender, false, "[companion] look")
-		if !r.OK || r.Delivery == DeliveryHeld || !strings.Contains(typed(), "[companion] look") {
+		if !r.OK || waitsUntyped(r.Data) || !strings.Contains(typed(), "[companion] look") {
 			t.Fatalf("reply %+v typed %q, want delivered now", r, typed())
 		}
 	})
@@ -106,7 +109,7 @@ func TestDNDOutside_ToAnAgentNotInItIsDelivered(t *testing.T) {
 		p, _, typed := dndPane(t, "a")
 		tu := newTestTUI(p)
 		r := dndSend(t, tu, outsideSender, false, "[watcher] main moved")
-		if !r.OK || r.Delivery == DeliveryHeld || !strings.Contains(typed(), "[watcher] main moved") || p.QueueLen() != 0 {
+		if !r.OK || waitsUntyped(r.Data) || !strings.Contains(typed(), "[watcher] main moved") || p.QueueLen() != 0 {
 			t.Fatalf("reply %+v typed %q queue %d", r, typed(), p.QueueLen())
 		}
 	})

@@ -72,6 +72,10 @@ func dndLineIs(line, agent, ahead string) bool {
 	return strings.HasPrefix(line, "held: "+agent+" is in do-not-disturb (") && strings.HasSuffix(line, ", "+ahead+"), "+heldWords)
 }
 
+// waitsUntyped reports an answer that says the message waits and nothing was
+// typed. These panes draw no box, so one that was typed is held as not seen.
+func waitsUntyped(data string) bool { return strings.Contains(data, "nothing typed") }
+
 // dndCall runs one IPC handler on a pipe and returns its reply.
 func dndCall(t *testing.T, handle func(net.Conn)) IPCResponse {
 	t.Helper()

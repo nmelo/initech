@@ -50,7 +50,7 @@ func TestDNDBreak_TheOperatorsSendLandsNow(t *testing.T) {
 		tu := newTestTUI(p)
 		p.startDND()
 		r := dndSend(t, tu, operatorSender, false, "[operator] look now")
-		if !r.OK || r.Delivery == DeliveryHeld {
+		if !r.OK || waitsUntyped(r.Data) {
 			t.Errorf("reply %+v, want delivered, not held", r)
 		}
 		if !strings.Contains(typed(), "[operator] look now") || p.QueueLen() != 0 {
@@ -71,7 +71,7 @@ func TestDNDBreak_SuperUrgentLandsAndIsLogged(t *testing.T) {
 		p.startDND()
 		p.SendTextVerdictFrom("[from b] waiting", true, sendOrigin{From: "b"})
 		r := dndSend(t, tu, "super", true, "[from super] P0: stop")
-		if !r.OK || r.Delivery == DeliveryHeld || !strings.Contains(typed(), "[from super] P0: stop") {
+		if !r.OK || waitsUntyped(r.Data) || !strings.Contains(typed(), "[from super] P0: stop") {
 			t.Errorf("reply %+v typed %q, want delivered now", r, typed())
 		}
 		const line = "urgent from super broke do-not-disturb on a"
@@ -157,7 +157,7 @@ func TestDNDBreak_SuperUrgentWithAnEmptyBody(t *testing.T) {
 		p, _, _ := dndPane(t, "a")
 		tu := newTestTUI(p)
 		p.startDND()
-		if r := dndSend(t, tu, "super", true, ""); !r.OK || r.Delivery == DeliveryHeld {
+		if r := dndSend(t, tu, "super", true, ""); !r.OK || waitsUntyped(r.Data) {
 			t.Errorf("reply %+v", r)
 		}
 		if p.QueueLen() != 0 {
@@ -210,7 +210,7 @@ func TestDNDBreak_TheSenderTravelsWithTheSend(t *testing.T) {
 
 		p, _, typed := dndPane(t, "a")
 		p.startDND()
-		if r := servedSend(p, "[operator] remote", true, sendOrigin{From: operatorSender}); !r.OK || r.Delivery == DeliveryHeld {
+		if r := servedSend(p, "[operator] remote", true, sendOrigin{From: operatorSender}); !r.OK || waitsUntyped(r.Data) {
 			t.Errorf("served operator send %+v", r)
 		}
 		if r := servedSend(p, "[from eng1] remote", true, sendOrigin{From: "eng1", Urgent: true}); r.OK || r.Error != "only super may break do-not-disturb" {
@@ -303,7 +303,7 @@ func TestDNDBreak_EveryRelayCarriesTheSender(t *testing.T) {
 		r := dndCall(t, func(c net.Conn) {
 			d.HandleSend(c, IPCRequest{Action: "send", Target: "a", Text: "[operator] daemon", Enter: true, From: operatorSender})
 		})
-		if !r.OK || r.Delivery == DeliveryHeld {
+		if !r.OK || waitsUntyped(r.Data) {
 			t.Errorf("daemon send: %+v", r)
 		}
 
@@ -311,7 +311,7 @@ func TestDNDBreak_EveryRelayCarriesTheSender(t *testing.T) {
 		answered := make(chan ControlResp, 1)
 		d.deliverOffReader(newTargetSerializer(), p, ControlCmd{ID: "1", Action: "send", Target: "a", Text: "[operator] stream", Enter: true, From: operatorSender},
 			func(_ string, resp ControlResp) bool { answered <- resp; return true })
-		if resp := <-answered; !resp.OK || resp.Delivery == DeliveryHeld {
+		if resp := <-answered; !resp.OK || waitsUntyped(resp.Data) {
 			t.Errorf("control-stream send: %+v", resp)
 		}
 		for _, w := range []string{"[operator] forwarded", "[operator] daemon", "[operator] stream"} {

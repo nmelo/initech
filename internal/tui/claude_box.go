@@ -195,7 +195,7 @@ func (p *Pane) reportClaudeEnd(ps *pendingSubmit, ev AgentEvent) {
 		}
 	}
 	if why != "" {
-		why += "; "
+		why = "; " + why
 	}
 	probe := p.claudeVersion
 	if probe == nil {
@@ -204,7 +204,8 @@ func (p *Pane) reportClaudeEnd(ps *pendingSubmit, ev AgentEvent) {
 	// The lookup may not hold up the send lock or the maintenance tick.
 	events, quit, sink := p.eventCh, p.eventQuit, p.reportSink.Load()
 	probe.report(func(versions string) {
-		ev.Detail += " (" + why + versions + ")"
+		// First in the line: the event log cuts it at the window's edge.
+		ev.Detail = "(" + versions + why + ") " + ev.Detail
 		deliverReport(events, quit, sink, ev)
 	})
 }

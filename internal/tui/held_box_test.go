@@ -126,7 +126,7 @@ func TestHeldFile_WhatARestartMakesOfIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
-				e := heldEntry{Receipt: "R-" + s.family, Pane: s.p.name, Text: boxNote, Enter: true, Time: time.Now().Add(-3 * time.Minute), From: "eng1", State: heldStateTyping}
+				e := heldEntry{Receipt: "R-" + name + s.family, Pane: s.p.name, Text: boxNote, Enter: true, Time: time.Now().Add(-3 * time.Minute), From: "eng1", State: heldStateTyping}
 				tc.entry(&e)
 				lines := requeueHeld([]heldEntry{e}, func(string) *Pane { return s.p }, time.Now())
 				if tc.line == "" && len(lines) != 0 || tc.line != "" && (len(lines) != 1 || lines[0].to != "eng1" || !strings.Contains(lines[0].text, tc.line)) {
