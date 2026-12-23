@@ -268,9 +268,10 @@ func engineOf(pi paneInfo) string {
 
 // transcriptOf is the conversation file of pi, a pane of the rig at root on
 // this machine, "" for none. A TUI too old to name one gets the newest Claude
-// Code transcript of the agent's folder. A Codex, Grok or agy
-// seat has the conversation the TUI names, when it is one of its engine's. A seat
-// known to run another engine has no Claude transcript, whatever its folder holds or an older TUI names.
+// Code transcript of the agent's folder. A Codex, Grok or agy seat has the
+// conversation the TUI names, when it is one of its engine's. A seat known to
+// run another engine has no Claude transcript, whatever its folder holds or an
+// older TUI names.
 func transcriptOf(pi paneInfo, root string) string {
 	switch {
 	case engineOf(pi) == tui.EngineCodex && codexlog.ID(pi.SessionFile) != "",

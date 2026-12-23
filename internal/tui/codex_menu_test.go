@@ -213,6 +213,30 @@ func TestCodexMenu_ATextInTheBoxThatEndsLikeOne(t *testing.T) {
 	})
 }
 
+// A user's turn is painted like the box. Above an approval whose chosen row does
+// not start in the first column it is the lowest "› " row, and is no box: the
+// approval's key row stands, and nothing is typed or entered.
+func TestCodexMenu_AUsersTurnIsNoBoxOverAnApproval(t *testing.T) {
+	screen := func(cols int) string {
+		rows := []string{cellRow(0, cols, "", turnFill, ""), cellRow(0, cols, "", turnFill, "› Mend the fence"), cellRow(0, cols, "", turnFill, ""), "",
+			cellRow(0, cols, "", overlayFill, "  Would you like to run the following command?"), cellRow(0, cols, "", overlayFill, "  $ touch new.txt"),
+			cellRow(0, cols, "", overlayPick, "  › 1. Yes, proceed (y)"), cellRow(0, cols, "", overlayFill, "    2. No (esc)"), "",
+			"  Press enter to confirm or esc to cancel"}
+		return strings.Join(rows, "\n")
+	}
+	p := codexShowing(t, 80, screen(80))
+	if state, banner, draft, _ := codexSays(t, p); state != StateWaitingInput || banner != bannerPermission || draft != "none" {
+		t.Errorf("state %v, banner %q, draft %q", state, banner, draft)
+	}
+	sendBubble(t, func(t *testing.T) {
+		_, p, f := agentCaptureRig(t, "codex", screen(220))
+		v := p.SendTextVerdictFrom("Paint the gate", true, sendOrigin{From: "owner"})
+		if v.Outcome != DeliveryHeld || !strings.Contains(v.Reason, "("+codexApproval+")") || typedInto(f) != "" || f.enters.Load() != 0 {
+			t.Errorf("answer %+v, typed %q, %d Enters", v, typedInto(f), f.enters.Load())
+		}
+	})
+}
+
 // In a tile that shows only part of a menu, what is there of its paint counts.
 func TestCodexMenu_InALowTile(t *testing.T) {
 	menu := strings.Split(menuOf(80, 2, "Hooks need review", "enter confirm · esc skip", overlayPick, "1. Review hooks", "2. Trust all and continue", "3. Go on"), "\n")

@@ -45,7 +45,7 @@ type codexOverlayState struct {
 	kind        codexOverlay
 	unmarked    bool      // known only by the hidden cursor
 	menu        bool      // a menu stands in place of the box (readCodexPrompt)
-	box         bool      // the box is there, by its paint
+	box         bool      // the box is there, by its paint, and ends the screen
 	name        string    // "" for a question not in codexQuestions
 	hiddenSince time.Time // when an unmarked shape was first read with the cursor hidden
 }
@@ -141,8 +141,10 @@ func readCodexOverlay(e *vt.Emulator) (shape, marked bool, name string) {
 // the first is a box with a draft. MEASURED on Codex 0.177.3 at 120, 80 and 40
 // columns, the hooks question, a command approval and the folder trust: the
 // option is a block, and the rows of the menu above and under it are painted
-// otherwise. A box and a user's turn have one fill from edge to edge. Neither is
-// said where nothing is painted, or a row that would tell is off the screen.
+// otherwise. A box and a user's turn have one fill from edge to edge, so it is
+// said to be the box only when its block holds the last words of the screen:
+// then a menu's key row there is a text. Neither is said where nothing is
+// painted, or a row that would tell is off the screen.
 func readCodexPrompt(e *vt.Emulator) (menu, box bool) {
 	height := e.Height()
 	at := func(x, y int) string {
@@ -180,7 +182,17 @@ func readCodexPrompt(e *vt.Emulator) (menu, box bool) {
 	case above && under == height, below && y == 0:
 		return isDigit(at(2, y)) && at(3, y) == ".", false
 	}
-	return false, !above && !below
+	if above || below {
+		return false, false
+	}
+	for ; under < height; under++ {
+		for x := range e.Width() {
+			if at(x, under) != " " {
+				return false, false
+			}
+		}
+	}
+	return false, true
 }
 
 // overlayRows bounds the rows of a question above and below its cursor.
@@ -211,7 +223,8 @@ func blockOf(c *uv.Cell) cellBlock {
 // or the shape of one that is not settled yet.
 func (p *Pane) codexQuestionOpen() bool { return p.readAgentFrame().overlay }
 
-// codexBoxPainted reports a live input box in the last read of the screen.
+// codexBoxPainted reports that the last words of the screen, as last read, stand
+// in the live input box.
 func (p *Pane) codexBoxPainted() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()

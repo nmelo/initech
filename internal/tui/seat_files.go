@@ -1,10 +1,10 @@
 package tui
 
 // seat_files.go names the conversation file of each Codex, Grok and Antigravity
-// (agy) seat, for the app and initech last (ini-k5he). A running Codex holds its
-// conversation's file open, Grok one beside it and agy a lock with its id, so
-// the seat's own process says which it is, and no folder is searched: the folder holds every rig's conversations, and
-// beside it lies the sign-in.
+// (agy) seat, for the app and initech last (ini-k5he). A running Codex holds
+// its conversation's file open, Grok one beside it and agy a lock with its id,
+// so the seat's own process says which it is, and no folder is searched: the
+// folder holds every rig's conversations, and beside it lies the sign-in.
 //
 // One program is asked about every seat together, and its answer is kept, so
 // neither the seats nor the readers add to what it costs.
