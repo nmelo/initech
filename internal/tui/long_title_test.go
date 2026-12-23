@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+
+	"github.com/charmbracelet/x/vt"
 )
 
 // titledBox is Claude's input box with a long session title, in the shapes
@@ -98,5 +100,38 @@ func TestLongTitle_WhatIsNoBox(t *testing.T) {
 	live := append(append([]string{"⏺ It looked like this:"}, indent(box)...), box...)
 	if top, _, ok := composerFrame(live, 80); !ok || top != len(live)-len(box) {
 		t.Errorf("under a quotation: top %d, found %v", top, ok)
+	}
+}
+
+// A wide character takes two columns, and its second one reads as a space from
+// the pane's screen. Claude cuts the title by columns.
+func TestLongTitle_WithWideCharacters(t *testing.T) {
+	for name, title := range map[string]string{
+		"Japanese": strings.Repeat("日本の庭 fence ", 20),
+		"an emoji": "🙂 " + longTitle,
+	} {
+		for _, cols := range []int{51, 80} {
+			for _, input := range []string{"", "Paint it green"} {
+				cut := title
+				for displayWidth(cut) > cols-4 {
+					r := []rune(cut)
+					cut = string(r[:len(r)-1])
+				}
+				if displayWidth(cut) < cols-4 { // a wide one did not fit
+					cut += "x"
+				}
+				screen := strings.Split(titledBox(cols, longTitle, input), "\n")
+				screen[0] = " " + cut + "… ─"
+				emu := vt.NewSafeEmulator(cols, 12)
+				emu.Write([]byte("⏺ Done.\r\n\r\n" + strings.Join(screen, "\r\n")))
+				rows := emuRowsBlocking(emu)
+				if displayWidth(rows[2]) == cols {
+					t.Fatalf("%s at %d: this row does not show the second cells: %q", name, cols, rows[2])
+				}
+				if top, bottom, ok := composerFrame(rows, cols); !ok || top != 2 || bottom != 4 {
+					t.Errorf("%s at %d, input %q: top %d bottom %d found %v in %q", name, cols, input, top, bottom, ok, rows[2])
+				}
+			}
+		}
 	}
 }

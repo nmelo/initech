@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/clipperhouse/uax29/v2/graphemes"
 )
 
 // modalScanWholePane makes the modal scan cover EVERY rendered row of the pane
@@ -364,10 +366,22 @@ func isLongTitleTop(rows []string, i, bottom int) bool {
 		return false
 	}
 	lower := strings.TrimRight(rows[bottom], " ")
-	if !strings.HasPrefix(lower, "\u2500") || displayWidth(row) != utf8.RuneCountInString(lower) {
+	if !strings.HasPrefix(lower, "\u2500") || !spansColumns(row, utf8.RuneCountInString(lower)) {
 		return false
 	}
 	return slices.ContainsFunc(rows[bottom+1:], func(r string) bool { return strings.TrimSpace(r) != "" })
+}
+
+// spansColumns reports a row that is cols columns wide. A row read from a
+// pane's screen has one character cluster for every column: the second cell of
+// a wide character reads as a space (copyScreenRows). In a row that was not
+// read cell by cell a wide character stands for its two columns.
+func spansColumns(row string, cols int) bool {
+	n := 0
+	for g := graphemes.FromString(row); g.Next(); {
+		n++
+	}
+	return n == cols || displayWidth(row) == cols
 }
 
 // answerRowJustAbove reports whether the last non-blank row above row index
