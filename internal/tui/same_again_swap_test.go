@@ -1,8 +1,12 @@
 package tui
 
 import (
+	"io"
+	"net"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -126,21 +130,23 @@ func TestSwap_TheOldPanesRunningSendIsStillJoined(t *testing.T) {
 func TestSwap_WhichWakesBeginANewConversation(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		claude   bool
 		command  []string
 		codexNew bool
 		want     bool
 	}{
-		{"Claude continues", true, []string{"claude", "--continue"}, false, false},
-		{"Claude, short flag", true, []string{"claude", "-c"}, false, false},
-		{"Claude resumes a session", true, []string{"claude", "--resume", "x"}, false, false},
-		{"Claude starts anew", true, []string{"claude", "--model", "m"}, false, true},
-		{"Claude, command not known", true, nil, false, false},
-		{"Codex found its conversation", false, []string{"codex"}, false, false},
-		{"Codex found none", false, []string{"codex"}, true, true},
-		{"it cannot be told", false, []string{"grok"}, false, false},
+		{"Claude continues", []string{"claude", "--continue"}, false, false},
+		{"Claude, short flag", []string{"claude", "-c"}, false, false},
+		{"Claude, short flags in one word", []string{"/opt/bin/claude", "-cp"}, false, false},
+		{"Claude resumes a session", []string{"claude", "--resume", "x"}, false, false},
+		{"Claude resumes, in one word", []string{"claude", "--resume=x"}, false, false},
+		{"Claude starts anew", []string{"claude", "--model", "m"}, false, true},
+		{"a wrapper may add the flag", []string{"sh", "-l", "start-claude"}, false, false},
+		{"no command", nil, false, false},
+		{"Codex found its conversation", []string{"codex"}, false, false},
+		{"Codex found none", []string{"codex"}, true, true},
+		{"it cannot be told", []string{"grok"}, false, false},
 	} {
-		if got := wakesAnew(tc.claude, tc.command, tc.codexNew); got != tc.want {
+		if got := wakesAnew(tc.command, tc.codexNew); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -155,4 +161,132 @@ func TestSwap_AClearForgetsNoSendOnItsWay(t *testing.T) {
 	if v, joined := p.beginSend(newMessage(boxNote, "eng1", true)); !joined || v.Receipt != m.Receipt {
 		t.Fatalf("joined %v, answer %+v", joined, v)
 	}
+}
+
+// wentInBefore enters a message of eng1's that went in, and one of eng3's that
+// may have arrived, and says after a swap which of the two p still knows.
+func wentInBefore(p *Pane) (known func(*Pane) (wentIn, unknown bool)) {
+	in, may := newMessage(boxNote, "eng1", true), newMessage(boxNote, "eng3", true)
+	p.beginSend(in)
+	p.endSend(in, SendVerdict{Outcome: DeliveryDelivered})
+	p.beginSend(may)
+	p.endSend(may, SendVerdict{Outcome: DeliveryUnconfirmed})
+	return func(np *Pane) (bool, bool) {
+		mail := np.mailbox()
+		mail.mu.Lock()
+		defer mail.mu.Unlock()
+		return mail.by["eng1"] == in, mail.by["eng3"] == may
+	}
+}
+
+// The real restart, by command and by key, and the real start.
+func TestSwap_TheRealRestartAndStartForgetWhatWentIn(t *testing.T) {
+	for name, renew := range map[string]func(t *testing.T, tui *TUI) IPCResponse{
+		"restart": f6kgIPCRestart,
+		"start": func(t *testing.T, tui *TUI) IPCResponse {
+			tui.panes[0].(*Pane).Close()
+			return i35wIPC(t, func(c net.Conn) { tui.handleIPCStart(c, IPCRequest{Target: "eng2"}) })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			old := f6kgCatPane(t)
+			known := wentInBefore(old)
+			tui := f6kgTUI(old)
+			if resp := renew(t, tui); !resp.OK {
+				t.Fatalf("%+v", resp)
+			}
+			if in, may := known(f6kgNew(t, tui, old)); in || !may {
+				t.Fatalf("knows what went in: %v (want no), what may have arrived: %v (want yes)", in, may)
+			}
+		})
+	}
+}
+
+// A restart whose new pane cannot start leaves the old one its memory.
+func TestSwap_AFailedRestartKeepsTheMemory(t *testing.T) {
+	old := f6kgCatPane(t)
+	known := wentInBefore(old)
+	tui := f6kgTUI(old)
+	tui.paneConfigBuilder = func(string) (PaneConfig, error) {
+		return PaneConfig{Name: "eng2", Command: []string{"/bin/cat"}, Dir: filepath.Join(t.TempDir(), "gone")}, nil
+	}
+	if resp := f6kgIPCRestart(t, tui); resp.OK {
+		t.Fatal("this test needs a restart that fails")
+	}
+	if in, may := known(old); !in || !may {
+		t.Fatalf("knows what went in: %v, what may have arrived: %v, want both", in, may)
+	}
+}
+
+// The real wake: one that may continue its conversation remembers, a claude
+// that starts anew and a Codex that found none do not.
+func TestSwap_TheRealWakeForgetsOnlyForANewConversation(t *testing.T) {
+	for _, tc := range []struct {
+		name, agent string
+		command     []string
+		remembers   bool
+	}{
+		{"claude continues", "claude-code", []string{"claude", "--continue"}, true},
+		{"claude anew", "claude-code", []string{"claude"}, false},
+		{"a wrapper", "claude-code", []string{"sh"}, true},
+		{"Codex found none", "codex", []string{"codex"}, false}, // no folder to look in
+		{"Grok", "generic", []string{"grok"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				old := NewParkedPane(PaneConfig{Name: "seat", AgentType: tc.agent, Command: tc.command}, 24, 80)
+				old.startedAt = time.Now()
+				known := wentInBefore(old)
+				app := newTestTUI(old, testPane("super"))
+				app.agentEvents = make(chan AgentEvent, 16)
+				original := initechSend
+				defer func() { initechSend = original }()
+				initechSend = func(*Pane, string, sendOrigin) SendVerdict { return SendVerdict{Outcome: DeliveryDelivered} }
+				var np *Pane
+				app.paneSpawner = func(cfg PaneConfig, r, c int) (*Pane, error) {
+					np = NewParkedPane(cfg, r, c)
+					reader, w := io.Pipe()
+					go func() { _, _ = w.Write([]byte("\r\n› Ask Codex to do anything\r\n\r\n")) }()
+					np.alive, np.suspended, np.ptmx = true, false, &wakeEcho{spawnPty: &spawnPty{r: reader, w: w}, p: np}
+					return np, nil
+				}
+				if err := app.resumePane(old, "test"); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				defer np.Close()
+				if in, may := known(np); in != tc.remembers || !may {
+					t.Fatalf("knows what went in: %v (want %v), what may have arrived: %v (want yes)", in, tc.remembers, may)
+				}
+			})
+		})
+	}
+}
+
+// Mail that waited through a clear is typed after it, and is still known in
+// the box. What may have arrived is refused once, clear or not.
+func TestSwap_AClearForgetsNothingThatIsNotIn(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.set(func() { s.box = "a person's words" })
+		s.resend(boxNote, "eng1", true, false)
+		s.p.forgetWentIn()
+		s.set(func() { s.box, s.late = "", 5*time.Second })
+		s.p.drainAgentQueue()
+		s.resend(boxNote, "eng1", true, false)
+		s.ticks(time.Minute)
+		if s.got(boxNote) != 1 {
+			t.Fatalf("it waited: the agent has it %d times", s.got(boxNote))
+		}
+	})
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.late = 3 * time.Second
+		s.resend(boxNote, "eng1", true, false)
+		s.p.noteOperatorKey()
+		s.ticks(5 * time.Second)
+		s.p.forgetWentIn()
+		s.set(func() { s.late, s.box = 0, "" })
+		if v := s.resend(boxNote, "eng1", true, false); v.Outcome != DeliveryUnconfirmed || s.got(boxNote) != 0 {
+			t.Fatalf("it may have arrived: %+v", v)
+		}
+	})
 }

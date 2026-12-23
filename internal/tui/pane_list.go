@@ -23,7 +23,7 @@ func (t *TUI) replacePane(i int, np PaneView) {
 	// cannot carry it: its fate is not known.
 	if old, ok := t.panes[i].(*Pane); ok && old != np {
 		if nl, ok := np.(*Pane); ok {
-			nl.newest.Store(old.mailbox()) // the agent's memory of who sent what
+			nl.inheritMemory(old) // done before Start already where the mail moves
 		}
 		old.mu.Lock()
 		ps := old.pendingSubmit

@@ -897,6 +897,7 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 			LogError("resource", "resume failed", "agent", pane.name, "err", err)
 			return fmt.Errorf("resume %s: %w", pane.name, err)
 		}
+		np.inheritMemory(pane) // before it runs: one memory, one lock
 		if !codex {
 			break
 		}
@@ -921,7 +922,7 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 		break
 	}
 
-	fresh := wakesAnew(np.isClaudePane(), cfg.Command, codex && thread == "")
+	fresh := wakesAnew(cfg.Command, codex && thread == "")
 	// Replace the old pane in t.panes on the main goroutine.
 	var replaced bool
 	var msgs []QueuedMessage

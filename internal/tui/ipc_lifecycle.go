@@ -236,6 +236,7 @@ func (t *TUI) handleIPCStart(conn net.Conn, req IPCRequest) {
 	t.wireSuspendResume(np)
 	np.safeGo = t.safeGo
 	np.protected = old.IsProtected()
+	np.inheritMemory(old) // before Start, with the mail: one memory, one lock
 	// Replace in t.panes on main; re-verify index is still valid.
 	if !t.runOnMain(func() {
 		if oldIdx < len(t.panes) && t.panes[oldIdx] == old {
@@ -351,6 +352,7 @@ func (t *TUI) restartOffMain(old *Pane, oldIdx int, cfg PaneConfig) (int, error)
 	t.wireSuspendResume(np)
 	np.safeGo = t.safeGo
 	np.protected = old.IsProtected()
+	np.inheritMemory(old) // before Start, with the mail: one memory, one lock
 	// Carried before Start, as a spawn does: the new pane's maintenance drain
 	// delivers it by its normal path once the pane is up.
 	n := giveQueueToRestartedPane(np, carried)

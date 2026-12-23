@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -154,15 +155,29 @@ func (p *Pane) beingSent(text string, enter bool) *Message {
 	return m
 }
 
+// inheritMemory gives p, the successor of old, the agent's memory of who sent
+// what: the same object, not a copy. Call it before p runs.
+func (p *Pane) inheritMemory(old *Pane) { p.newest.Store(old.mailbox()) }
+
 // wakesAnew reports a wake that is known to begin a new conversation: Codex
-// found none to continue, or a Claude agent's own command does not ask for
-// one. Where it cannot be told (Grok, agy, a wrapper), what went in stays
-// remembered: at worst the same words are answered "already submitted" once,
-// and never delivered twice.
-func wakesAnew(claude bool, command []string, codexNew bool) bool {
-	if !claude {
-		return codexNew
+// found none to continue, or the agent's command is claude itself and carries
+// no form of the flags that continue one. Where it cannot be told (Grok, agy,
+// a wrapper, which may add the flag), what went in stays remembered: at worst
+// the same words are answered "already submitted" once, and never delivered
+// twice.
+func wakesAnew(command []string, codexNew bool) bool {
+	if codexNew {
+		return true
 	}
-	return len(command) > 0 && !containsArg(command, "--continue") && !containsArg(command, "--resume") &&
-		!containsArg(command, "-c") && !containsArg(command, "-r")
+	if len(command) == 0 || strings.TrimSuffix(filepath.Base(command[0]), ".exe") != "claude" {
+		return false
+	}
+	for _, a := range command[1:] {
+		flag, _, _ := strings.Cut(a, "=")
+		short := len(a) > 1 && a[0] == '-' && a[1] != '-'
+		if flag == "--continue" || flag == "--resume" || short && strings.ContainsAny(a[1:2], "cr") {
+			return false
+		}
+	}
+	return true
 }
