@@ -40,6 +40,7 @@ final class FixtureServer: @unchecked Sendable {
     private var _feedsPaused = false
     private var _answerDelay: TimeInterval = 0
     private var _offline = false
+    private var _pinsVersioned = false
     private var _noConversation: [String: (code: Int, error: String)] = [:] // "rig/pane" -> the service's refusal
     private var _rawGET: [String: Data] = [:] // "blockers" -> the JSON GET /v1/blockers answers
     private var _rawPages: [String: [String: Data]] = [:] // "rig/pane" -> ?before value ("" for none) -> page JSON
@@ -258,18 +259,25 @@ final class FixtureServer: @unchecked Sendable {
                        headers: headers, body: Data(body.prefix(length)))
     }
 
-    private func respond(_ c: NWConnection, _ code: Int, _ body: Data? = nil) {
-        let delay = answerDelay
-        guard delay <= 0 else {
-            queue.asyncAfter(deadline: .now() + delay) { [weak self] in self?.send(c, code, body) }
-            return
-        }
-        send(c, code, body)
+    /// pinsVersioned makes the pins carry a version, as a service from 3.7.0 on does.
+    var pinsVersioned: Bool { get { locked { _pinsVersioned } } set { locked { _pinsVersioned = newValue } } }
+    private var pinsVersion: String? {
+        pinsVersioned ? "\"" + String(pins.map { "\($0.rig)/\($0.pane)/\($0.name)/\($0.order)" }.joined(separator: ",").utf8.reduce(5381) { $0 &* 33 &+ Int($1) }) + "\"" : nil
     }
 
-    private func send(_ c: NWConnection, _ code: Int, _ body: Data?) {
+    private func respond(_ c: NWConnection, _ code: Int, _ body: Data? = nil, version: String? = nil) {
+        let delay = answerDelay
+        guard delay <= 0 else {
+            queue.asyncAfter(deadline: .now() + delay) { [weak self] in self?.send(c, code, body, version) }
+            return
+        }
+        send(c, code, body, version)
+    }
+
+    private func send(_ c: NWConnection, _ code: Int, _ body: Data?, _ version: String?) {
         var head = "HTTP/1.1 \(code) X\r\nConnection: close\r\nContent-Length: \(body?.count ?? 0)\r\n"
         if body != nil { head += "Content-Type: application/json\r\n" }
+        if let version { head += "ETag: \(version)\r\n" }
         var out = Data((head + "\r\n").utf8)
         if let body { out.append(body) }
         c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
@@ -294,11 +302,14 @@ final class FixtureServer: @unchecked Sendable {
             guard let rig = status.rigs.first(where: { $0.rig == parts[2] }) else { return json(c, ["error": "no running rig \(parts[2])"], code: 404) }
             json(c, rig)
         case ("GET", "status"): json(c, status)
-        case ("GET", "pins"): json(c, pins)
+        case ("GET", "pins"): respond(c, 200, try! JSONEncoder.service.encode(pins), version: pinsVersion)
         case ("PUT", "pins"):
             guard let p = try? JSONDecoder.service.decode([Pin].self, from: r.body) else { return respond(c, 400) }
+            if let named = r.headers["if-match"], let now = pinsVersion, named != now {
+                return json(c, ["error": "the pins changed on another device; read them again"], code: 412)
+            }
             pins = p
-            respond(c, 204)
+            respond(c, 204, version: pinsVersion)
         case ("GET", "conversation") where parts.count == 4 && locked({ _rawPages["\(parts[2])/\(parts[3])"] }) != nil:
             let byBefore = locked { _rawPages["\(parts[2])/\(parts[3])"] } ?? [:]
             guard let page = byBefore[r.query["before"] ?? ""] else { return respond(c, 400) }

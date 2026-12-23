@@ -99,6 +99,7 @@ final class BlockersModel: ObservableObject {
     /// Other transcript lines do not reload.
     func apply(_ e: FeedEvent) async {
         switch e {
+        case .paneText: break
         case .paneState, .waitingItem, .stuck, .blockers, .reset:
             await asks.run { [self] in await reload() }
         case let .transcript(_, pane, message):

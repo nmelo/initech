@@ -37,6 +37,10 @@ public protocol Service: Sendable {
     func status(rig: String) async throws -> RigStatus?
     func pins() async throws -> [Pin]
     func savePins(_ pins: [Pin]) async throws
+    /// pinList is the pins with their version; savePins(_:ifVersion:) stores a
+    /// list only if the Mac's is still at that version, else it throws status 412.
+    func pinList() async throws -> PinList
+    func savePins(_ pins: [Pin], ifVersion: String?) async throws
     func conversation(rig: String, pane: String, before: Int64?, limit: Int) async throws -> Conversation
     func send(rig: String, pane: String, text: String) async throws -> SendResult
     func key(rig: String, pane: String, key: PaneKey) async throws -> SendResult
@@ -46,6 +50,8 @@ public protocol Service: Sendable {
 }
 
 extension Service {
+    public func pinList() async throws -> PinList { PinList(pins: try await pins(), version: nil) }
+    public func savePins(_ pins: [Pin], ifVersion: String?) async throws { try await savePins(pins) }
     public func status(rig: String) async throws -> RigStatus? { try await status().rigs.first { $0.rig == rig } }
 }
 
@@ -84,7 +90,10 @@ public struct HTTPService: Service {
         return r
     }
 
-    public func call(_ r: URLRequest) async throws -> Data {
+    public func call(_ r: URLRequest) async throws -> Data { try await answer(r).data }
+
+    /// answer is call with the answer's version, its ETag, when it names one.
+    func answer(_ r: URLRequest) async throws -> (data: Data, version: String?) {
         let data: Data
         let response: URLResponse
         let check = PinCheck(fingerprint: pairing.fingerprint)
@@ -102,7 +111,7 @@ public struct HTTPService: Service {
         guard (200..<300).contains(code) else {
             throw ServiceError.status(code, ServiceError.said(in: data))
         }
-        return data
+        return (data, (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag"))
     }
 
     /// failure names why a request failed. Our own pin check ending the
@@ -148,8 +157,17 @@ public struct HTTPService: Service {
     public func status(rig: String) async throws -> RigStatus? { try await get("/v1/status/\(seg(rig))") }
     public func pins() async throws -> [Pin] { try await get("/v1/pins") }
 
-    public func savePins(_ pins: [Pin]) async throws {
-        _ = try await call(request("PUT", "/v1/pins", body: try JSONEncoder.service.encode(pins)))
+    public func pinList() async throws -> PinList {
+        let (data, version) = try await answer(request("GET", "/v1/pins"))
+        return PinList(pins: try JSONDecoder.service.decode([Pin].self, from: data), version: version)
+    }
+
+    public func savePins(_ pins: [Pin]) async throws { try await savePins(pins, ifVersion: nil) }
+
+    public func savePins(_ pins: [Pin], ifVersion: String?) async throws {
+        var r = request("PUT", "/v1/pins", body: try JSONEncoder.service.encode(pins))
+        if let ifVersion { r.setValue(ifVersion, forHTTPHeaderField: "If-Match") }
+        _ = try await call(r)
     }
 
     public func conversation(rig: String, pane: String, before: Int64?, limit: Int) async throws -> Conversation {
@@ -363,6 +381,7 @@ extension FeedEvent {
         struct PaneState: Decodable { var rig, pane: String; var from, to, banner: String? }
         struct Waiting: Decodable { var rig, pane, text: String }
         struct Stuck: Decodable { var rig, pane, reason: String }
+        struct PaneText: Decodable { var rig, pane: String; var strip: [String]?; var draft: String? }
         struct Transcript: Decodable { var rig, pane: String; var message: Message }
         switch type {
         case "pane_state":
@@ -374,6 +393,9 @@ extension FeedEvent {
         case "stuck":
             guard let e = try? d.decode(Stuck.self, from: bytes) else { return nil }
             return .stuck(rig: e.rig, pane: e.pane, reason: e.reason)
+        case "pane_text":
+            guard let e = try? d.decode(PaneText.self, from: bytes) else { return nil }
+            return .paneText(rig: e.rig, pane: e.pane, strip: e.strip, draft: e.draft)
         case "transcript":
             guard let e = try? d.decode(Transcript.self, from: bytes) else { return nil }
             return .transcript(rig: e.rig, pane: e.pane, message: e.message)

@@ -21,12 +21,32 @@ struct PaneRow: Identifiable, Equatable, Sendable {
     var strip: [String] = []
     /// draft is the text left unsent in the pane's input box, whole, when the service sends it.
     var draft: String?
+    /// textTold says the service tells the strip and the unsent text the moment they change.
+    var textTold = false
     /// engine is what its agent runs and on which model, nil when not known.
     var engine: EngineWord?
     /// gone is true when the rig is not running or no longer has this pane; a rig that could not be read says neither.
     var gone: Bool
 
     var id: PaneRef { ref }
+
+    /// Band is what shows under the pane's conversation of its own screen.
+    enum Band: Equatable { case none, screen([String]), unsent([String]) }
+
+    /// band is a dialog's screen first; then the text unsent in the pane's box.
+    /// Where the service tells that text it is shown as it stands, and an empty
+    /// box shows nothing, whatever the state says: the state is polled and comes
+    /// later. From an older service it shows while the pane is pending, whole or,
+    /// with none sent, cut from the screen; where the cut is not certain, the screen.
+    var band: Band {
+        let question = state == "waiting" || !(banner ?? "none").isEmpty && banner ?? "none" != "none"
+        if !question, let draft, textTold || state == "pending" && !draft.isEmpty {
+            return draft.isEmpty ? .none : .unsent(draft.components(separatedBy: "\n"))
+        }
+        guard atDialog, let screen, !screen.isEmpty else { return .none }
+        if question { return .screen(screen) }
+        return ScreenTail.unsent(screen).map { .unsent($0) } ?? .screen(screen)
+    }
 
     /// stateLabel is the state in the words the row shows.
     var stateLabel: String {
@@ -168,7 +188,7 @@ final class HomeModel: ObservableObject {
 
     private func row(_ ref: PaneRef, name: String, _ a: AgentStatus) -> PaneRow {
         PaneRow(ref: ref, name: name, state: a.state, banner: a.banner, contextPercent: a.contextPercent,
-                bead: a.beads?.first, screen: a.screen, strip: a.strip ?? [], draft: a.draft, engine: a.engineWord, gone: false)
+                bead: a.beads?.first, screen: a.screen, strip: a.strip ?? [], draft: a.draft, textTold: textsCome, engine: a.engineWord, gone: false)
     }
 
     // MARK: loading
@@ -251,22 +271,32 @@ final class HomeModel: ObservableObject {
             // A pane or rig the list has not seen yet is in status; so are the
             // screen lines of a pane at a dialog, which the event does not carry.
             guard let agent = show(rig, pane, to, banner) else { return .status }
-            return agent.atDialog ? .status : .nothing
+            if agent.atDialog { return .status }
+            // The open pane's context, engine and model come with status alone:
+            // its change of state is the sign to look, where its text is told.
+            return textsCome && selection == PaneRef(rig: rig, pane: pane) ? .rig(rig) : .nothing
         case let .waitingItem(rig, pane, text):
             waiting[PaneRef(rig: rig, pane: pane)] = text
             return .nothing
         case .stuck:
             return .status
+        case let .paneText(rig, pane, strip, draft):
+            textsCome = true
+            told[PaneRef(rig: rig, pane: pane)] = (strip, draft)
+            // A pane or rig the list has not seen yet is in status.
+            return show(rig, pane, strip: strip, draft: draft) ? .nothing : .status
         case .blockers:
             return .waiting
         case let .transcript(rig, pane, _):
             // The open pane's own model takes the entry. Its agent sets its list
-            // strip, and empties its input box, as it works, and the feed has no
-            // event for either: an entry of the open pane is the sign to look.
-            return selection == PaneRef(rig: rig, pane: pane) ? .rig(rig) : .nothing
+            // strip, and empties its input box, as it works. An older service has
+            // no event for either: there an entry of the open pane is the sign to look.
+            return !textsCome && selection == PaneRef(rig: rig, pane: pane) ? .rig(rig) : .nothing
         case .reset:
+            forgetTold()
             return .everything
         case .back:
+            forgetTold()
             return problem != nil || !pinsLoaded ? .everything : .nothing
         }
     }
@@ -312,6 +342,11 @@ final class HomeModel: ObservableObject {
     /// they are shown again over it.
     private var statusReads = 0
     private var heard: [(rig: String, pane: String, state: String?, banner: String?)] = []
+    /// told is each pane's strip and unsent text as this connection last told
+    /// them. A status answer can be five seconds old, so they stand over it.
+    private var told: [PaneRef: (strip: [String]?, draft: String?)] = [:]
+    /// textsCome says this service tells a pane's strip and unsent text by itself (pane_text).
+    @Published private var textsCome = false
 
     private func endStatusRead() {
         statusReads -= 1
@@ -328,6 +363,18 @@ final class HomeModel: ObservableObject {
         rigs = status.keeping(rigs)
         rigsLoaded = true
         for h in heard { _ = show(h.rig, h.pane, h.state, h.banner) }
+        for (ref, t) in told { _ = show(ref.rig, ref.pane, strip: t.strip, draft: t.draft) }
+    }
+
+    /// forgetTold is for a connection made anew: the service may be another one now, an older one too.
+    private func forgetTold() { (textsCome, told) = (false, [:]) }
+
+    /// show(strip:draft:) puts both on the pane's row; false when no such pane is listed.
+    private func show(_ rig: String, _ pane: String, strip: [String]?, draft: String?) -> Bool {
+        guard let ri = rigs.firstIndex(where: { $0.rig == rig }),
+              let ai = rigs[ri].agents.firstIndex(where: { $0.role == pane }) else { return false }
+        (rigs[ri].agents[ai].strip, rigs[ri].agents[ai].draft) = (strip, draft)
+        return true
     }
 
     /// show puts a state on its pane's row; nil when no such pane is listed.
@@ -337,7 +384,10 @@ final class HomeModel: ObservableObject {
               let ai = rigs[ri].agents.firstIndex(where: { $0.role == pane }) else { return nil }
         rigs[ri].agents[ai].state = state
         rigs[ri].agents[ai].banner = banner
-        if !rigs[ri].agents[ai].atDialog { rigs[ri].agents[ai].screen = nil; rigs[ri].agents[ai].draft = nil }
+        if !rigs[ri].agents[ai].atDialog {
+            rigs[ri].agents[ai].screen = nil
+            if !textsCome { rigs[ri].agents[ai].draft = nil }
+        }
         return rigs[ri].agents[ai]
     }
 
@@ -360,8 +410,9 @@ final class HomeModel: ObservableObject {
         var next = pins.sorted { $0.order < $1.order }
         next.move(fromOffsets: from, toOffset: to)
         let order = PinEdit.order(next)
-        pins = order.applied(to: pins)
-        if await !edit(order) { pins = before }
+        let shown = order.applied(to: pins)
+        pins = shown
+        if await !edit(order), pins == shown { pins = before }
     }
 
     /// edit changes the list the Mac holds: it is read, changed and stored, one
@@ -377,12 +428,7 @@ final class HomeModel: ObservableObject {
         let this = Task { [self] in
             _ = await earlier?.value
             do {
-                let next = change.applied(to: try await service.pins())
-                try await service.savePins(next)
-                pins = next
-                pinsLoaded = true
-                problem = nil
-                return true
+                return try await store(change)
             } catch {
                 note(error)
                 return false
@@ -392,6 +438,34 @@ final class HomeModel: ObservableObject {
         return await this.value
     }
     private var lastEdit: Task<Bool, Never>?
+
+    /// tries is how often one change is made again on a list that another device changed meanwhile.
+    private static let tries = 3
+
+    /// store makes one change on the list the Mac holds and stores it against
+    /// the version it was read at. When another device stored in between, the
+    /// Mac refuses it (412): the list is read again and the change made again on
+    /// that one. False, with the Mac's list on screen and the words said, when
+    /// it changed every time.
+    private func store(_ change: PinEdit) async throws -> Bool {
+        for _ in 0..<Self.tries {
+            let list = try await service.pinList()
+            let next = change.applied(to: list.pins)
+            do {
+                if change.changes(list.pins) { try await service.savePins(next, ifVersion: list.version) }
+            } catch ServiceError.status(412, _) {
+                continue
+            }
+            pins = next
+            pinsLoaded = true
+            problem = nil
+            return true
+        }
+        pins = try await service.pins()
+        pinsLoaded = true
+        problem = "The pins kept changing on another device. Your change was not stored."
+        return false
+    }
 
     /// note shows a failure, and logs it; a cancel (the task that asked was
     /// cancelled) is not one and shows nothing.

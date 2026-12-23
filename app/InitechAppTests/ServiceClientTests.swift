@@ -181,6 +181,42 @@ final class ServiceClientTests: XCTestCase {
         XCTAssertEqual(reconnect?.headers["last-event-id"], "1")
     }
 
+    /// The list's version comes as an ETag and goes back as If-Match; a list
+    /// that changed meanwhile is refused with the Mac's words, and stands.
+    func testPins_AreSavedAgainstTheVersionTheyWereReadAt() async throws {
+        server.pinsVersioned = true
+        server.pins = [Pin(rig: "r", pane: "a", name: "a", order: 0)]
+        let read = try await service.pinList()
+        XCTAssertNotNil(read.version)
+        let b = Pin(rig: "r", pane: "b", name: "b", order: 1)
+        try await service.savePins(read.pins + [b], ifVersion: read.version)
+        XCTAssertEqual(server.requests.last { $0.method == "PUT" }?.headers["if-match"], read.version)
+        do {
+            try await service.savePins([], ifVersion: read.version)
+            XCTFail("an old version was stored over a newer list")
+        } catch ServiceError.status(let code, let words) {
+            XCTAssertEqual(code, 412)
+            XCTAssertEqual(words, "the pins changed on another device; read them again")
+        }
+        XCTAssertEqual(server.pins.map(\.pane), ["a", "b"])
+        server.pinsVersioned = false
+        let older = try await service.pinList()
+        XCTAssertNil(older.version)
+        try await service.savePins(older.pins, ifVersion: older.version)
+        XCTAssertNil(server.requests.last { $0.method == "PUT" }?.headers["if-match"])
+    }
+
+    func testFeed_TellsAPanesStripAndUnsentText() async throws {
+        var it = service.feed().makeAsyncIterator()
+        let srv = server!
+        try await waitFor { srv.openFeeds == 1 }
+        server.emit("pane_text", ##"{"rig":"r","pane":"a","strip":["#1 x"],"draft":"half"}"##)
+        server.emit("pane_text", #"{"rig":"r","pane":"a","strip":null,"draft":null}"#)
+        let one = await it.next(), two = await it.next()
+        XCTAssertEqual(one, .paneText(rig: "r", pane: "a", strip: ["#1 x"], draft: "half"))
+        XCTAssertEqual(two, .paneText(rig: "r", pane: "a", strip: nil, draft: nil))
+    }
+
     func testFeed_SaysResetWhenTheGapIsBeyondTheReplayWindow() async throws {
         var it = service.feed().makeAsyncIterator()
         let srv = server!

@@ -28,7 +28,23 @@ final class StubMac: Service, BlockersSource, ProgressSource, @unchecked Sendabl
         return StatusReply(rigs: rigsNow)
     }
     func pins() async throws -> [Pin] { try up(); return held }
-    func savePins(_ pins: [Pin]) async throws { try up(); held = pins }
+    /// versioned is a service that names the version of the list; between runs
+    /// before each save, as another device would; lostAnswers stores and says nothing.
+    var versioned = true
+    var between: () -> Void = {}
+    var lostAnswers = 0
+    private(set) var saves: [String?] = []
+    private var version: String { held.map { "\($0.rig)/\($0.pane)=\($0.name)" }.joined(separator: ",") }
+    func pinList() async throws -> PinList { try up(); return PinList(pins: held, version: versioned ? version : nil) }
+    func savePins(_ pins: [Pin], ifVersion: String?) async throws {
+        try up()
+        between()
+        saves.append(ifVersion)
+        if let ifVersion, ifVersion != version { throw ServiceError.status(412, "the pins changed on another device; read them again") }
+        held = pins
+        if lostAnswers > 0 { lostAnswers -= 1; throw ServiceError.unreachable("the connection dropped") }
+    }
+    func savePins(_ pins: [Pin]) async throws { try await savePins(pins, ifVersion: nil) }
     func conversation(rig: String, pane: String, before: Int64?, limit: Int) async throws -> Conversation {
         try up()
         return before == nil ? pages[0] : pages[pages.firstIndex { $0.before == before }! + 1]
@@ -290,6 +306,233 @@ final class WalkModelTests: XCTestCase {
             XCTAssertEqual(home.row(for: eng1)?.engine, EngineWord(engine: "claude", model: model))
         }
         home.stopFeed()
+    }
+
+    // MARK: a pane's strip and unsent text, told by the feed
+
+    private func quiet(_ mac: StubMac) async -> (HomeModel, PaneRef) {
+        mac.held = [pin("eng1", 0), pin("eng2", 1)]
+        mac.rigsNow = [rig("rig-a", [agent("eng1", "pending"), agent("eng2")])]
+        let home = HomeModel(service: mac, wait: { _ in try await Task.sleep(for: .seconds(3600)) })
+        await home.reload()
+        let eng1 = PaneRef(rig: "rig-a", pane: "eng1")
+        home.open(eng1)
+        return (home, eng1)
+    }
+
+    /// Set, changed and cleared on a quiet pane: the event alone shows it, with no read.
+    func testAStripAndAnUnsentText_FollowTheEventAlone() async {
+        let mac = StubMac()
+        let (home, eng1) = await quiet(mac)
+        let reads = mac.statusReads
+        for (strip, draft) in [(["#1 Release?"], ""), (["#1 Release?", "#2 Order?"], "loo"), ([], "looks good"), ([], "")] {
+            await home.apply(.paneText(rig: "rig-a", pane: "eng1", strip: strip, draft: draft))
+            XCTAssertEqual(home.row(for: eng1)?.strip, strip)
+            XCTAssertEqual(home.row(for: eng1)?.draft, draft)
+        }
+        await home.apply(.paneText(rig: "rig-a", pane: "eng2", strip: ["#1 other"], draft: nil))
+        XCTAssertEqual(home.row(for: eng1)?.strip, [], "another pane's strip shows here")
+        await home.apply(.paneText(rig: "rig-a", pane: "eng1", strip: nil, draft: nil))
+        XCTAssertEqual(home.row(for: eng1)?.strip, [])
+        XCTAssertNil(home.row(for: eng1)?.draft, "not known is not empty")
+        XCTAssertEqual(mac.statusReads, reads, "the event carries it all: nothing is read")
+        home.stopFeed()
+    }
+
+    /// What he sees under the conversation. The state comes from a poll every
+    /// thirty seconds, so where the text is told it does not wait for it, neither
+    /// to come nor to go.
+    func testTheUnsentBand_ComesAndGoesWithTheText_NotWithTheLaterState() async {
+        let mac = StubMac()
+        let (home, eng1) = await quiet(mac)
+        func band() -> PaneRow.Band? { home.row(for: eng1)?.band }
+        await home.apply(.paneState(rig: "rig-a", pane: "eng1", from: "pending", to: "idle", banner: "none"))
+        XCTAssertEqual(band(), PaneRow.Band.none)
+        await home.apply(.paneText(rig: "rig-a", pane: "eng1", strip: [], draft: "looks good\nland it"))
+        XCTAssertEqual(band(), .unsent(["looks good", "land it"]), "the state has not said pending yet")
+        await home.apply(.paneState(rig: "rig-a", pane: "eng1", from: "idle", to: "running", banner: "none"))
+        XCTAssertEqual(band(), .unsent(["looks good", "land it"]), "a change of state took the text away")
+        await home.apply(.paneState(rig: "rig-a", pane: "eng1", from: "running", to: "pending", banner: "none"))
+        await home.apply(.paneText(rig: "rig-a", pane: "eng1", strip: [], draft: ""))
+        XCTAssertEqual(band(), PaneRow.Band.none, "the box is empty; the state says so only later")
+        home.stopFeed()
+    }
+
+    /// The band by what is known: at a dialog the screen; an unsent text whole,
+    /// or cut from the screen by an older service; else nothing.
+    func testTheBand_ByWhatIsKnown() {
+        let rule = String(repeating: "─", count: 40)
+        let screen = ["done", rule, "❯ half a text", rule]
+        func band(_ state: String?, _ banner: String = "none", _ draft: String? = nil, told: Bool = false, _ lines: [String]? = nil) -> PaneRow.Band {
+            PaneRow(ref: PaneRef(rig: "r", pane: "p"), name: "p", state: state, banner: banner, screen: lines, draft: draft, textTold: told, gone: false).band
+        }
+        XCTAssertEqual(band("waiting", "permission_prompt", "x", told: true, screen), .screen(screen), "a question comes first")
+        XCTAssertEqual(band("waiting", "none", nil, screen), .screen(screen))
+        XCTAssertEqual(band("pending", "none", "whole text", screen), .unsent(["whole text"]))
+        XCTAssertEqual(band("pending", "none", nil, screen), .unsent(["half a text"]), "an older service: cut from the screen")
+        XCTAssertEqual(band("pending", "none", nil, told: true, screen), .unsent(["half a text"]), "told as not known")
+        XCTAssertEqual(band("pending", "none", nil, ["no box here"]), .screen(["no box here"]), "never a wrong cut")
+        XCTAssertEqual(band("idle", "none", "left over", screen), PaneRow.Band.none, "an older service: only while it is pending")
+        XCTAssertEqual(band("idle"), PaneRow.Band.none)
+    }
+
+    /// The reads that stood in for the event stop once it is known to come, and
+    /// start again with a new connection, which may be to an older service.
+    func testTheReadsForTheStrip_StopWhereTheEventComes_AndStayWhereItDoesNot() async {
+        let mac = StubMac()
+        let (home, _) = await quiet(mac)
+        func speaks(_ id: String) async -> Int {
+            let before = mac.statusReads
+            await home.apply(.transcript(rig: "rig-a", pane: "eng1", message: said(id)))
+            return mac.statusReads - before
+        }
+        let older = await speaks("m1")
+        XCTAssertEqual(older, 1, "an older service: read as today")
+        await home.apply(.paneText(rig: "rig-a", pane: "eng2", strip: [], draft: nil))
+        let newer = await speaks("m2")
+        XCTAssertEqual(newer, 0, "the event is known to come, and it was read all the same")
+        await home.apply(.back)
+        let again = await speaks("m3")
+        XCTAssertEqual(again, 1, "a new connection may be to an older service")
+        home.stopFeed()
+    }
+
+    /// Without those reads the model still follows: the open pane's change of state is the sign to look.
+    func testTheModel_FollowsWhereTheEventComes() async {
+        let mac = StubMac()
+        let (home, eng1) = await quiet(mac)
+        await home.apply(.paneText(rig: "rig-a", pane: "eng1", strip: [], draft: ""))
+        var now = agent("eng1")
+        (now.engine, now.account) = ("claude", .init(model: "claude-haiku-5-5"))
+        mac.rigsNow = [rig("rig-a", [now, agent("eng2")])]
+        let reads = mac.statusReads
+        await home.apply(.paneState(rig: "rig-a", pane: "eng2", from: "idle", to: "running", banner: "none"))
+        XCTAssertEqual(mac.statusReads, reads, "a pane that is not open costs no read")
+        await home.apply(.paneState(rig: "rig-a", pane: "eng1", from: "pending", to: "idle", banner: "none"))
+        XCTAssertEqual(home.row(for: eng1)?.engine?.model, "haiku-5-5")
+        home.stopFeed()
+    }
+
+    /// A status answer that was on its way when the event came is older than it.
+    func testAnOlderStatusAnswer_DoesNotUndoANewerText() async {
+        let mac = StubMac()
+        let (home, eng1) = await quiet(mac)
+        mac.holdStatus = true
+        let reads = mac.statusReads
+        let read = Task { await home.apply(.stuck(rig: "rig-a", pane: "eng1", reason: "x")) }
+        await settle { mac.statusReads == reads + 1 }
+        await home.apply(.paneText(rig: "rig-a", pane: "eng1", strip: ["#1 new"], draft: "new"))
+        mac.letGo()
+        await read.value
+        XCTAssertEqual(home.row(for: eng1)?.strip, ["#1 new"])
+        XCTAssertEqual(home.row(for: eng1)?.draft, "new")
+        home.stopFeed()
+    }
+
+    /// The service keeps a status for five seconds: one read after the event can
+    /// still be from before it. What was told stands, until the connection is a new one.
+    func testAStatusFromBeforeTheEvent_ReadAfterIt_DoesNotUndoIt() async {
+        let mac = StubMac()
+        let (home, eng1) = await quiet(mac)
+        await home.apply(.paneText(rig: "rig-a", pane: "eng1", strip: ["#1 new"], draft: "new"))
+        var old = agent("eng1")
+        (old.strip, old.draft) = (["#1 old"], "old")
+        mac.rigsNow = [rig("rig-a", [old, agent("eng2")])]
+        await home.reload()
+        XCTAssertEqual(home.row(for: eng1)?.strip, ["#1 new"])
+        XCTAssertEqual(home.row(for: eng1)?.draft, "new")
+        await home.apply(.back)
+        await home.reload()
+        XCTAssertEqual(home.row(for: eng1)?.strip, ["#1 old"], "a new connection: the status is all that is known")
+        home.stopFeed()
+    }
+
+    // MARK: pins from two devices
+
+    private func twoPins(_ mac: StubMac) async -> HomeModel {
+        mac.held = [pin("eng1", 0), pin("eng2", 1)]
+        let home = HomeModel(service: mac)
+        await home.reload()
+        return home
+    }
+    private func other(_ mac: StubMac, times: Int, _ change: @escaping (Int) -> PinEdit) {
+        var n = 0
+        mac.between = { [unowned mac] in if n < times { n += 1; mac.held = change(n).applied(to: mac.held) } }
+    }
+
+    /// Another device stores between my read and my save, once or twice: both changes stand.
+    func testASaveThatMeetsAnotherDevices_IsMadeAgainOnItsList() async {
+        for times in [1, 2] {
+            let mac = StubMac()
+            let home = await twoPins(mac)
+            other(mac, times: times) { .pin(rig: "rig-b", pane: "eng\($0)") }
+            await home.pin(PaneRef(rig: "rig-a", pane: "eng9"))
+            XCTAssertEqual(mac.held.map(\.pane), ["eng1", "eng2"] + (1...times).map { "eng\($0)" } + ["eng9"], "\(times)")
+            XCTAssertEqual(home.rows.map(\.name), mac.held.map(\.name))
+            XCTAssertNil(home.problem)
+            XCTAssertEqual(mac.saves.count, times + 1)
+        }
+    }
+
+    /// Three times in a row: nothing of mine is stored, he is told, and the Mac's list shows.
+    func testAfterThreeTries_HeIsTold_AndTheMacsListShows() async {
+        for moves in [false, true] {
+            let mac = StubMac()
+            let home = await twoPins(mac)
+            other(mac, times: 99) { .pin(rig: "rig-b", pane: "eng\($0)") }
+            if moves { await home.move(from: IndexSet(integer: 0), to: 2) } else { await home.pin(PaneRef(rig: "rig-a", pane: "eng9")) }
+            XCTAssertEqual(mac.saves.count, 3)
+            XCTAssertEqual(home.problem, "The pins kept changing on another device. Your change was not stored.")
+            XCTAssertEqual(home.pins.map(\.pane), mac.held.map(\.pane), "a list that is not stored shows")
+            XCTAssertFalse(mac.held.contains { $0.pane == "eng9" })
+        }
+    }
+
+    func testTheSameChangeOnBothDevices_IsMadeOnce() async {
+        let mac = StubMac()
+        let home = await twoPins(mac)
+        other(mac, times: 1) { _ in .pin(rig: "rig-a", pane: "eng9") }
+        await home.pin(PaneRef(rig: "rig-a", pane: "eng9"))
+        XCTAssertEqual(mac.held.map(\.pane), ["eng1", "eng2", "eng9"])
+        XCTAssertEqual(mac.saves.count, 1, "it was there already: nothing to store")
+        XCTAssertNil(home.problem)
+        other(mac, times: 1) { _ in .unpin(rig: "rig-a", pane: "eng9") }
+        await home.unpin(PaneRef(rig: "rig-a", pane: "eng9"))
+        XCTAssertEqual(mac.held.map(\.pane), ["eng1", "eng2"])
+        XCTAssertNil(home.problem)
+    }
+
+    /// A rename that meets the pane's removal does not bring it back.
+    func testARenameThatMeetsARemoval_LeavesItRemoved() async {
+        let mac = StubMac()
+        let home = await twoPins(mac)
+        other(mac, times: 1) { _ in .unpin(rig: "rig-a", pane: "eng2") }
+        await home.rename(PaneRef(rig: "rig-a", pane: "eng2"), to: "Two")
+        XCTAssertEqual(mac.held.map(\.pane), ["eng1"])
+        XCTAssertEqual(home.rows.map(\.ref.pane), ["eng1"])
+    }
+
+    /// The Mac stored it and the answer was lost: doing it again does nothing.
+    func testASaveWhoseAnswerWasLost_IsNotMadeTwice() async {
+        let mac = StubMac()
+        let home = await twoPins(mac)
+        mac.lostAnswers = 1
+        await home.pin(PaneRef(rig: "rig-a", pane: "eng9"))
+        XCTAssertNotNil(home.problem, "no answer is said as that")
+        await home.pin(PaneRef(rig: "rig-a", pane: "eng9"))
+        XCTAssertEqual(mac.held.map(\.pane), ["eng1", "eng2", "eng9"])
+        XCTAssertEqual(mac.saves.count, 1)
+        XCTAssertNil(home.problem)
+    }
+
+    /// An older service names no version: saved as before, with none.
+    func testAnOlderService_IsSavedToWithoutAVersion() async {
+        let mac = StubMac()
+        mac.versioned = false
+        let home = await twoPins(mac)
+        await home.pin(PaneRef(rig: "rig-a", pane: "eng9"))
+        XCTAssertEqual(mac.saves, [nil])
+        XCTAssertEqual(mac.held.map(\.pane), ["eng1", "eng2", "eng9"])
     }
 
     /// N5: the feed has no event for the list strip, so what the agent set while

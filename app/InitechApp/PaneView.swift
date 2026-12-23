@@ -53,8 +53,8 @@ struct PaneView: View {
         #if DEBUG
         if let sample = UITestHooks.screenLines { return sample }
         #endif
-        guard let row, row.atDialog else { return nil }
-        return row.screen
+        if case .screen(let lines)? = row?.band { return lines }
+        return nil
     }
     /// sampleScreen is true when those lines are the debug sample, not the pane's own.
     var sampleScreen: Bool {
@@ -79,13 +79,11 @@ struct PaneView: View {
         return false
         #endif
     }
-    /// unsent is the text left in the pane's input box: whole when the service
-    /// sends it, else cut out of the screen's last lines, or nil when the box
-    /// cannot be found for certain.
+    /// unsent is the text left in the pane's input box (PaneRow.band).
     var unsent: [String]? {
-        guard let row, row.state == "pending", !sampleScreen || screenTail != nil else { return nil }
-        if !sampleScreen, let draft = row.draft, !draft.isEmpty { return draft.components(separatedBy: "\n") }
-        return screenTail.flatMap(ScreenTail.unsent)
+        if sampleScreen { return row?.state == "pending" ? screenTail.flatMap(ScreenTail.unsent) : nil }
+        if case .unsent(let lines)? = row?.band { return lines }
+        return nil
     }
     /// rows is the conversation as shown: each run of tool calls joined into one row.
     var rows: [ConversationRow] { ConversationRow.group(model.messages) }

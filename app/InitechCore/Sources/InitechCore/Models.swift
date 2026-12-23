@@ -77,6 +77,13 @@ public struct Pin: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// PinList is the pinned list with its version, nil from a service that names none.
+public struct PinList: Equatable, Sendable {
+    public var pins: [Pin]
+    public var version: String?
+    public init(pins: [Pin], version: String?) { (self.pins, self.version) = (pins, version) }
+}
+
 /// Conversation is one page of a pane's transcript, oldest first.
 public struct Conversation: Codable, Equatable, Sendable {
     public var session: String?
@@ -195,6 +202,9 @@ public enum FeedEvent: Equatable, Sendable {
     case paneState(rig: String, pane: String, from: String?, to: String?, banner: String?)
     case waitingItem(rig: String, pane: String, text: String)
     case stuck(rig: String, pane: String, reason: String)
+    /// paneText is a pane's list strip and the text unsent in its box, both
+    /// whole, sent when either changes; nil is not known.
+    case paneText(rig: String, pane: String, strip: [String]?, draft: String?)
     case transcript(rig: String, pane: String, message: Message)
     /// blockers says the service's blockers list changed: read it again.
     case blockers

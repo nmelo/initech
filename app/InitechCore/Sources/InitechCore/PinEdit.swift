@@ -12,6 +12,13 @@ public enum PinEdit: Sendable {
     /// list does not goes to the end; one the Mac no longer has stays gone.
     case order([Pin])
 
+    /// changes says the edit makes another list of this one. One that does not
+    /// is done already, here or on another device, and is not stored again.
+    public func changes(_ onTheMac: [Pin]) -> Bool {
+        func said(_ pins: [Pin]) -> [[String]] { pins.sorted { $0.order < $1.order }.map { [$0.rig, $0.pane, $0.name] } }
+        return said(applied(to: onTheMac)) != said(onTheMac)
+    }
+
     /// applied is the new list, numbered from 0 in its order.
     public func applied(to onTheMac: [Pin]) -> [Pin] {
         var pins = onTheMac.sorted { $0.order < $1.order }
