@@ -38,8 +38,6 @@ struct PaneView: View {
     @State private var held: Reading?
     /// hiddenMark is the unsent text he has just hidden (Place.hide), to draw again without it.
     @State private var hiddenMark: Int?
-    /// height is the room this screen has, which the keyboard takes from.
-    @State private var height: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.scenePhase) private var phase
     /// end is the id of the conversation's true end.
@@ -91,6 +89,11 @@ struct PaneView: View {
     var rows: [ConversationRow] { ConversationRow.group(model.messages) }
 
     var body: some View {
+        // The bands under the conversation take their share of the height in the
+        // same step as it changes. Given it a step later, they took all of it as
+        // the keyboard came up on an iPad on its side, and the conversation,
+        // left with nothing for a moment, came back empty.
+        GeometryReader { space in
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -215,7 +218,7 @@ struct PaneView: View {
             }
             // A pane with text left unsent shows that text alone; when it is not
             // known for certain, and at a dialog or banner, the screen as it is.
-            let room = PaneRoom(height: height)
+            let room = PaneRoom(height: space.size.height)
             if let unsent, !unsent.isEmpty {
                 if hiddenMark != unsent.hashValue, !place.hides(unsent, in: model.ref) {
                     ScreenLines(title: "unsent in its input box", lines: unsent, most: room.screen, from: .topLeading, sample: sampleScreen) {
@@ -232,7 +235,8 @@ struct PaneView: View {
                 Task { await model.send(text) }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .frame(width: space.size.width, height: space.size.height)
+        }
         .onAppear {
             draft = place.draft(for: model.ref)
             returning = place.reading

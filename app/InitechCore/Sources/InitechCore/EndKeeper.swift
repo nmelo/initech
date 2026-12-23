@@ -34,7 +34,8 @@ public struct EndKeeper: Equatable, Sendable {
         // Only a person moves the view up: a smaller content or a larger room
         // leaves the end on screen, which the line above has seen.
         if new.offset < old.offset { atEnd = false }
-        return atEnd && (new.content > old.content || new.room < old.room)
+        // After a moment with no room at all the view stands anywhere: that counts as a change too.
+        return atEnd && (new.content > old.content || new.room < old.room || old.room <= 0)
     }
 
     /// goes records that the view is on its way to the end: he asked, or sent a message.

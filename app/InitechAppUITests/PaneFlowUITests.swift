@@ -523,13 +523,32 @@ final class PaneFlowUITests: XCTestCase {
         server?.status = s
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
-        try openPaneA()
+        try openPaneA(toReopen: true)
         XCTAssertTrue(entry(120).isHittable, "control: the end does not show before the keyboard")
         let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
         field.tap()
         Thread.sleep(forTimeInterval: 2)
         XCTAssertTrue(field.isHittable, "the message line is under the keyboard")
         XCTAssertTrue(entry(120).exists && entry(120).isHittable, "the conversation is empty above the keyboard")
+        // The same while he reads higher up: the line he reads stays, and shows.
+        openOther()
+        row(paneA).tap()
+        XCTAssertTrue(entry(120).waitForExistence(timeout: 10))
+        conversation.swipeDown(velocity: .slow)
+        Thread.sleep(forTimeInterval: 1.5)
+        let before = try XCTUnwrap(topEntry(), "no entry on screen before the keyboard")
+        XCTAssertNotEqual(before.label, "entry 120 of the transcript", "control: he is still at the end")
+        field.tap()
+        Thread.sleep(forTimeInterval: 2)
+        let after = try XCTUnwrap(topEntry(), "the conversation is empty above the keyboard while he reads")
+        XCTAssertEqual(after.label, before.label, "the keyboard moved him")
+        XCTAssertEqual(after.y, before.y, accuracy: 2)
+    }
+
+    /// openOther opens the other pinned pane, which puts the keyboard away.
+    private func openOther() {
+        row(paneB).tap()
+        XCTAssertTrue(element("the other pane").waitForExistence(timeout: 15))
     }
 
     /// An unsent text in the pane's own box can be hidden, here only: nothing is

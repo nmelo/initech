@@ -26,6 +26,18 @@ final class EndKeeperTests: XCTestCase {
         XCTAssertFalse(keeper.changed(from: end, to: Shape(room: 600, content: 2000, offset: 1460)))
     }
 
+    /// As measured on an iPad on its side when the keyboard came up: the room went
+    /// to nothing and came back, and the view stood 272 points short of the end.
+    func testRoomThatWasGoneForAMoment_BringsHimBackToTheEnd() {
+        var keeper = EndKeeper()
+        let shapes = [Shape(room: 363, content: 1649, offset: 1286), Shape(room: 0, content: 1649, offset: 1286), Shape(room: 91, content: 1649, offset: 1286)]
+        XCTAssertFalse(keeper.changed(from: shapes[0], to: shapes[1]))
+        XCTAssertTrue(keeper.changed(from: shapes[1], to: shapes[2]), "the end is not on screen, and nothing takes him there")
+        // Reading higher up, he is left alone.
+        keeper.leaves()
+        XCTAssertFalse(keeper.changed(from: shapes[1], to: shapes[2]))
+    }
+
     func testScrolledUp_NothingMovesHim() {
         var keeper = EndKeeper()
         let up = Shape(room: 600, content: 2000, offset: 1300)
