@@ -43,6 +43,7 @@ var codexQuestions = map[string]string{"Resume paused goal?": "resume goal"}
 // codexOverlayState is guarded by Pane.mu.
 type codexOverlayState struct {
 	kind        codexOverlay
+	unmarked    bool      // known only by the hidden cursor
 	name        string    // "" for a question not in codexQuestions
 	hiddenSince time.Time // when an unmarked shape was first read with the cursor hidden
 }
@@ -66,6 +67,7 @@ func (p *Pane) noteCodexOverlay(e *vt.Emulator) {
 	case marked:
 		s.kind = overlayQuestion
 	case shape && hidden:
+		s.unmarked = true
 		s.kind, s.hiddenSince = overlayUnsure, p.overlay.hiddenSince
 		if s.hiddenSince.IsZero() {
 			s.hiddenSince = now
@@ -157,12 +159,7 @@ func blockOf(c *uv.Cell) cellBlock {
 
 // codexQuestionOpen reads the screen now and reports a question over the box,
 // or the shape of one that is not settled yet.
-func (p *Pane) codexQuestionOpen() bool {
-	p.readAgentFrame()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.overlay.kind != overlayNone
-}
+func (p *Pane) codexQuestionOpen() bool { return p.readAgentFrame().overlay }
 
 // overCodexQuestion puts the question over the frame read from the rows.
 func (p *Pane) overCodexQuestion(f agentFrame) agentFrame {
@@ -172,8 +169,12 @@ func (p *Pane) overCodexQuestion(f agentFrame) agentFrame {
 	switch {
 	case f.dialog || o.kind == overlayNone:
 		return f
+	case o.unmarked && f.busy:
+		// A working Codex draws its questions in place of the box, and shows
+		// the cursor all the time (2,378 captured frames): this is a quotation.
+		return f
 	case o.kind == overlayUnsure:
-		return agentFrame{} // unreadable for now: read again
+		return agentFrame{overlay: true} // unreadable for now: read again
 	}
 	return agentFrame{dialog: true, dialogName: o.name, overlay: true}
 }

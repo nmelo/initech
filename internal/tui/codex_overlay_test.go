@@ -157,6 +157,26 @@ func TestCodexOverlay_AnUnmarkedQuestionIsKnownByItsHiddenCursor(t *testing.T) {
 	}
 }
 
+// A working Codex shows its questions in place of the box. A quotation above
+// the box of one never holds its mail, whatever the cursor does.
+func TestCodexOverlay_AWorkingSeatWithAQuotedQuestionHoldsNothing(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		quote := goalOverlay(4, 72, 1, "Resume paused goal?", "")
+		p, _ := overlayRig(t, codexOver(append(quote, "", "• Working (5s • esc to interrupt)")...), "x")
+		p.watchCursor()
+		p.emu.Write([]byte("\x1b[?25l"))
+		for range 3 {
+			if f := p.readAgentFrame(); !f.busy || f.dialog || !f.box {
+				t.Fatalf("a working seat reads busy=%v dialog=%v box=%v", f.busy, f.dialog, f.box)
+			}
+			if p.codexQuestionOpen() {
+				t.Fatal("a question is reported on a working seat")
+			}
+			time.Sleep(overlayHiddenFor)
+		}
+	})
+}
+
 // A live box hides the cursor for a moment while it is drawn. A quotation above
 // it must not turn that moment into a question.
 func TestCodexOverlay_ACursorHiddenForAMomentHoldsNothing(t *testing.T) {
