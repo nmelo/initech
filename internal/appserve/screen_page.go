@@ -26,9 +26,9 @@ const (
 func (s *Server) screenPage(r Rig, pane string) Page {
 	now := s.cfg.Now()
 	pg := Page{Messages: []Message{{ID: screenSaidID, At: now, Kind: KindSystem}}, StartReached: true}
-	lines, err := s.cfg.Backend.Screen(r, pane, pageScreenLines)
+	lines, _ := s.cfg.Backend.Screen(r, pane, pageScreenLines) // none with an error
 	text := strings.Join(lines, "\n")
-	if err != nil || strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(text) == "" {
 		pg.Messages[0].Text = "initech cannot read this agent's conversation, and has no screen of it to show."
 		return pg
 	}

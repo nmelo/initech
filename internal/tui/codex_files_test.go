@@ -99,7 +99,7 @@ func TestCodexFiles_OneReadForEverySeat(t *testing.T) {
 			path := h.conversation(i, time.Minute, ownSession)
 			h.held[pid] = []string{"/dev/ttys001", path}
 			name := fmt.Sprintf("eng%d", i)
-			seats = append(seats, codexSeatState{name: name, pid: pid, turns: 1, changed: h.at.Add(-time.Hour)})
+			seats = append(seats, codexSeatState{name: name, pid: pid, changed: h.at.Add(-time.Hour)})
 			want[name] = codexSeatFile{path: path}
 		}
 		for s := 0; s < 60; s += 10 {
@@ -175,7 +175,7 @@ func TestCodexFiles_AskedAgainWhenATurnBegins(t *testing.T) {
 	seat := codexSeatState{name: "eng1", pid: 10, changed: h.at.Add(-time.Hour)}
 	h.want("at rest", []codexSeatState{seat}, "", map[string]codexSeatFile{"eng1": {none: true}})
 	h.at = h.at.Add(10 * time.Second)
-	seat.turns, seat.changed = 1, h.at
+	seat.changed = h.at
 	h.want("a turn began, no file yet", []codexSeatState{seat}, "", map[string]codexSeatFile{"eng1": {none: true}})
 	path := h.conversation(1, 0, ownSession)
 	h.held[10] = []string{path}
@@ -249,6 +249,8 @@ func TestCodexFiles_AFailedReadIsNotSaidNothing(t *testing.T) {
 		h.want(name+", the same process", seat, "", map[string]codexSeatFile{"eng1": {path: path}})
 		h.proc(30, 1, "codex")
 		h.want(name+", a new one", []codexSeatState{{name: "eng2", pid: 30}}, "", map[string]codexSeatFile{"eng2": {}})
+		h.want(name+", its seat started anew", []codexSeatState{{name: "eng1", pid: 30}}, "", map[string]codexSeatFile{"eng1": {}})
+		h.files.known["eng1"] = codexSeatKnown{codexSeatFile: codexSeatFile{path: path}, pid: 10}
 	}
 	h.proc(40, 1, "zsh")
 	h.want("no codex under the pane", []codexSeatState{{name: "eng3", pid: 40}}, "", map[string]codexSeatFile{"eng3": {}})

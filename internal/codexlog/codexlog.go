@@ -91,9 +91,6 @@ func Open(path string) (*os.File, error) {
 // Find is the file of the conversation with this id, "" when there is none. It
 // reads folder names alone.
 func Find(id string) string {
-	if !idRE.MatchString(id) {
-		return ""
-	}
 	found, _ := filepath.Glob(filepath.Join(SessionsDir(), "*", "*", "*", "rollout-*-"+id+".jsonl"))
 	for _, path := range found {
 		if ID(path) == id {

@@ -48,17 +48,16 @@ type codexSeatFile struct {
 // codexSeatState is a Codex pane as a list finds it.
 type codexSeatState struct {
 	name    string
-	pid     int // the pane's process, 0 when it does not run
-	turns   int // how often its state changed
-	changed time.Time
-	resumed string // the conversation its process was started with, "" for a new one
+	pid     int       // the pane's process, 0 when it does not run
+	changed time.Time // when its state last changed: a turn began or ended
+	resumed string    // the conversation its process was started with, "" for a new one
 	cfg     PaneConfig
 }
 
 type codexSeatKnown struct {
 	codexSeatFile
-	pid, turns int
-	asked      time.Time
+	pid   int
+	asked time.Time
 }
 
 // stands is how long the answer is good for when nothing changed.
@@ -94,7 +93,7 @@ func (c *codexFiles) of(seats []codexSeatState, wanted string) map[string]codexS
 	ask := false
 	for _, s := range seats {
 		k, have := c.known[s.name]
-		ask = ask || s.pid > 0 && (!have || k.pid != s.pid || k.turns != s.turns ||
+		ask = ask || s.pid > 0 && (!have || k.pid != s.pid ||
 			k.asked.Before(s.changed.Add(codexFilesSettle)) || now.Sub(k.asked) >= k.stands())
 	}
 	if ask {
@@ -141,7 +140,7 @@ func (c *codexFiles) read(seats []codexSeatState, now time.Time) {
 			continue
 		}
 		was, have := c.known[s.name]
-		next := codexSeatKnown{pid: s.pid, turns: s.turns, asked: now}
+		next := codexSeatKnown{pid: s.pid, asked: now}
 		if files := held[procs[s.name]]; len(files) > 0 {
 			next.codexSeatFile = heldConversation(files)
 		} else if have && was.pid == s.pid {
@@ -385,7 +384,7 @@ func (t *TUI) codexSeatFiles(views []PaneView, wanted string) map[string]codexSe
 			continue
 		}
 		p.mu.Lock()
-		s := codexSeatState{name: p.name, turns: p.activityTransitions, changed: p.activitySince, resumed: p.codexThread, cfg: p.cfg}
+		s := codexSeatState{name: p.name, changed: p.activitySince, resumed: p.codexThread, cfg: p.cfg}
 		if p.alive {
 			s.pid = p.pid
 		}

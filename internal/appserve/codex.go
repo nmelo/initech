@@ -58,7 +58,8 @@ func openCodex(path string) (*source, error) {
 		if err == nil && st.Size() >= base.End {
 			head, err = codexlog.ReadHead(io.NewSectionReader(older, 0, st.Size()))
 		}
-		if err != nil || st.Size() < base.End || !head.Own || head.Cwd != cwd || head.ID != base.ID {
+		// A file shorter than its part leaves head the fork's own: another id.
+		if err != nil || !head.Own || head.Cwd != cwd || head.ID != base.ID {
 			older.Close()
 			break
 		}
@@ -134,6 +135,7 @@ type codexItem struct {
 	Tool      string          `json:"tool"`
 	Arguments json.RawMessage `json:"arguments"`
 	Result    codexWords      `json:"result"`
+	Error     json.RawMessage `json:"error"`
 	Path      string          `json:"path"` // an ImageView's
 	Query     string          `json:"query"`
 	Results   []struct {
@@ -213,7 +215,7 @@ func (r *codexLines) line(ln []byte) {
 		name := it.Server + "." + it.Tool
 		detail := compactJSON(it.Arguments) + "\n\n" + it.Result.text()
 		if it.Status != "completed" {
-			detail += it.Status
+			detail = strings.TrimRight(detail, "\n") + "\n" + it.Status + failure(it.Error)
 		}
 		r.tool(it.ID, rec.At, name, it.Arguments, detail)
 	case "ImageView":
@@ -241,6 +243,22 @@ func (r *codexLines) line(ln []byte) {
 // nothing for the like of Claude Code's: thinking, compaction, and an agent
 // waiting for its subagent.
 var codexSilent = map[string]bool{"Reasoning": true, "ContextCompaction": true, "CollabAgentToolCall": true}
+
+// failure is ": " and the words of a tool's error, "" when it has none: they
+// are a text, or an object's message.
+func failure(raw json.RawMessage) string {
+	var words string
+	var said struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &words) != nil && json.Unmarshal(raw, &said) == nil {
+		words = said.Message
+	}
+	if words = strings.TrimSpace(words); words == "" {
+		return ""
+	}
+	return ": " + words
+}
 
 // edits adds a tool run for each file an item changed, in the order of their
 // paths: the item gives them in none.

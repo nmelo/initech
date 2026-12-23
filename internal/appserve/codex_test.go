@@ -233,6 +233,8 @@ func TestCodex_AForkPagesIntoWhatItWasForkedFrom(t *testing.T) {
 // An older part that is not surely this seat's is left out, and the page
 // starts at the fork without an error.
 func TestCodex_AForkOfSomethingElseStartsAtTheFork(t *testing.T) {
+	// Each names the whole of the older file, so only what the case is about
+	// can keep it out.
 	fork := func(c cx, end int) string {
 		return c.put(3, cxHead(3, fmt.Sprintf(`,"history_base":{"thread_id":%q,"end_byte_offset":%d}`, cxID(1), end))+cxUser(4, "d", "four"))
 	}
@@ -248,17 +250,22 @@ func TestCodex_AForkOfSomethingElseStartsAtTheFork(t *testing.T) {
 		if text != "" {
 			c.put(1, text)
 		}
-		if pg := c.page(fork(c, len(older)), 0, 50); texts(pg) != "four" || !pg.StartReached {
+		end := len(text)
+		if name == "shorter" {
+			end = len(older)
+		}
+		if pg := c.page(fork(c, end), 0, 50); texts(pg) != "four" || !pg.StartReached {
 			t.Errorf("%s: %q, start %v; want the fork alone", name, texts(pg), pg.StartReached)
 		}
 	}
-	// Two that name each other end.
+	// Two that name each other end, each read once.
 	c := newCx(t)
-	loop := func(n, of int) string {
-		return cxHead(n, fmt.Sprintf(`,"history_base":{"thread_id":%q,"end_byte_offset":150}`, cxID(of))) + cxUser(n, fmt.Sprint(n), fmt.Sprint("in ", n))
+	loop := func(n, of, end int) string {
+		return cxHead(n, fmt.Sprintf(`,"history_base":{"thread_id":%q,"end_byte_offset":%d}`, cxID(of), end)) + cxUser(n, fmt.Sprint(n), fmt.Sprint("in ", n))
 	}
-	c.put(1, loop(1, 2))
-	if pg := c.page(c.put(2, loop(2, 1)), 0, 50); !strings.HasSuffix(texts(pg), "in 2") {
+	whole := len(loop(1, 2, 100)) // three digits, as it is itself
+	c.put(1, loop(1, 2, whole))
+	if pg := c.page(c.put(2, loop(2, 1, whole)), 0, 50); texts(pg) != "in 1 | in 2" {
 		t.Errorf("a loop of forks: %q", texts(pg))
 	}
 }
@@ -349,7 +356,9 @@ func TestCodex_EditsAndSearchesAreOnThePage(t *testing.T) {
 		raw(3, `{"type":"Extension","id":"w1","kind":"web.search","query":"Go 1.0 release year","action":{"type":"search"},"results":[{"type":"text_result","title":"Go 1 is released","url":"https://example.com/go1","snippet":"The first release."}]}`)+
 		raw(4, `{"type":"Extension","id":"e1","kind":"image.thing","prompt":"a plum"}`)+
 		raw(5, `{"type":"McpToolCall","id":"m1","server":"demo","tool":"repeat_word","arguments":{"word":"plum"},"status":"completed","result":{"content":[{"type":"text","text":"plum plum "}]}}`)+
-		raw(6, `{"type":"McpToolCall","id":"m2","server":"demo","tool":"repeat_word","arguments":{"word":"fig"},"status":"failed","error":{"message":"no"}}`)+
+		raw(6, `{"type":"McpToolCall","id":"m2","server":"demo","tool":"repeat_word","arguments":{"word":"fig"},"status":"failed","error":{"message":"no such word"}}`)+
+		raw(6, `{"type":"McpToolCall","id":"m3","server":"demo","tool":"repeat_word","arguments":{"word":"fig"},"status":"failed","error":"gone"}`)+
+		raw(6, `{"type":"McpToolCall","id":"m4","server":"demo","tool":"repeat_word","arguments":{},"status":"failed","result":{"content":[{"type":"text","text":"a leek is no fruit"}]}}`)+
 		raw(7, `{"type":"ImageView","id":"i1","path":"file:///work/demo/red.png"}`))
 	pg := c.page(path, 0, 50)
 	want := []struct{ id, name, text, detail string }{
@@ -361,7 +370,9 @@ func TestCodex_EditsAndSearchesAreOnThePage(t *testing.T) {
 		{"w1", "WebSearch", "WebSearch: Go 1.0 release year", "Go 1 is released\nhttps://example.com/go1"},
 		{"e1", "image.thing", "image.thing: a plum", `"kind":"image.thing"`},
 		{"m1", "demo.repeat_word", "demo.repeat_word", "{\"word\":\"plum\"}\n\nplum plum"},
-		{"m2", "demo.repeat_word", "demo.repeat_word", "{\"word\":\"fig\"}\n\nfailed"},
+		{"m2", "demo.repeat_word", "demo.repeat_word", "{\"word\":\"fig\"}\nfailed: no such word"},
+		{"m3", "demo.repeat_word", "demo.repeat_word", "failed: gone"},
+		{"m4", "demo.repeat_word", "demo.repeat_word", "{}\n\na leek is no fruit\nfailed"},
 		{"i1", "Read", "Read: /work/demo/red.png", ""},
 	}
 	if len(pg.Messages) != len(want) || pg.Skipped != 0 {

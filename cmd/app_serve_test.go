@@ -626,3 +626,47 @@ func TestStatusJSON_NamesTheEngine(t *testing.T) {
 		t.Errorf("engines %v %v %v, want grok, codex and null", got["a"]["engine"], got["b"]["engine"], got["c"]["engine"])
 	}
 }
+
+// The conversation asked for is named in the question to the TUI, by the app
+// service and by initech last; a poll of the pane list names none.
+func TestConversationWanted_IsNamedToTheTUI(t *testing.T) {
+	skipWindows(t)
+	dir := shortProjectDir(t)
+	writeBasicConfig(t, dir, "demo")
+	sock := tui.SocketPath(dir, "demo")
+	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	asked := make(chan string, 8)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			line, _ := bufio.NewReader(c).ReadBytes('\n')
+			var req tui.IPCRequest
+			json.Unmarshal(line, &req)
+			asked <- req.Action + " " + req.Target
+			c.Write([]byte(`{"ok":true,"data":"[]"}` + "\n"))
+			c.Close()
+		}
+	}()
+	b, rig := &appBackend{runner: &iexec.DefaultRunner{}}, appserve.Rig{Name: "demo", Root: dir, Socket: sock}
+	t.Setenv("INITECH_SOCKET", sock)
+	for want, ask := range map[string]func(){
+		"list ":     func() { b.Panes(rig) },
+		"list eng1": func() { b.PanesFor(rig, "eng1") },
+		"list eng2": func() { lastTranscript("eng2") },
+	} {
+		ask()
+		if got := <-asked; got != want {
+			t.Errorf("asked %q, want %q", got, want)
+		}
+	}
+}
