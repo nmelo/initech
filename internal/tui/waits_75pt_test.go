@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"sync/atomic"
@@ -24,10 +23,10 @@ func blocks(to string, at time.Time) progress.Dependency {
 	return progress.Dependency{DependsOn: to, Type: "blocks", CreatedAt: at}
 }
 
-// useWaitComments makes bdAllComments answer m, counting the reads.
+// useWaitComments makes bdBeadComments answer m, counting the reads.
 func useWaitComments(t *testing.T, m map[string][]progress.Comment, fail *atomic.Bool, reads *atomic.Int32) {
 	t.Helper()
-	bdAllComments = func(ctx context.Context, dir string) (beadcomments.All, error) {
+	bdBeadComments = answerComments(func() (beadcomments.All, error) {
 		if reads != nil {
 			reads.Add(1)
 		}
@@ -39,7 +38,7 @@ func useWaitComments(t *testing.T, m map[string][]progress.Comment, fail *atomic
 			all[id] = cs
 		}
 		return all, nil
-	}
+	})
 }
 
 func sentFor(tui *TUI, id string) bool {

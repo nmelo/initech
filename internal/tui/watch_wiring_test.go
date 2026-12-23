@@ -106,12 +106,12 @@ func TestWatchWiring_ACommentWatchReadsCommentsOnlyWhenTheCountRises(t *testing.
 	stubBeads(t, func() []bdBead { return []bdBead{{ID: "ini-a", Status: "in_progress", CommentCount: count}} })
 	var reads int
 	cs := []progress.Comment{{Author: "eng1", Text: "PLAN", CreatedAt: wcT0.Add(-time.Minute)}}
-	orig := bdAllComments
-	bdAllComments = func(context.Context, string) (beadcomments.All, error) {
+	orig := bdBeadComments
+	bdBeadComments = answerComments(func() (beadcomments.All, error) {
 		reads++
 		return beadcomments.All{"ini-a": cs}, nil
-	}
-	t.Cleanup(func() { bdAllComments = orig })
+	})
+	t.Cleanup(func() { bdBeadComments = orig })
 	tu.pollBeadsOnce(wcT0)
 	id, err := tu.watches.Add(watch.Watch{Owner: "eng4", Kind: watch.KindBeadComment, Why: "verdict", Deadline: wcT0.Add(time.Hour),
 		Params: map[string]string{"bead": "ini-a", "author": "qa2"}}, wcT0)
@@ -191,15 +191,15 @@ func TestWatchWiring_ATimerPassDuringAPollReadingCommentsDoesNotRace(t *testing.
 	stubBeads(t, func() []bdBead {
 		return []bdBead{{ID: "ini-a", Status: "in_progress", CommentCount: int(count.Add(1))}}
 	})
-	orig := bdAllComments
-	bdAllComments = func(context.Context, string) (beadcomments.All, error) {
+	orig := bdBeadComments
+	bdBeadComments = answerComments(func() (beadcomments.All, error) {
 		cs := make([]progress.Comment, count.Load())
 		for i := range cs {
 			cs[i] = progress.Comment{Author: "eng1", CreatedAt: wcT0}
 		}
 		return beadcomments.All{"ini-a": cs}, nil
-	}
-	t.Cleanup(func() { bdAllComments = orig })
+	})
+	t.Cleanup(func() { bdBeadComments = orig })
 	watchMainLoop(t, tu)
 	const n = 40
 	var wg sync.WaitGroup
@@ -336,11 +336,11 @@ func TestWatchWiring_ACommentWatchWithNoNewCommentMissesAfterItsDeadline(t *test
 	stubAfter(t)
 	tu, path := wiredTUI(t, wcT0)
 	stubBeads(t, func() []bdBead { return []bdBead{{ID: "ini-a", Status: "in_progress", CommentCount: 1}} })
-	orig := bdAllComments
-	bdAllComments = func(context.Context, string) (beadcomments.All, error) {
+	orig := bdBeadComments
+	bdBeadComments = answerComments(func() (beadcomments.All, error) {
 		return beadcomments.All{"ini-a": {{Author: "eng1", CreatedAt: wcT0.Add(-time.Minute)}}}, nil
-	}
-	t.Cleanup(func() { bdAllComments = orig })
+	})
+	t.Cleanup(func() { bdBeadComments = orig })
 	tu.pollBeadsOnce(wcT0)
 	id, err := tu.watches.Add(watch.Watch{Owner: "eng4", Kind: watch.KindBeadComment, Why: "verdict", Deadline: wcT0.Add(time.Minute),
 		Params: map[string]string{"bead": "ini-a", "author": "qa2"}}, wcT0)

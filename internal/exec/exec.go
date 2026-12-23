@@ -81,6 +81,10 @@ func (r *DefaultRunner) RunInDir(dir, name string, args ...string) (string, erro
 // than its cap.
 var ErrTooMuchOutput = errors.New("printed more than its output cap")
 
+// maxNamed is how much of its command an OutputInDir error quotes: an argument
+// can be a statement of many thousand bytes, and the error a log line.
+const maxNamed = 120
+
 // OutputInDir runs a command in dir and returns its stdout alone, untrimmed,
 // ended when ctx ends or when it has printed more than maxBytes: for a large
 // answer a parser reads, where a warning on stderr must not be mixed in. Like
@@ -96,11 +100,15 @@ func (r *DefaultRunner) OutputInDir(ctx context.Context, dir string, maxBytes in
 	cmd.Stdout = out
 	cmd.Stderr = &cappedBuffer{max: 4096, buf: &stderr}
 	err := cmd.Run()
+	what := name + " " + strings.Join(args, " ")
+	if len(what) > maxNamed {
+		what = what[:maxNamed] + "..."
+	}
 	if out.over {
-		return "", fmt.Errorf("%s %s: %w (%d bytes)", name, strings.Join(args, " "), ErrTooMuchOutput, maxBytes)
+		return "", fmt.Errorf("%s: %w (%d bytes)", what, ErrTooMuchOutput, maxBytes)
 	}
 	if err != nil {
-		return "", fmt.Errorf("%s %s: %w\n%s", name, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("%s: %w\n%s", what, err, strings.TrimSpace(stderr.String()))
 	}
 	return out.String(), nil
 }

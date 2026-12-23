@@ -15,119 +15,172 @@ import (
 
 // ini-s4uv: the poll's one comment reader, by its own rules.
 
-// exportRig stands in for bd export: all is its answer, err its failure.
-type exportRig struct {
-	all   beadcomments.All
-	err   error
-	reads int
+// answerComments is a bdBeadComments that answers from a rig's comments as the
+// reader does: a bead the rig holds fewer comments of than its list counted is
+// not in the answer.
+func answerComments(rig func() (beadcomments.All, error)) func(context.Context, *beadcomments.Reader, []beadcomments.Need) (beadcomments.All, error) {
+	return func(_ context.Context, _ *beadcomments.Reader, needs []beadcomments.Need) (beadcomments.All, error) {
+		has, err := rig()
+		if err != nil {
+			return nil, err
+		}
+		all := beadcomments.All{}
+		for _, n := range needs {
+			if cs := has[n.ID]; len(cs) >= n.Count {
+				all[n.ID] = cs
+			}
+		}
+		return all, nil
+	}
 }
 
-func useExports(t *testing.T) *exportRig {
+// commentRig stands in for bd: all is what the rig holds, err its failure,
+// asked the beads of each read.
+type commentRig struct {
+	all   beadcomments.All
+	err   error
+	asked []string
+}
+
+func useCommentRig(t *testing.T) *commentRig {
 	t.Helper()
-	r := &exportRig{all: beadcomments.All{}}
-	orig := bdAllComments
-	t.Cleanup(func() { bdAllComments = orig })
-	bdAllComments = func(context.Context, string) (beadcomments.All, error) { r.reads++; return r.all, r.err }
+	r := &commentRig{all: beadcomments.All{}}
+	orig := bdBeadComments
+	t.Cleanup(func() { bdBeadComments = orig })
+	answer := answerComments(func() (beadcomments.All, error) { return r.all, r.err })
+	bdBeadComments = func(ctx context.Context, rd *beadcomments.Reader, needs []beadcomments.Need) (beadcomments.All, error) {
+		var ids []string
+		for _, n := range needs {
+			ids = append(ids, n.ID)
+		}
+		r.asked = append(r.asked, strings.Join(ids, " "))
+		return answer(ctx, rd, needs)
+	}
 	return r
 }
 
 func comments(n int) []progress.Comment { return make([]progress.Comment, n) }
 
-// at begins the poll at s seconds with these comment counts.
+// at begins the poll at s seconds with these comment counts; an id with a
+// trailing x is a closed bead's.
 func (c *pollComments) at(s int, counts map[string]int) *pollComments {
 	var beads []bdBead
 	for id, n := range counts {
-		beads = append(beads, bdBead{ID: id, CommentCount: n})
+		b := bdBead{ID: strings.TrimSuffix(id, "x"), CommentCount: n, Status: "waiting"}
+		if b.ID != id {
+			b.Status = "closed"
+		}
+		beads = append(beads, b)
 	}
 	c.begin("", beads, s4uvT0.Add(time.Duration(s)*time.Second))
 	return c
 }
 
-func (c *pollComments) want(t *testing.T, id string, n int, ok bool) {
+// want asks for ids together, then reads the first: n comments, read or not.
+func (c *pollComments) want(t *testing.T, n int, ok bool, ids ...string) {
 	t.Helper()
-	if cs, got := c.of(id); got != ok || len(cs) != n {
-		t.Errorf("%s: %d comments, read %v; want %d, %v", id, len(cs), got, n, ok)
+	c.ask(ids)
+	if cs, got := c.of(ids[0]); got != ok || len(cs) != n {
+		t.Errorf("%s: %d comments, read %v; want %d, %v", ids[0], len(cs), got, n, ok)
 	}
 }
 
-func (r *exportRig) want(t *testing.T, when string, n int) {
+// want is what was asked for since the last call, a read each.
+func (r *commentRig) want(t *testing.T, when string, reads ...string) {
 	t.Helper()
-	if r.reads != n {
-		t.Errorf("%s: %d reads, want %d", when, r.reads, n)
+	if strings.Join(r.asked, "; ") != strings.Join(reads, "; ") {
+		t.Errorf("%s: asked for %q, want %q", when, r.asked, reads)
 	}
+	r.asked = nil
 }
 
-// One read answers every bead, and again only when a bead asked for changed.
-func TestPollComments_OneReadForEveryBeadUntilOneChanges(t *testing.T) {
-	r := useExports(t)
+// One read asks for every bead needed, and later only for those that changed;
+// what was read before stays.
+func TestPollComments_AsksOnceForAllAndAgainOnlyForWhatChanged(t *testing.T) {
+	r := useCommentRig(t)
 	r.all = beadcomments.All{"a": comments(2), "b": comments(1), "c": nil}
 	var c pollComments
-	c.at(0, map[string]int{"a": 2, "b": 1, "c": 0})
-	r.want(t, "nothing asked", 0)
-	c.want(t, "a", 2, true)
-	c.want(t, "b", 1, true)
-	c.want(t, "c", 0, true)
-	c.at(10, map[string]int{"a": 2, "b": 2, "c": 0}).want(t, "a", 2, true)
-	r.want(t, "b changed, a asked", 1)
+	c.at(0, map[string]int{"a": 2, "b": 1, "c": 0, "d": 5}).want(t, 2, true, "a", "b", "c", "a", "gone")
+	r.want(t, "the first poll", "a b c")
+	c.at(10, map[string]int{"a": 2, "b": 1, "c": 0}).want(t, 1, true, "b", "a", "c")
+	r.want(t, "nothing changed")
 	r.all["b"] = comments(2)
-	c.want(t, "b", 2, true)
-	r.want(t, "b asked", 2)
-	c.at(20, map[string]int{"a": 2, "b": 2, "c": 0, "new": 0}).want(t, "new", 0, true)
-	r.want(t, "a new bead asked", 3)
-	c.want(t, "not in the list", 0, false)
-	r.want(t, "a bead the list does not hold", 3)
+	c.at(20, map[string]int{"a": 2, "b": 2, "c": 0, "new": 0}).want(t, 2, true, "b", "a", "c", "new")
+	r.want(t, "b changed and one is new", "b new")
+	c.want(t, 2, true, "a")
+	c.want(t, 0, false, "gone")
+	r.want(t, "kept, and not in the list")
+	c.at(30, map[string]int{"b": 2})
+	if len(c.kept) != 1 {
+		t.Errorf("%d beads kept, want only the one still listed", len(c.kept))
+	}
 }
 
-// A comment written between the list and the export is in the answer; the
-// next list counts it, and is read for it once.
-func TestPollComments_ACommentBetweenTheListAndTheExport(t *testing.T) {
-	r := useExports(t)
+// A comment written between the list and the read is in the answer; the next
+// list counts it, and is read for it once.
+func TestPollComments_ACommentBetweenTheListAndTheRead(t *testing.T) {
+	r := useCommentRig(t)
 	r.all = beadcomments.All{"a": comments(2)}
 	var c pollComments
-	c.at(0, map[string]int{"a": 1}).want(t, "a", 2, true)
-	c.at(10, map[string]int{"a": 2}).want(t, "a", 2, true)
-	c.at(20, map[string]int{"a": 2}).want(t, "a", 2, true)
-	r.want(t, "three polls", 2)
+	c.at(0, map[string]int{"a": 1}).want(t, 2, true, "a")
+	c.at(10, map[string]int{"a": 2}).want(t, 2, true, "a")
+	c.at(20, map[string]int{"a": 2}).want(t, 2, true, "a")
+	r.want(t, "three polls", "a", "a")
 }
 
-// A failed read is one read for the poll and none for a minute; a bead that
-// changed since the last good answer is not read, never that old answer; one
-// that did not change still is.
-func TestPollComments_AFailedReadWaitsAMinuteAndShowsNoOldAnswer(t *testing.T) {
-	r := useExports(t)
-	r.all = beadcomments.All{"a": comments(1), "b": comments(1)}
+// A failed read holds back only the beads it asked for, for a minute; one of
+// them that was read before is not read now, never its old answer; the others
+// keep theirs and new ones are asked for.
+func TestPollComments_AFailedReadHoldsBackOnlyWhatItAsked(t *testing.T) {
+	r := useCommentRig(t)
+	r.all = beadcomments.All{"a": comments(1), "b": comments(1), "n": nil}
 	var c pollComments
-	c.at(0, map[string]int{"a": 1, "b": 1}).want(t, "a", 1, true)
+	c.at(0, map[string]int{"a": 1, "b": 1}).want(t, 1, true, "a", "b")
 	r.err = errors.New("database is locked")
-	c.at(10, map[string]int{"a": 2, "b": 1}).want(t, "a", 0, false)
-	c.want(t, "a", 0, false)
-	c.want(t, "b", 1, true)
-	for s := 20; s < 70; s += 10 {
-		c.at(s, map[string]int{"a": 2, "b": 1}).want(t, "a", 0, false)
-	}
-	r.want(t, "within a minute of the failure", 2)
-	r.err, r.all = nil, beadcomments.All{"a": comments(2), "b": comments(1)}
-	c.at(70, map[string]int{"a": 2, "b": 1}).want(t, "a", 2, true)
-	r.want(t, "a minute after", 3)
+	c.at(10, map[string]int{"a": 2, "b": 1}).want(t, 0, false, "a", "b")
+	c.want(t, 1, true, "b", "a")
+	r.want(t, "then the failure, once", "a b", "a")
+	r.err = nil
+	c.at(20, map[string]int{"a": 3, "b": 1, "n": 0}).want(t, 0, false, "a", "b", "n")
+	c.want(t, 0, true, "n")
+	r.want(t, "within a minute", "n")
+	r.all["a"] = comments(3)
+	c.at(69, map[string]int{"a": 3, "b": 1}).want(t, 0, false, "a")
+	c.at(70, map[string]int{"a": 3, "b": 1}).want(t, 3, true, "a", "b")
+	r.want(t, "a minute after", "a")
 }
 
-// An export short of the list's count for one bead leaves that bead not read,
-// is not tried for it again for a minute, and holds no other bead back.
+// An answer short of the list's count for one bead leaves that bead not read
+// and is not asked again for it for a minute; it holds no other bead back.
 func TestPollComments_AShortAnswerIsNotReadAndHoldsNoOtherBack(t *testing.T) {
-	r := useExports(t)
+	r := useCommentRig(t)
 	r.all = beadcomments.All{"b": comments(1)}
 	var c pollComments
-	c.at(0, map[string]int{"a": 3, "b": 1}).want(t, "a", 0, false)
-	c.want(t, "b", 1, true)
-	c.at(10, map[string]int{"a": 3, "b": 1}).want(t, "a", 0, false)
-	r.want(t, "ten seconds on", 1)
+	c.at(0, map[string]int{"a": 3, "b": 1}).want(t, 0, false, "a", "b")
+	c.want(t, 1, true, "b")
 	r.all["b"] = comments(2)
-	c.at(20, map[string]int{"a": 3, "b": 2}).want(t, "b", 2, true)
-	r.want(t, "another bead's comment", 2)
-	c.at(70, map[string]int{"a": 3, "b": 2}).want(t, "a", 0, false)
-	r.want(t, "still within a minute of a's last try", 2)
-	c.at(80, map[string]int{"a": 3, "b": 2}).want(t, "a", 0, false)
-	r.want(t, "a minute after a's last try", 3)
+	c.at(20, map[string]int{"a": 3, "b": 2}).want(t, 2, true, "b", "a")
+	r.want(t, "twenty seconds on", "a b", "b")
+	c.at(60, map[string]int{"a": 3, "b": 2}).want(t, 0, false, "a", "b")
+	r.want(t, "a minute after a's last try", "a")
+}
+
+// A closed bead is read as a summary, with no text. When it reopens it is
+// asked for again though its count did not change, or its WAIT comment would
+// read as an empty one. A bead that closes keeps what was read.
+func TestPollComments_ABeadThatReopensIsAskedForAgain(t *testing.T) {
+	r := useCommentRig(t)
+	r.all = beadcomments.All{"a": comments(2)}
+	var c pollComments
+	c.at(0, map[string]int{"ax": 2}).want(t, 2, true, "a")
+	c.at(10, map[string]int{"a": 2})
+	if _, ok := c.of("a"); ok {
+		t.Error("the closed bead's summary reads as the reopened bead's comments")
+	}
+	c.want(t, 2, true, "a")
+	r.want(t, "closed, then reopened", "a", "a")
+	c.at(20, map[string]int{"ax": 2}).want(t, 2, true, "a")
+	r.want(t, "closed again")
 }
 
 // One failed read reaches every crossing bead at once, so they are checked
@@ -202,7 +255,7 @@ func TestCrossing_AFailedReadOfABeadThatMovedIsNotCheckedAgain(t *testing.T) {
 func TestWatchWiring_ACommentWatchNotReadDoesNotEndMissed(t *testing.T) {
 	stubAfter(t)
 	tu, path := wiredTUI(t, wcT0)
-	r := useExports(t)
+	r := useCommentRig(t)
 	r.err = errors.New("database is locked")
 	stubBeads(t, func() []bdBead { return []bdBead{{ID: "ini-a", Status: "in_progress", CommentCount: 1}} })
 	id, err := tu.watches.Add(watch.Watch{Owner: "eng4", Kind: watch.KindBeadComment, Why: "verdict", Deadline: wcT0.Add(time.Minute),
@@ -300,6 +353,9 @@ func TestCrossing_AFailedReadLogsOneLine(t *testing.T) {
 			crossingPoll(tui, now)
 			if n := strings.Count(logs.String(), "comments not read"); n != 1 {
 				t.Errorf("%d lines for one read, want 1:\n%s", n, logs)
+			}
+			if c.err != nil && !strings.Contains(logs.String(), c.err.Error()) {
+				t.Errorf("the line does not say why:\n%s", logs)
 			}
 		})
 	}

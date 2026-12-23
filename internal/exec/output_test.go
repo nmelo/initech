@@ -16,6 +16,9 @@ func TestOutputInDir_StdoutAloneInTheFolder(t *testing.T) {
 	if err != nil || !strings.HasPrefix(out, " a\n") || strings.Contains(out, "warning") {
 		t.Errorf("%q, %v, want stdout as printed and no stderr", out, err)
 	}
+	if _, err = r.OutputInDir(context.Background(), dir, 1<<20, "sh", "-c", "exit 3", strings.Repeat("x", 5000)); err == nil || len(err.Error()) > 300 {
+		t.Errorf("a long command's failure is %d bytes, want one log line", len(err.Error()))
+	}
 	if want := dir[strings.LastIndexByte(dir, '/')+1:]; !strings.HasSuffix(strings.TrimSpace(out), want) {
 		t.Errorf("ran in %q, want %q", out, want)
 	}

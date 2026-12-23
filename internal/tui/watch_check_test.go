@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -376,17 +375,20 @@ func TestWatchCheck_AnUnknownKindIsNeverJudged(t *testing.T) {
 
 func TestWatchCheck_CommentsAreReadOnlyWhenTheCountRose(t *testing.T) {
 	var reads int
-	orig := bdAllComments
-	bdAllComments = func(context.Context, string) (beadcomments.All, error) {
+	orig := bdBeadComments
+	bdBeadComments = answerComments(func() (beadcomments.All, error) {
 		reads++
 		return beadcomments.All{"ini-a": make([]progress.Comment, 9)}, nil
-	}
-	t.Cleanup(func() { bdAllComments = orig })
+	})
+	t.Cleanup(func() { bdBeadComments = orig })
 	watched := map[string]bool{"ini-a": true}
 	var read pollComments
 	poll := func(watched map[string]bool, count int, prev map[string]cachedComments) map[string]cachedComments {
 		beads := []bdBead{{ID: "ini-a", CommentCount: count}}
 		read.begin("", beads, wcT0)
+		if watched["ini-a"] {
+			read.ask([]string{"ini-a"})
+		}
 		return readWatchComments(&read, watched, beads, prev, wcT0)
 	}
 	c := poll(watched, 2, nil)

@@ -215,8 +215,8 @@ type paceWaitCommentState struct {
 	failed map[string]bool               // a failed read already logged
 }
 
-// waitComments is bead id's comments for its stated wait, from the poll's one
-// comment read. fresh is false when they are not read; that is logged once,
+// waitComments is bead id's comments for its stated wait, from what the poll
+// asked for. fresh is false when they are not read; that is logged once,
 // naming the bead and never a comment's text.
 func (t *TUI) waitComments(id string) (cs []progress.Comment, fresh bool) {
 	s := &t.paceWaitReads

@@ -192,13 +192,18 @@ func (t *TUI) paceCrossings(now time.Time) []paceCandidate {
 }
 
 // readPaceCrossings runs the reads off the main loop, on the poll goroutine:
-// the poll's one comment read (bead_comments.go) and one git call per bead. A
+// one comment read for them all (bead_comments.go) and one git call per bead. A
 // failed read still counts as the read, so a bead never costs a call per tick,
 // and the bead reads by what the poll knows.
 func (t *TUI) readPaceCrossings(due []paceCandidate) {
 	if len(due) == 0 {
 		return
 	}
+	ids := make([]string, len(due))
+	for i, c := range due {
+		ids[i] = c.bead.ID
+	}
+	t.pollComments.ask(ids)
 	clone := t.paceClone()
 	deadline := time.Now().Add(paceReadBudget)
 	reads := make(map[string]paceRead, len(due))
@@ -214,7 +219,6 @@ func (t *TUI) readPaceCrossings(due []paceCandidate) {
 		}
 		var commits []progress.Commit
 		if clone != "" {
-			// Git's time starts here: the comment read has its own.
 			ctx, cancel := context.WithTimeout(context.Background(), beadPollTimeout)
 			var err error
 			if commits, err = gitBeadCommits(ctx, clone, c.bead.ID); err != nil {

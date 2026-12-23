@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nmelo/initech/internal/beadcomments"
 	"github.com/nmelo/initech/internal/watch"
 )
 
@@ -34,7 +36,7 @@ config) case "$3" in
   *) echo "ready_for_qa,in_qa,qa_passed,waiting" ;;
   esac ;;
 events) ;;
-comments | export)
+comments | export | sql)
   case "$(cat "$D/mode")" in
   fail) echo "database is locked" >&2; exit 1 ;;
   unreadable) echo '[{"id": "x", "text": "cut' ; exit 0 ;;
@@ -42,10 +44,63 @@ comments | export)
   case "$1" in
   comments) cat "$D/comments/$2.json" ;;
   export) cat "$D/export.jsonl" ;;
+  sql)
+    [ -e "$D/embedded" ] && { echo "Error: 'bd sql' is not yet supported in embedded mode" >&2; exit 1; }
+    printf '['
+    printf '%s\n' "$2" | sed 's/ union all /\
+/' | while read -r part; do
+      case "$part" in
+      *"group by issue_id, author") from=sums ;;
+      "select issue_id, id, author, text, created_at, 1 as n from comments where issue_id in ("*) from=rows ;;
+      *) echo "unexpected: $part" >&2; exit 1 ;;
+      esac
+      for id in $(printf %s "$part" | grep -o "'[^' ,][^']*'" | tr -d "'"); do cat "$D/$from/$id" 2>/dev/null; done
+    done | paste -sd, -
+    echo ']' ;;
   esac ;;
 *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 `
+
+// s4uvGrow puts twelve closed beads into the rig at dir with 72 MB of
+// comments, so an export of everything is over the read's cap: a large rig's
+// bulk is in its closed beads.
+func s4uvGrow(t *testing.T, dir string) {
+	t.Helper()
+	path := filepath.Join(dir, "list.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var beads []map[string]any
+	if err := json.Unmarshal(raw, &beads); err != nil {
+		t.Fatal(err)
+	}
+	out, err := os.OpenFile(filepath.Join(dir, "export.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	text, size := strings.Repeat("long ago ", 6<<20/9), 0
+	for i := range 12 {
+		id, at := fmt.Sprintf("old-%d", i), s4uvT0.Add(-100*time.Hour)
+		beads = append(beads, map[string]any{"id": id, "title": "old", "status": "closed", "created_at": at, "updated_at": at, "closed_at": at, "comment_count": 1})
+		n, err := fmt.Fprintf(out, `{"id":%q,"comments":[{"id":"0","author":"eng1","text":%q,"created_at":"2026-11-01T00:00:00Z"}]}`+"\n", id, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size += n
+	}
+	if size <= beadcomments.MaxOutput {
+		t.Fatalf("%d bytes, want over the cap of %d", size, beadcomments.MaxOutput)
+	}
+	if raw, err = json.Marshal(beads); err == nil {
+		err = os.WriteFile(path, raw, 0o644)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 // s4uvWindow is a window over n beads, a third each stuck, waiting on a
 // comment's stated wait and watched for a comment, all with comments but every
@@ -58,7 +113,7 @@ func s4uvWindow(t *testing.T, n int, mode string) (*TUI, string) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	root := filepath.Join(dir, "rig")
-	for _, d := range []string{bin, filepath.Join(root, ".beads"), filepath.Join(dir, "comments")} {
+	for _, d := range []string{bin, filepath.Join(root, ".beads"), filepath.Join(dir, "comments"), filepath.Join(dir, "rows"), filepath.Join(dir, "sums")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -103,6 +158,17 @@ func s4uvWindow(t *testing.T, n int, mode string) (*TUI, string) {
 			export.Write(append(line, '\n'))
 		}
 		write(filepath.Join("comments", id+".json"), cs)
+		var rows strings.Builder
+		for k := len(cs) - 1; k >= 0 && mode != "short"; k-- { // bd's rows come in no order
+			row := maps.Clone(cs[k])
+			row["n"] = 1
+			line, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows.Write(append(line, '\n'))
+		}
+		write(filepath.Join("rows", id), rows.String())
 		if i%3 == 2 {
 			watched = append(watched, id)
 		}
@@ -188,24 +254,49 @@ func s4uvShows(tui *TUI, now time.Time) string {
 	return strings.Join(out, "\n") + "\n"
 }
 
+// s4uvModes runs f on a rig whose bd answers SQL and on one whose bd refuses
+// it, where a window's first read is a refusal and an export.
+func s4uvModes(t *testing.T, f func(t *testing.T, embed func(dir string), more int)) {
+	t.Run("server", func(t *testing.T) { f(t, func(string) {}, 0) })
+	t.Run("embedded", func(t *testing.T) {
+		f(t, func(dir string) {
+			if err := os.WriteFile(filepath.Join(dir, "embedded"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, 1)
+	})
+}
+
 // Red at v3.6.0: the first poll starts one bd comments per bead, and a
-// minute later, nothing changed, one more per waiting bead.
+// minute later, nothing changed, one more per waiting bead. The first poll
+// reads the watched and waiting beads, then the crossings: two reads.
 func TestBeadPoll_BdStartsDoNotGrowWithTheBeads(t *testing.T) {
+	s4uvModes(t, s4uvPollStarts)
+}
+
+func s4uvPollStarts(t *testing.T, embed func(string), more int) {
 	polls := []time.Duration{0, beadPollInterval, 70 * time.Second}
-	var first []int
-	for _, n := range []int{1, 50, 300} {
+	want := []int{6 + more, 1, 1}
+	for _, n := range []int{3, 50, 300} {
 		tui, dir := s4uvWindow(t, n, "")
+		embed(dir)
 		for i, after := range polls {
 			tui.pollBeadsOnce(s4uvT0.Add(after))
 			got, by := s4uvStarts(t, dir)
 			t.Logf("%d beads, poll at %s: %d bd starts %s", n, after, got, by)
-			if n == 1 {
-				first = append(first, got)
-			}
-			if got != first[i] || got > 6 {
-				t.Errorf("%d beads, poll at %s: %d bd starts %s, want %d at every size and at most 6", n, after, got, by, first[i])
+			if got != want[i] {
+				t.Errorf("%d beads, poll at %s: %d bd starts %s, want %d at every size", n, after, got, by, want[i])
 			}
 		}
+	}
+}
+
+// One bead: only a crossing needs comments, so there is one read.
+func TestBeadPoll_OneBeadIsOneRead(t *testing.T) {
+	tui, dir := s4uvWindow(t, 1, "")
+	tui.pollBeadsOnce(s4uvT0)
+	if got, by := s4uvStarts(t, dir); got != 5 || !strings.Contains(by, "sql:1") {
+		t.Errorf("%d bd starts %s, want 5 with one sql", got, by)
 	}
 }
 
@@ -230,14 +321,29 @@ func s4uvPin(t *testing.T, name, got string) {
 }
 
 func TestBeadPoll_ShowsWhatV360Showed(t *testing.T) {
-	tui, _ := s4uvWindow(t, 24, "")
+	s4uvModes(t, func(t *testing.T, embed func(string), _ int) {
+		tui, dir := s4uvWindow(t, 24, "")
+		embed(dir)
+		s4uvPin(t, "window-24.txt", s4uvThreePolls(tui))
+	})
+}
+
+// A rig whose comments are over the read's cap shows what it showed at
+// v3.6.0: the comments of the beads at work are read.
+func TestBeadPoll_ARigOverTheCapShowsWhatV360Showed(t *testing.T) {
+	tui, dir := s4uvWindow(t, 24, "")
+	s4uvGrow(t, dir)
+	s4uvPin(t, "window-24.txt", s4uvThreePolls(tui))
+}
+
+func s4uvThreePolls(tui *TUI) string {
 	var out strings.Builder
 	for _, after := range []time.Duration{0, beadPollInterval, 70 * time.Second} {
 		now := s4uvT0.Add(after)
 		tui.pollBeadsOnce(now)
 		fmt.Fprintf(&out, "== poll at %s\n%s", after, s4uvShows(tui, now))
 	}
-	s4uvPin(t, "window-24.txt", out.String())
+	return out.String()
 }
 
 // A comment read that fails or cannot be read leaves what a failed read
@@ -246,8 +352,11 @@ func TestBeadPoll_ShowsWhatV360Showed(t *testing.T) {
 func TestBeadPoll_AFailedCommentReadShowsWhatItDid(t *testing.T) {
 	for _, mode := range []string{"fail", "unreadable", "short"} {
 		t.Run(mode, func(t *testing.T) {
-			tui, _ := s4uvWindow(t, 12, mode)
+			tui, dir := s4uvWindow(t, 12, mode)
 			tui.pollBeadsOnce(s4uvT0)
+			if _, by := s4uvStarts(t, dir); !strings.Contains(by, "sql:2") || strings.Contains(by, "export") {
+				t.Errorf("starts %s, want the two sql reads and no second command", by)
+			}
 			s4uvPin(t, "window-12-failed.txt", s4uvShows(tui, s4uvT0))
 		})
 	}
@@ -257,7 +366,7 @@ func TestBeadPoll_AFailedCommentReadShowsWhatItDid(t *testing.T) {
 func TestBeadPoll_NoBeadsStartsNoCommentRead(t *testing.T) {
 	tui, dir := s4uvWindow(t, 0, "")
 	tui.pollBeadsOnce(s4uvT0)
-	if _, by := s4uvStarts(t, dir); strings.Contains(by, "comments") || strings.Contains(by, "export") {
+	if _, by := s4uvStarts(t, dir); strings.Contains(by, "comments") || strings.Contains(by, "export") || strings.Contains(by, "sql") {
 		t.Errorf("no beads, yet comments were read: %s", by)
 	}
 	s4uvPin(t, "window-0.txt", s4uvShows(tui, s4uvT0))

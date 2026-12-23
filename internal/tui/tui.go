@@ -572,7 +572,7 @@ type TUI struct {
 	savedSplit, savedHeld string
 	savedRows, savedCols  int
 
-	// pollComments is the bead poll's one comment reader, for the waits, the
+	// pollComments is the bead poll's comment reader, for the waits, the
 	// crossings and the comment watches (ini-s4uv). The poll goroutine's alone.
 	pollComments pollComments
 	// paceWaitReads is what the waits keep about their stated waits'

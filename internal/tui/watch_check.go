@@ -479,7 +479,7 @@ func (w *cachedCommentsWorld) Comments(id string) ([]progress.Comment, bool) {
 
 // readWatchComments returns the comment cache for the watched beads: prev's
 // entry kept for a bead whose comment_count has not risen since its last good
-// read, the poll's one comment read for one that rose or was never read, and
+// read, what the poll asked for for one that rose or was never read, and
 // nothing for an unwatched bead. A bead not read keeps prev's comments, marked
 // not ok, and is asked again at the next poll. It never changes prev and
 // touches no state of the main goroutine's: the poll calls it off that

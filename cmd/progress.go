@@ -146,7 +146,7 @@ func runProgress(cmd *cobra.Command, args []string) error {
 // after after. A rig with no such bead is a report with Total 0. initech
 // app-serve calls it too, with the rig's yaml value.
 func progressReport(r iexec.Runner, p *config.Project, prefix string, hours int, after time.Duration, now time.Time) (progress.Report, error) {
-	rd, err := readProgress(r, p)
+	rd, err := readProgress(r, p, &beadcomments.Reader{Runner: r, Dir: p.Root})
 	if err != nil {
 		return progress.Report{}, err
 	}
@@ -156,7 +156,7 @@ func progressReport(r iexec.Runner, p *config.Project, prefix string, hours int,
 // progressRead is what reports need from bd, read once for any number of
 // them: every bead at once; the rig's working chain and every bead's comments
 // when the first report needs them. Three bd starts at most, whatever the
-// number of beads or reports (ini-s4uv).
+// number of beads or reports (ini-s4uv), and a fourth where bd refuses SQL.
 type progressRead struct {
 	r        iexec.Runner
 	p        *config.Project
@@ -165,7 +165,9 @@ type progressRead struct {
 	comments func() beadcomments.All
 }
 
-func readProgress(r iexec.Runner, p *config.Project) (*progressRead, error) {
+// readProgress lists the rig's beads; comments is the rig's reader, kept by a
+// caller that reads the rig again.
+func readProgress(r iexec.Runner, p *config.Project, comments *beadcomments.Reader) (*progressRead, error) {
 	rd := &progressRead{r: r, p: p}
 	raw, err := r.RunInDir(p.Root, "bd", "list", "--all", "--limit", "0", "--json")
 	if err == nil {
@@ -180,10 +182,13 @@ func readProgress(r iexec.Runner, p *config.Project) (*progressRead, error) {
 		return chain, notes
 	})
 	rd.comments = sync.OnceValue(func() beadcomments.All {
-		all, err := beadcomments.Read(context.Background(), r, p.Root)
-		if err != nil {
-			return nil // every bead then reads as not read
+		var needs []beadcomments.Need
+		for _, b := range rd.all {
+			if b.Status != "open" { // a report has no use for an open bead's
+				needs = append(needs, beadcomments.Need{ID: b.ID, Count: b.CommentCount, Closed: b.Status == "closed"})
+			}
 		}
+		all, _ := comments.Rig(context.Background(), needs) // after a failure every bead reads as not read
 		return all
 	})
 	return rd, nil
@@ -240,8 +245,8 @@ func progressWorkingChain(r iexec.Runner, root string, notes *[]string) []string
 }
 
 // commentsOf is the comments of every bead the report uses (those past open,
-// and the closed ones for the engineer split). A bead the read has fewer
-// comments for than the list counted was not read, and the note counts it.
+// and the closed ones for the engineer split). A bead that was not read is
+// counted in the note.
 func (rd *progressRead) commentsOf(beads []progress.Bead, notes *[]string) map[string][]progress.Comment {
 	out := make(map[string][]progress.Comment, len(beads))
 	failed := 0
@@ -249,7 +254,7 @@ func (rd *progressRead) commentsOf(beads []progress.Bead, notes *[]string) map[s
 		if b.Status == "open" {
 			continue
 		}
-		cs, ok := rd.comments().Of(b.ID, b.CommentCount)
+		cs, ok := rd.comments()[b.ID]
 		if !ok {
 			failed++
 			continue

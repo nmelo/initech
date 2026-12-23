@@ -115,6 +115,8 @@ func (f *progressFake) RunInDir(dir, name string, args ...string) (string, error
 			}
 		}
 		return listByStatus(raw, args)
+	case name == "bd" && len(args) == 4 && args[1] == "sql":
+		return "", errors.New("Error: 'bd sql' is not yet supported in embedded mode") // the fixture's rig is an embedded one
 	case name == "bd" && strings.Join(args, " ") == "--readonly export":
 		return f.export(data)
 	case name == "gh" && len(args) > 1 && args[0] == "run" && args[1] == "view":

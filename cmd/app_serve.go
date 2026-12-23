@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nmelo/initech/internal/appserve"
+	"github.com/nmelo/initech/internal/beadcomments"
 	"github.com/nmelo/initech/internal/config"
 	iexec "github.com/nmelo/initech/internal/exec"
 	"github.com/nmelo/initech/internal/progress"
@@ -457,6 +458,9 @@ type appBackend struct {
 	runner iexec.Runner
 	report func(dir, why string) // told once when a rig folder does not answer or is refused
 
+	readersMu sync.Mutex
+	readers   map[string]*beadcomments.Reader // by rig folder
+
 	scanOnce sync.Once
 	folders  *appserve.FolderScan
 
@@ -646,7 +650,7 @@ func (b *appBackend) ActiveProgress(r appserve.Rig) ([]progress.Report, error) {
 	if !p.Beads.IsEnabled() {
 		return nil, nil
 	}
-	rd, err := readProgress(b.runner, p)
+	rd, err := readProgress(b.runner, p, b.commentReader(p.Root))
 	if err != nil {
 		return nil, err
 	}
@@ -682,7 +686,26 @@ func (b *appBackend) Progress(r appserve.Rig, prefix string) (progress.Report, e
 	if err != nil {
 		return progress.Report{}, err
 	}
-	return progressReport(b.runner, p, prefix, appServeProgressHours, p.Beads.Value(), progressNow().UTC())
+	rd, err := readProgress(b.runner, p, b.commentReader(p.Root))
+	if err != nil {
+		return progress.Report{}, err
+	}
+	return rd.report(prefix, appServeProgressHours, p.Beads.Value(), progressNow().UTC()), nil
+}
+
+// commentReader is the rig at root's comment reader, one for the life of the
+// service: one service reads rigs whose bd answers SQL and rigs whose bd
+// refuses it.
+func (b *appBackend) commentReader(root string) *beadcomments.Reader {
+	b.readersMu.Lock()
+	defer b.readersMu.Unlock()
+	if b.readers == nil {
+		b.readers = map[string]*beadcomments.Reader{}
+	}
+	if b.readers[root] == nil {
+		b.readers[root] = &beadcomments.Reader{Runner: b.runner, Dir: root}
+	}
+	return b.readers[root]
 }
 
 // Screen is the pane's last lines, as initech peek reads them.

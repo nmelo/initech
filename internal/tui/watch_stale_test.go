@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -271,17 +270,17 @@ func TestWatchStaleAtDeadlinePoll(t *testing.T) {
 			if err := yaml.Unmarshal([]byte("stuck_after: 1m\n"), &tu.project.Beads); err != nil {
 				t.Fatal(err)
 			}
-			has, comments := projectHasBeads, bdAllComments
-			t.Cleanup(func() { projectHasBeads, bdAllComments = has, comments })
+			has, comments := projectHasBeads, bdBeadComments
+			t.Cleanup(func() { projectHasBeads, bdBeadComments = has, comments })
 			projectHasBeads = func(string) bool { return true }
 			reads := 0
-			bdAllComments = func(context.Context, string) (beadcomments.All, error) {
+			bdBeadComments = answerComments(func() (beadcomments.All, error) {
 				reads++
 				if fresh {
 					return beadcomments.All{"a": {{CreatedAt: wcT0.Add(time.Second)}}}, nil
 				}
 				return beadcomments.All{}, nil
-			}
+			})
 			stubBeads(t, func() []bdBead {
 				return []bdBead{{ID: "a", Title: "Build", Status: "in_progress", Assignee: "eng2", UpdatedAt: wcT0}}
 			})

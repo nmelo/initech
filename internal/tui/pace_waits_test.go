@@ -29,15 +29,15 @@ type waitsRig struct {
 func waitsTUI(t *testing.T, r *waitsRig) (*TUI, *lineRecorder) {
 	t.Helper()
 	isolateRepoCache(t)
-	origL, origC, origT, origG, origH, origB := bdListBeads, bdStatusCustom, gitTagExists, ghRunStatus, projectHasBeads, bdAllComments
+	origL, origC, origT, origG, origH, origB := bdListBeads, bdStatusCustom, gitTagExists, ghRunStatus, projectHasBeads, bdBeadComments
 	t.Cleanup(func() {
-		bdListBeads, bdStatusCustom, gitTagExists, ghRunStatus, projectHasBeads, bdAllComments = origL, origC, origT, origG, origH, origB
+		bdListBeads, bdStatusCustom, gitTagExists, ghRunStatus, projectHasBeads, bdBeadComments = origL, origC, origT, origG, origH, origB
 	})
 	bdListBeads = func(ctx context.Context, dir string) ([]bdBead, error) { r.lists.Add(1); return r.beads, nil }
 	bdStatusCustom = func(ctx context.Context, dir string) (string, error) {
 		return "ready_for_qa,in_qa,qa_passed,waiting", nil
 	}
-	bdAllComments = func(context.Context, string) (beadcomments.All, error) { return beadcomments.All{}, nil }
+	bdBeadComments = answerComments(func() (beadcomments.All, error) { return beadcomments.All{}, nil })
 	gitTagExists = func(ctx context.Context, url, name string) (bool, error) { r.tagCalls.Add(1); return r.tags[name], nil }
 	ghRunStatus = func(ctx context.Context, slug, id string) (string, bool, error) {
 		r.runCalls.Add(1)
