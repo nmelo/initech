@@ -1023,7 +1023,12 @@ and dividers in status lines below the complete box. Claude's own hints still co
 Two views in a row of a box without the message end the wait: after an Enter it went in, without
 one its sender is told. A message that never showed is looked for during the whole five minutes.
 
-A replacement pane carries the message on: a resumed Claude Code session keeps its draft. The log line
+A replacement pane carries the message on: a resumed Claude Code session keeps its draft. If the new
+box stays without it for ten seconds, the sender is told and the next message goes in.
+
+When Enter is pressed and initech can read no input box for ten seconds, later messages no longer
+wait: each is typed with one Enter, and its sender hears that it may or may not have arrived. A paste
+of yours from another window never waits. The log line
 `text in the box ended` names the receipt, the outcome, the reason and the Enters pressed.
 
 After pressing Enter, initech counts a message as delivered only when it has seen the message in the

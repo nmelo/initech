@@ -34,6 +34,7 @@ type boxSeat struct {
 	over    []string      // a Codex question over the box
 	inFold  string        // what the label stands for
 	read    int           // how much of the input take has used
+	odd     bool          // Claude: a box drawn in a way initech does not know
 	stash   string        // Claude: the draft Ctrl+S put away, back after the next turn
 }
 
@@ -203,6 +204,12 @@ func (s *boxSeat) render() string {
 			foot = "esc to cancel      auto · Model · high"
 		}
 		return strings.Join(append(rows, rule, "> "+indent(s.box), rule, foot), "\n")
+	}
+	if s.odd {
+		for _, turn := range s.turns {
+			rows = append(rows, "• "+indent(turn), "")
+		}
+		return strings.Join(append(rows, "[ "+indent(s.box)+" ]", "  Model · 5%"), "\n")
 	}
 	if s.family == "claude" {
 		rule := strings.Repeat("─", 100)

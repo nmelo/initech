@@ -60,6 +60,11 @@ type boxText struct {
 	claude *pendingSubmit // the proof for a Claude box, nil for the other agents
 	above  bool           // Claude: our text shows above the box, and did not before
 	passed time.Time      // when a later send last went past a text that was left
+	blind  bool           // Claude: an Enter is out and no box has been read since, so later mail goes past it
+	boxAt  time.Time      // Claude: the last read that showed a whole box or a dialog
+	moved  bool           // Claude: carried to a new pane, and not seen there yet
+	known  bool           // what seen was before the move
+	gone   time.Time      // moved: since when the new pane's box shows no part of it
 }
 
 // codexFoldedDraft is the label Codex 0.177.3 shows for a paste above 1,000
@@ -191,8 +196,8 @@ func (p *Pane) keepBoxText(b *boxText) SendVerdict {
 	if p.operatorKeys.Load() != b.keys {
 		return p.endBoxText(b, p.typedAfterVerdict())
 	}
-	if old := p.boxText; old != nil && old != b { // left, and its sender told
-		p.endBoxText(old, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: "a later message stands in the box"})
+	if old := p.boxText; old != nil && old != b { // left or blind: a later message went past it
+		p.endBoxText(old, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, old.msg.Arrived)})
 	}
 	b.waitSince = time.Now()
 	b.kept = true
@@ -206,7 +211,7 @@ func (p *Pane) keepBoxText(b *boxText) SendVerdict {
 func (p *Pane) setBoxText(b *boxText) {
 	p.boxText = b
 	p.boxStands.Store(b != nil)
-	p.boxWaits.Store(b != nil && !b.left)
+	p.boxWaits.Store(b != nil && !b.left && !b.blind)
 }
 
 // heldBoxVerdict is what a sender hears while initech goes on with his text.
@@ -296,7 +301,7 @@ func (p *Pane) tendBoxText() {
 		return
 	}
 	p.tendBoxTextLocked()
-	gone := p.boxText == nil || p.boxText.claude != nil && p.boxText.left
+	gone := p.boxText == nil || p.boxText.claude != nil && !p.boxWaits.Load()
 	p.sendMu.Unlock()
 	if gone && p.QueueLen() > 0 {
 		p.startModalDrain()
@@ -331,6 +336,7 @@ func (p *Pane) tendBoxTextLocked() {
 		return
 	}
 	f := b.frame(p)
+	p.noteBlind(b, f, now)
 	if stuck := p.inputWedged(); stuck || b.stuck {
 		b.stuck = stuck
 		if b.enters > 0 {
@@ -365,7 +371,7 @@ func (p *Pane) tendBoxTextLocked() {
 	}
 	switch {
 	case b.holdsExactly(p, f):
-		b.seen = true
+		b.seen, b.moved, b.gone = true, false, time.Time{}
 		b.emptyReads = 0
 		if b.left || now.Sub(b.lastEnter) < boxEnterGap || r == grokReader && f.busy {
 			b.oursReads = 0
@@ -391,6 +397,17 @@ func (p *Pane) tendBoxTextLocked() {
 		p.enterBoxText(b, f)
 	case f.box && f.draft == "", b.replaced(p, f):
 		b.oursReads = 0
+		if b.moved {
+			if b.gone.IsZero() {
+				b.gone = now
+			}
+			if now.Sub(b.gone) < boxEnterGap {
+				return // a kept draft comes with the first whole box, or soon after
+			}
+			b.seen = b.known
+			p.endBoxText(b, boxClosedVerdict(p, b))
+			return
+		}
 		if now.Sub(b.passed) < boxEnterGap {
 			b.emptyReads = 0 // Claude puts the stashed text back after the send that passed it
 			return
@@ -406,7 +423,7 @@ func (p *Pane) tendBoxTextLocked() {
 		p.endBoxText(b, v)
 		return
 	default:
-		b.oursReads, b.emptyReads = 0, 0
+		b.oursReads, b.emptyReads, b.gone = 0, 0, time.Time{}
 	}
 	if b.emptyReads == 1 {
 		return // one empty look can be a repaint: never the last word
@@ -436,7 +453,11 @@ func (p *Pane) boxGoneVerdict(b *boxText) SendVerdict {
 // boxClosedVerdict is the end of a text whose pane ended with it.
 func boxClosedVerdict(p *Pane, b *boxText) SendVerdict {
 	if b.enters == 0 && b.seen {
-		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: %s ended with your text in its box; send it again", p.name)}
+		next := "send it again"
+		if b.claude != nil {
+			next = "peek before you send it again" // the resumed session can bring it back
+		}
+		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: %s ended with your text in its box; %s", p.name, next)}
 	}
 	return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Arrived)}
 }

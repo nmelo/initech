@@ -205,3 +205,128 @@ func TestClaudeBox_TheSameWordsAtADialogWaitOnce(t *testing.T) {
 		}
 	})
 }
+
+// A box initech cannot read must not stop an agent's mail: each message is
+// typed with one Enter, and the next one follows ten seconds later.
+func TestClaudeBox_ABoxInAnUnknownShapeDoesNotStopTheMail(t *testing.T) {
+	claudeSeat(t, func(t *testing.T, s *boxSeat) {
+		s.set(func() { s.odd = true })
+		all := []string{boxNote, "Then feed the hens again", "Last, lock the garden gate"}
+		for _, text := range all {
+			if v := s.send(text); v.Outcome != DeliveryHeld {
+				t.Errorf("%q is answered %+v", text, v)
+			}
+		}
+		s.ticks(50 * time.Second)
+		if got := s.sent(); got != strings.Join(all, "|") {
+			t.Fatalf("within a minute the agent got %q", got)
+		}
+		if n := s.f.enters.Load(); n != 3 {
+			t.Fatalf("%d Enters for three messages", n)
+		}
+		s.ticks(6 * time.Minute)
+		if got := s.told(); len(got) != 3 {
+			t.Fatalf("each sender hears once that it may have arrived: %+v", got)
+		}
+	})
+}
+
+// The twin: a Claude that is still starting draws its box after five seconds,
+// with our text in it. The next message waits for that one.
+func TestClaudeBox_ABoxThatComesLateKeepsTheMailWaiting(t *testing.T) {
+	claudeSeat(t, func(t *testing.T, s *boxSeat) {
+		s.set(func() { s.odd, s.ignores = true, 1 })
+		s.send(boxNote)
+		s.send("Then feed the hens again")
+		s.ticks(5 * time.Second)
+		if n := s.p.QueueLen(); n != 1 {
+			t.Fatalf("%d waiting before the box is drawn, want 1", n)
+		}
+		s.set(func() { s.odd = false })
+		s.ticks(4 * time.Second)
+		if n := s.p.QueueLen(); n != 1 {
+			t.Fatalf("%d waiting while our text stands in the box, want 1", n)
+		}
+		s.ticks(time.Minute)
+		if got := s.sent(); got != boxNote+"|Then feed the hens again" {
+			t.Fatalf("the agent got %q", got)
+		}
+	})
+}
+
+// With no Enter out the text does stand in the box, read or not.
+func TestClaudeBox_WithNoEnterOutTheMailWaitsForTheBox(t *testing.T) {
+	claudeSeat(t, func(t *testing.T, s *boxSeat) {
+		s.late = 3 * time.Second
+		s.send(boxNote)
+		s.send("Then feed the hens again")
+		s.set(func() { s.odd = true })
+		s.ticks(time.Minute)
+		if n := s.p.QueueLen(); n != 1 || s.f.enters.Load() != 0 {
+			t.Fatalf("%d waiting, %d Enters", n, s.f.enters.Load())
+		}
+	})
+}
+
+// People restart an agent exactly when something is stuck in it. A new pane
+// whose box is empty is free within seconds, and the sender hears once.
+func TestClaudeBox_AfterARestartAnEmptyBoxStopsNoMail(t *testing.T) {
+	claudeSeat(t, func(t *testing.T, s *boxSeat) {
+		s.ignores = 99
+		first := s.send(boxNote)
+		n := s.swapped(t)
+		synctest.Wait()
+		if v := n.send("Then feed the hens again"); v.Outcome != DeliveryHeld {
+			t.Errorf("right after the restart: %+v", v)
+		}
+		n.ticks(30 * time.Second)
+		if got := n.sent(); got != "Then feed the hens again" {
+			t.Fatalf("within half a minute the new pane got %q", got)
+		}
+		oneLine(t, n, first, "may or may not have arrived")
+	})
+}
+
+// Seen in the box and no Enter pressed: the draft can still come back with the
+// session, so nobody is asked for a second copy.
+func TestClaudeBox_ALostDraftIsNotAskedForAgain(t *testing.T) {
+	claudeSeat(t, func(t *testing.T, s *boxSeat) {
+		s.late = 1600 * time.Millisecond
+		first := s.send(boxNote)
+		time.Sleep(time.Second)
+		s.p.tendBoxText() // seen, and one look presses nothing
+		n := s.swapped(t)
+		synctest.Wait()
+		n.ticks(30 * time.Second)
+		oneLine(t, n, first, "eng2 ended with your text in its box; peek before you send it again")
+	})
+}
+
+// The resumed session draws the kept draft after five seconds.
+func TestClaudeBox_AKeptDraftIsSubmittedOnce(t *testing.T) {
+	claudeSeat(t, func(t *testing.T, s *boxSeat) {
+		s.ignores = 99
+		s.send(boxNote)
+		n := s.swapped(t)
+		synctest.Wait()
+		n.ticks(5 * time.Second)
+		n.set(func() { n.box = boxNote })
+		n.ticks(time.Minute)
+		if n.got(boxNote) != 1 || n.f.enters.Load() != 1 || len(n.told()) != 0 {
+			t.Fatalf("got it %d times with %d Enters", n.got(boxNote), n.f.enters.Load())
+		}
+	})
+}
+
+// A person's paste from a second window is typing. It never waits.
+func TestClaudeBox_APersonsPasteNeverWaits(t *testing.T) {
+	claudeSeat(t, func(t *testing.T, s *boxSeat) {
+		s.late = 3 * time.Second
+		s.send(boxNote)
+		s.send("Then feed the hens again")
+		s.p.SendOperatorText("a person's own paste", false)
+		if all, _, _ := s.f.stream(); !strings.Contains(all, "a person's own paste") || s.p.QueueLen() != 1 {
+			t.Fatalf("the paste was not typed, %d waiting", s.p.QueueLen())
+		}
+	})
+}

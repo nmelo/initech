@@ -72,11 +72,29 @@ func (b *boxText) turnShown(p *Pane, f agentFrame) bool {
 	return b.proof.userTurn(r, f.transcript) || b.proof.queueIndex(r, f.queued) != -1
 }
 
+// noteBlind lets later mail pass a Claude text whose Enter is out while no box
+// can be read. Such a message mostly went in, and a Claude Code that draws its
+// box in a way initech does not know would otherwise take one message in five
+// minutes. The record stays: its sender still hears of it, and a box that shows
+// up again stops the mail behind it. With no Enter out the text does stand in
+// the box, and the mail waits.
+func (p *Pane) noteBlind(b *boxText, f agentFrame, now time.Time) {
+	if b.claude == nil || b.left {
+		return
+	}
+	if f.box || f.dialog || p.dialogLatched() || p.inputWedged() {
+		b.boxAt, b.blind = now, false
+	} else if b.enters > 0 && now.Sub(later(b.lastEnter, b.boxAt)) >= boxEnterGap {
+		b.blind = true
+	}
+	p.boxWaits.Store(!b.blind)
+}
+
 // replaced reports a Claude box that held our text and now holds another one:
 // Claude puts a stashed draft back, or offers a next message. Only a box that
 // shows no part of ours counts.
 func (b *boxText) replaced(p *Pane, f agentFrame) bool {
-	if b.claude == nil || !b.seen || !f.box || f.draft == "" {
+	if b.claude == nil || !b.seen && !b.moved || !f.box || f.draft == "" {
 		return false
 	}
 	tail, _, _ := composerTailFromRows(f.screen)
@@ -113,7 +131,8 @@ func (p *Pane) newClaudeBoxText(ps *pendingSubmit) *boxText {
 	}
 	if rows := ps.screenBefore; rows != nil {
 		b.turnBefore = bodyShownAbove(rows, ps)
-		_, _, b.before.box = composerTailFromRows(rows)
+		shape, _ := submitFrameRows(rows)
+		b.before.box = shape == wholeBox
 		if cols, _ := p.emuSize(); submitHasDraft(rows, cols) {
 			b.before.draft, _ = submitBox(rows)
 		}
@@ -174,8 +193,11 @@ func (p *Pane) reportClaudeEnd(ps *pendingSubmit, ev AgentEvent) {
 // holdBehindBox keeps a message for a Claude pane while the box still holds a
 // text initech goes on with, or while mail waits that was sent behind one.
 func (p *Pane) holdBehindBox(text string, enter bool) (SendVerdict, bool) {
+	if p.byHand {
+		return SendVerdict{}, false // a person's paste is typing: it never waits
+	}
 	b := p.boxText
-	blocked := b != nil && !b.left
+	blocked := b != nil && p.boxWaits.Load()
 	p.mu.Lock()
 	draining := p.redelivering != nil && p.redelivering.Text == text && p.redelivering.Enter == enter
 	p.mu.Unlock()
@@ -230,8 +252,11 @@ func (p *Pane) moveBoxText(to *Pane) {
 		to.endBoxText(b, boxClosedVerdict(p, b))
 		return
 	}
-	// It has to be seen again there before an empty box says anything.
-	b.keys, b.seen, b.oursReads, b.emptyReads, b.waitSince = 0, false, 0, 0, time.Now()
+	// It has to be seen again there before an Enter, and a box that stays
+	// without it for ten seconds ends it (tendBoxTextLocked).
+	b.known, b.seen, b.moved, b.gone = b.seen || b.known, false, true, time.Time{}
+	b.keys, b.oursReads, b.emptyReads, b.blind = 0, 0, 0, false
+	b.waitSince, b.boxAt = time.Now(), time.Now()
 	b.claude.keysBeforePaste.Store(0)
 	to.setBoxText(b)
 	LogInfo("inject", "unsent text carried to the replacement pane", "pane", to.name, "receipt", b.msg.Receipt)
