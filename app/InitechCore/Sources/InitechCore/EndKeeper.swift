@@ -38,6 +38,13 @@ public struct EndKeeper: Equatable, Sendable {
         return atEnd && (new.content > old.content || new.room < old.room || old.room <= 0)
     }
 
+    /// owes says the end must be looked at once more when all is quiet: the room
+    /// or the content changed under him while he was at the end, and a view sent
+    /// there while things still move can stop short of it.
+    public func owes(from old: Shape, to new: Shape) -> Bool {
+        atEnd && (old.room != new.room || old.content != new.content)
+    }
+
     /// goes records that the view is on its way to the end: he asked, or sent a message.
     public mutating func goes() { atEnd = true }
     /// leaves records that the view was put elsewhere: back where he was reading.
