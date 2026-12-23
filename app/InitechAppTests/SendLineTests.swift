@@ -54,8 +54,10 @@ final class SendLineTests: XCTestCase {
     func testAfterSend_TheFieldOnTheScreenIsEmpty_ThoughItKeptItsOwnText() async throws {
         let first = try await typed()
         press()
-        keeps(first, old)
         await settle()
+        keeps(first, old) // the app is told nothing: its value stays empty
+        await settle()
+        XCTAssertEqual(text(first), old, "control: the field does not hold on to the text")
         XCTAssertEqual(sent, [old])
         XCTAssertEqual(held.draft, "")
         XCTAssertEqual(text(field), "", "the old message stays in the line")
@@ -80,9 +82,11 @@ final class SendLineTests: XCTestCase {
         let first = try await typed()
         first.becomeFirstResponder()
         await settle()
+        XCTAssertTrue(first.isFirstResponder, "control: the keyboard was up")
         press()
-        try await waitForMain { self.field?.isFirstResponder == true }
+        await settle()
         let now = try XCTUnwrap(field)
+        XCTAssertTrue(now.isFirstResponder, "the keyboard went away with Send")
         (now as? UITextView)?.insertText("and one more")
         (now as? UITextField)?.insertText("and one more")
         await settle()

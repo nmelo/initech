@@ -726,7 +726,11 @@ struct InputBar: View {
     }
 
     private var empty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    @FocusState private var typing: Bool
+    /// focus is the number of the field that has the keyboard. By number, so that
+    /// the keyboard goes over from one field to the next without leaving: a plain
+    /// yes was still yes when the new field came, and nothing gave it the keyboard.
+    @FocusState private var focus: Int?
+    private var typing: Bool { focus != nil }
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -738,15 +742,15 @@ struct InputBar: View {
                 .font(Theme.mono(.body))
                 .foregroundStyle(Theme.bright)
                 .tint(Theme.red)
-                .focused($typing)
+                .focused($focus, equals: box.fresh)
                 // The lowercase prompt is what the field showed as its name; it is "Message" to VoiceOver and the tests.
                 .accessibilityLabel("Message")
                 .accessibilityIdentifier("Message")
-                .onAppear { if box.takeKeyboard() { typing = true } }
+                .onAppear { if box.takeKeyboard() { focus = box.fresh } }
                 .id(box.fresh)
                 #if DEBUG
                 // -initech-debug-focus: the keyboard comes up by itself, so that state can be looked at from the Mac.
-                .onAppear { if UITestHooks.focus { DispatchQueue.main.async { typing = true } } }
+                .onAppear { if UITestHooks.focus { DispatchQueue.main.async { focus = box.fresh } } }
                 #endif
             Button {
                 box.press($draft, typing: typing, send: send)
