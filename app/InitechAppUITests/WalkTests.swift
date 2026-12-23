@@ -75,7 +75,7 @@ final class WalkTests: XCTestCase {
     // MARK: films: what no still shows
 
     /// He reads higher up in a long reply while a reply, his own line from the
-    /// Mac, a dialog and the keyboard come in; then he goes down himself.
+    /// Mac and the keyboard come in; then he goes down himself.
     func testFilm_ReadingWhileThingsComeIn() throws {
         launch()
         element("Rig A").tap()
@@ -159,7 +159,7 @@ final class WalkTests: XCTestCase {
         try stop("rigs-open")
         slide(element("eng1 · rig-a"))
         try stop("rigs-key")
-        app.buttons["rig-d, 0 panes"].tap()
+        app.buttons["rig-d, could not be read"].tap()
         pause(1)
         try stop("rigs-unread")
     }
@@ -256,6 +256,18 @@ final class WalkTests: XCTestCase {
         element("qa1").tap()
         see("unsent in its input box")
         try stop("pane-unsent")
+        back()
+        // A long text left in the box, with a list strip under it.
+        var full = WalkFixtures.status
+        for r in full.rigs.indices { for a in full.rigs[r].agents.indices where full.rigs[r].agents[a].role == "qa1" {
+            full.rigs[r].agents[a].draft = (1...9).map { "line \($0) of a long text left in the box, which nobody has sent yet" }.joined(separator: "\n")
+            full.rigs[r].agents[a].strip = ["#1 Keep the old label printer? Recommended: no.", "#2 Order two spare brackets with the next van? Recommended: yes, they are on every site."]
+        } }
+        server.status = full
+        launch()
+        element("qa1").tap()
+        see("unsent in its input box")
+        try stop("pane-bands")
         back()
         element("the old workshop").tap()
         see("Could not read")
@@ -449,6 +461,11 @@ final class WalkTests: XCTestCase {
         element("Integration and release").tap()
         pause(2)
         try stop("large-pane")
+        // The step before, where the header still has its context blocks.
+        launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXL"])
+        element("Integration and release").tap()
+        pause(2)
+        try stop("header-xxl")
     }
 
     // MARK: light mode, and an iPad on its side

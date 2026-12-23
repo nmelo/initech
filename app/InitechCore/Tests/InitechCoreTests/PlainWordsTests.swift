@@ -6,7 +6,7 @@ final class PlainWordsTests: XCTestCase {
     func testAnAnswerTheAppCannotRead_IsSaidPlainly() {
         var caught: Error?
         do { _ = try JSONDecoder.service.decode(StatusReply.self, from: Data(#"{"rigs": 7}"#.utf8)) } catch { caught = error }
-        XCTAssertEqual(plainWords(caught!), "it sent an answer this app cannot read")
+        XCTAssertEqual(plainWords(caught!), "the Mac sent an answer this app cannot read")
         XCTAssertEqual(plainWords(NSError(domain: "x", code: 3)), "something went wrong in the app")
     }
 

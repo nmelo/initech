@@ -130,6 +130,12 @@ final class HomeModel: ObservableObject {
     /// unread says the service could not read this rig at its last try.
     func unread(_ rig: String) -> Bool { rigs.first { $0.rig == rig }?.unread ?? false }
 
+    /// paneCount is how many panes a rig has, nil when it could not be read and none were seen before.
+    func paneCount(_ rig: String) -> Int? {
+        guard let r = rigs.first(where: { $0.rig == rig }), !(r.unread && r.agents.isEmpty) else { return nil }
+        return r.agents.count
+    }
+
     /// mayRun is false only when a read said the pane is not there. A rig that
     /// could not be read, or a status that never came, says nothing of its panes.
     func mayRun(_ ref: PaneRef) -> Bool { !rigsLoaded || hasPane(ref) || unread(ref.rig) }

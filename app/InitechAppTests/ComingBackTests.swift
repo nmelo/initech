@@ -47,6 +47,20 @@ final class ComingBackTests: XCTestCase {
         }
     }
 
+    /// The line about a pane that stopped is about the last push; it leaves once he opens another pane.
+    func testTheLineAboutAStoppedPane_LeavesWhenHeOpensOne() async throws {
+        let mac = StubMac(), inbox = PushInbox()
+        mac.rigsNow = [Fx.rig("rig-a", [Fx.agent("eng1", state: "idle", beads: nil, context: 5)])]
+        mac.pages = [Conversation(session: "s", messages: [Fx.msg("m1", .agent, "hi")], startReached: true, before: 0)]
+        inbox.tap(.pane(PaneRef(rig: "rig-a", pane: "eng9")))
+        let home = HomeModel(service: mac)
+        let (window, _) = try shown(home, inbox, Place())
+        defer { window.isHidden = true }
+        try await waitForMain { inbox.notice == "eng9 is no longer running in rig-a." }
+        home.open(ref)
+        try await waitForMain { inbox.notice == nil }
+    }
+
     /// The app locks while the first read is still out: the view is gone, so it
     /// opens no feed behind the lock and leaves a tapped push for the next one.
     func testALockDuringTheFirstRead_OpensNoFeed_AndKeepsATappedPush() async throws {

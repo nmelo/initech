@@ -512,8 +512,37 @@ final class PaneFlowUITests: XCTestCase {
         XCTAssertEqual((field.value as? String)?.lowercased(), "and two")
     }
 
-    /// A message that did not go in says why and has two keys; an unsent text
-    /// in the pane's own box can be hidden, and nothing is sent for it.
+    /// An unsent text in the pane's own box can be hidden, here only: nothing is
+    /// sent for it, the list strip beside it stays, another text shows again,
+    /// and with both bands there the conversation still scrolls.
+    func testAnUnsentTextInThePanesBox_CanBeHidden() throws {
+        try XCTSkipIf(server == nil, "fixture only")
+        func holds(_ text: String) -> StatusReply {
+            var s = status(a: "pending", banner: "none", screen: ["❯ \(text)"])
+            s.rigs[0].agents[0].draft = text
+            s.rigs[0].agents[0].strip = ["#1 Release tonight? Recommend yes"]
+            return s
+        }
+        server?.status = holds("looks good, land it")
+        try openPaneA()
+        let band = app.descendants(matching: .any)["pane-screen"].firstMatch
+        XCTAssertTrue(band.waitForExistence(timeout: 10), "the unsent text does not show")
+        XCTAssertTrue(band.label.contains("looks good, land it"), band.label)
+        XCTAssertTrue(element("Release tonight?").exists, "the list strip does not show")
+        conversation.swipeDown(velocity: .slow)
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(entry(120).exists && entry(120).isHittable, "with the bands there the conversation does not scroll")
+        app.buttons["Hide the unsent text"].tap()
+        XCTAssertTrue(band.waitForNonExistence(timeout: 5), "it could not be hidden")
+        XCTAssertTrue(element("Release tonight?").exists, "hiding it took the list strip too")
+        XCTAssertFalse(server!.requests.contains { $0.method == "POST" }, "hiding it sent something to the Mac")
+        server?.status = holds("no, wait for the tests")
+        emit(1, from: 121) // the open pane speaks, and its status is read again
+        XCTAssertTrue(band.waitForExistence(timeout: 15), "another text in that box does not show")
+        XCTAssertTrue(band.label.contains("no, wait for the tests"), band.label)
+    }
+
+    /// A message that did not go in says why and has two keys.
     func testAMessageThatDidNotGoIn_IsSentAgainOrRemoved() throws {
         try XCTSkipIf(server == nil, "fixture only")
         server?.setSendVerdict(rig: "initech", pane: paneA, SendResult(verdict: "refused", words: "\(paneA) is not running"))

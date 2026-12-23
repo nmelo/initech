@@ -48,7 +48,7 @@ struct RigsAccordion: View {
                 // Too many rigs for their headers to share the screen: a plain list.
                 VStack(spacing: 0) {
                     ForEach(Array(rigs.enumerated()), id: \.element.rig) { _, rig in
-                        header(rig.rig, count: rig.panes.count, open: true) {}
+                        header(rig.rig, count: home.paneCount(rig.rig), open: true) {}
                         rows(rig)
                     }
                 }
@@ -83,7 +83,7 @@ struct RigsAccordion: View {
                     .allowsHitTesting(layout.window[k] > 1)
                     .accessibilityHidden(layout.window[k] <= 1)
                     .offset(y: layout.headerY[k] + headerHeight)
-                header(rig.rig, count: rig.panes.count, open: layout.window[k] > 1) {
+                header(rig.rig, count: home.paneCount(rig.rig), open: layout.window[k] > 1) {
                     // Quick: a tap on a header should feel like a switch, however far it travels.
                     withAnimation(.easeOut(duration: 0.18)) { position.scrollTo(y: stack.offset(opening: k)) }
                 }
@@ -94,13 +94,13 @@ struct RigsAccordion: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    private func header(_ rig: String, count: Int, open: Bool, tap: @escaping () -> Void) -> some View {
+    private func header(_ rig: String, count: Int?, open: Bool, tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
             HStack(spacing: 9) {
                 Text(open ? "▾" : "▸").foregroundStyle(open ? Theme.red : Theme.dim)
                 Text(rig).fontWeight(.bold).foregroundStyle(Theme.bright)
                 Spacer()
-                Text("\(count)").foregroundStyle(Theme.soft)
+                Text(count.map(String.init) ?? "not read").foregroundStyle(count == nil ? Theme.dim : Theme.soft).lineLimit(1)
             }
             .font(Theme.mono(.subheadline))
             .padding(.horizontal, 20)
@@ -109,7 +109,7 @@ struct RigsAccordion: View {
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(rig), \(count) panes")
+        .accessibilityLabel(count.map { "\(rig), \($0) panes" } ?? "\(rig), could not be read")
         .accessibilityAddTraits(.isHeader)
     }
 

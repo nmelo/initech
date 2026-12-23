@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import InitechApp
 @testable import InitechCore
@@ -33,5 +35,22 @@ final class BuildInfoTests: XCTestCase {
             throw XCTSkip("INITECH_EXPECT_COMMIT not set: run through app-tests.yml")
         }
         XCTAssertEqual(BuildInfo.commit(Bundle.main.infoDictionary ?? [:]), want)
+    }
+
+    /// The launch screen has the app's own near-black: without a colour of its
+    /// own iOS launches white in light mode.
+    @MainActor
+    func testTheLaunchScreen_HasTheAppsOwnColour() throws {
+        let launch = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UILaunchScreen") as? [String: Any], "no launch screen setting")
+        let name = try XCTUnwrap(launch["UIColorName"] as? String, "the launch screen names no colour")
+        let colour = try XCTUnwrap(UIColor(named: name), "no colour \(name) in the app")
+        func parts(_ c: UIColor, _ style: UIUserInterfaceStyle) -> [CGFloat] {
+            var (r, g, b, a): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+            c.resolvedColor(with: UITraitCollection(userInterfaceStyle: style)).getRed(&r, green: &g, blue: &b, alpha: &a)
+            return [r, g, b, a]
+        }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            for (x, y) in zip(parts(colour, style), parts(UIColor(Theme.bg), style)) { XCTAssertEqual(x, y, accuracy: 0.01) }
+        }
     }
 }

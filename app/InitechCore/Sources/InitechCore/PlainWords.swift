@@ -22,7 +22,7 @@ extension ServiceError: PlainlySaid {
 public func plainWords(_ error: Error) -> String {
     switch error {
     case let e as PlainlySaid: e.said
-    case is DecodingError: "it sent an answer this app cannot read"
+    case is DecodingError: "the Mac sent an answer this app cannot read"
     case is URLError: HTTPService.plainWords(error)
     default: "something went wrong in the app"
     }

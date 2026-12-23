@@ -221,6 +221,37 @@ final class WalkModelTests: XCTestCase {
     }
 
     /// The answer on its way was read before the event: it must not put the old state back.
+    /// The count beside a rig's name is of panes that were read: a rig that
+    /// could not be read has no count, not none.
+    func testARigThatCouldNotBeRead_HasNoCountOfPanes() async {
+        let mac = StubMac()
+        mac.rigsNow = [rig("rig-a", [], error: "initech status: context deadline exceeded"), rig("rig-b", [])]
+        let home = HomeModel(service: mac)
+        await home.reload()
+        XCTAssertNil(home.paneCount("rig-a"))
+        XCTAssertEqual(home.paneCount("rig-b"), 0)
+        mac.rigsNow = [rig("rig-a", [agent("eng1"), agent("eng2")])]
+        await home.reload()
+        XCTAssertEqual(home.paneCount("rig-a"), 2)
+        mac.rigsNow = [rig("rig-a", [], error: "initech status: context deadline exceeded")]
+        await home.reload()
+        XCTAssertEqual(home.paneCount("rig-a"), 2, "the panes last seen are kept, and so is their count")
+    }
+
+    /// Before the first answer, and after one that failed, nothing is known of any rig.
+    func testBeforeTheFirstAnswer_NoRigIsSaidToBeMissing() async {
+        let mac = StubMac()
+        let home = HomeModel(service: mac)
+        XCTAssertFalse(home.rigsLoaded)
+        mac.down = ServiceError.unreachable("this device is offline")
+        await home.reload()
+        XCTAssertFalse(home.rigsLoaded, "a Mac that did not answer has no rigs to speak of")
+        XCTAssertNotNil(home.problem)
+        mac.down = nil
+        await home.reload()
+        XCTAssertTrue(home.rigsLoaded, "control: an answer with no rig is an answer")
+    }
+
     /// A rig the service could not read at the first look after an unlock says
     /// nothing about its panes: the kept one is not "no longer running".
     func testARigThatCouldNotBeRead_DoesNotSayItsPaneStopped() async {
