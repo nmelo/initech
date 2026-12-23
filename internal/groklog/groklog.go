@@ -56,7 +56,10 @@ func Within(path string) bool {
 	if rel, err := filepath.Rel(root, path); err == nil && inside(filepath.ToSlash(rel)) {
 		return true
 	}
-	_, ok := below(root, path)
+	if _, ok := below(root, path); ok {
+		return true
+	}
+	_, ok := below(SessionsDir(), path) // which can itself be a link
 	return ok
 }
 

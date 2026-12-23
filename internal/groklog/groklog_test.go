@@ -144,6 +144,27 @@ func TestWithin_AllOfGroksFolderAndNothingElse(t *testing.T) {
 	}
 }
 
+// A sessions folder that is a link to another place is Grok's all the same, by
+// either name of a file in it.
+func TestWithin_ALinkedSessionsFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need a privilege there")
+	}
+	h := home(t)
+	kept := put(t, filepath.Join(h, "kept", "%2Fwork%2Fdemo", idA, "updates.jsonl"), "x")
+	if err := os.Mkdir(filepath.Join(h, ".grok"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(h, "kept"), SessionsDir()); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{kept, filepath.Join(folder(h, idA), "updates.jsonl")} {
+		if !Within(path) || ID(path) != idA {
+			t.Errorf("%s: within %v, id %q", path, Within(path), ID(path))
+		}
+	}
+}
+
 func TestHeadOf_WhoseItIsAndItsModel(t *testing.T) {
 	h := home(t)
 	path := put(t, filepath.Join(folder(h, idA), "updates.jsonl"), "{}\n")
