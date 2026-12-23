@@ -385,3 +385,34 @@ func TestClaudeBox_ALockedScreenLetsNoMailPass(t *testing.T) {
 		}
 	})
 }
+
+// SEEN on a real seat: the message that woke the agent and one that came while
+// it started were typed by two loops, and the later one went in first.
+func TestClaudeBox_TheMailThatWokeItGoesFirst(t *testing.T) {
+	for name, late := range map[string]time.Duration{"drawn at once": 0, "drawn late": 4 * time.Second} {
+		t.Run(name, func(t *testing.T) {
+			claudeSeat(t, func(t *testing.T, s *boxSeat) {
+				queued := func(text string) QueuedMessage {
+					return waitingFrom(newMessage(text, "eng1", true), time.Now())
+				}
+				woke := []QueuedMessage{queued(boxNote), queued("Then feed the hens again")}
+				s.p.typeInHand(woke)
+				s.p.mu.Lock()
+				s.p.messageQueue = []QueuedMessage{queued("Last, lock the garden gate")}
+				s.p.mu.Unlock()
+				s.p.drainModalQueue() // the tick, or the hold while it started
+				if got := s.sent(); got != "" {
+					t.Fatalf("the later message went in first: %q", got)
+				}
+				s.late = late
+				newTestTUI(s.p).typeWakeMail(s.p, woke)
+				s.ticks(5 * time.Second)
+				s.set(func() { s.late = 0 })
+				s.ticks(time.Minute)
+				if got := s.sent(); got != boxNote+"|Then feed the hens again|Last, lock the garden gate" {
+					t.Fatalf("the agent got %q", got)
+				}
+			})
+		})
+	}
+}

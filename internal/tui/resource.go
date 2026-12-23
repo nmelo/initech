@@ -605,6 +605,42 @@ func (p *Pane) QueueLen() int {
 	return len(p.messageQueue)
 }
 
+// typeWakeMail types the messages that woke np, in order, each with a gap, and
+// then lets the queue go. What was held while np started came after them, so
+// the queue waits for the last one (wakeMailInHand). When one stays in the box,
+// the rest goes back to the front of the queue and waits behind it there.
+func (t *TUI) typeWakeMail(np *Pane, msgs []QueuedMessage) {
+	for i, msg := range msgs {
+		if np.boxWaits.Load() {
+			np.mu.Lock()
+			np.messageQueue = append(slices.Clone(msgs[i:]), np.messageQueue...)
+			np.heldInHand = nil
+			np.mu.Unlock()
+			np.heldChanged()
+			break
+		}
+		np.typingNext() // marked typing in the held file before it goes in
+		v := t.injectText(np, msg)
+		np.typedOne()
+		if v.Receipt == "" {
+			np.settleReceipt(msg, v)
+		}
+		if len(msgs) > 1 {
+			time.Sleep(queueDrainInterval)
+		}
+	}
+	if np.QueueLen() > 0 {
+		np.startModalDrain()
+	}
+}
+
+// wakeMailInHand reports that a wake still types the mail that caused it.
+func (p *Pane) wakeMailInHand() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.heldInHand) > 0 || p.heldTyping != nil
+}
+
 // maybeDrainModalQueue re-delivers messages that were deferred while a Claude
 // modal was open (ini-7txh), once that modal has closed. Called from readLoop
 // after every PTY read; it is cheap when the queue is empty. The actual
@@ -698,6 +734,9 @@ func (p *Pane) drainModalQueue() {
 		p.mu.Unlock()
 		if !p.waitUntilReady(time.Until(windowEnd)) {
 			return
+		}
+		if p.wakeMailInHand() {
+			return // its end starts a drain (typeWakeMail)
 		}
 		m, ok := p.PopQueuedMessage()
 		if !ok {
@@ -1042,7 +1081,8 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 	}
 	if dead {
 		np.mu.Lock()
-		np.messageQueue = append(np.messageQueue, msgs...)
+		np.messageQueue = append(slices.Clone(msgs), np.messageQueue...)
+		np.heldInHand = nil // on the queue again, ahead of what came meanwhile
 		np.suspended = true
 		np.activity = StateSuspended
 		np.mu.Unlock()
@@ -1085,18 +1125,7 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 					"agent", agentName, "queued", len(msgs))
 			}
 		}
-		// Deliver queued messages with gaps.
-		for _, msg := range msgs {
-			np.typingNext() // marked typing in the held file before it goes in
-			v := t.injectText(np, msg)
-			np.typedOne()
-			if v.Receipt == "" {
-				np.settleReceipt(msg, v)
-			}
-			if len(msgs) > 1 {
-				time.Sleep(queueDrainInterval)
-			}
-		}
+		t.typeWakeMail(np, msgs)
 
 		// NOT gated on sawOutput, deliberately (ini-hbj4 round 3): the delivery
 		// loop above runs unconditionally, so a silent child's messages ARE
