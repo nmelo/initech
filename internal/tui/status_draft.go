@@ -22,7 +22,13 @@ type paneFrame struct {
 // mark that opens a row is neither.
 type rowInk struct{ faint, plain int }
 
-func copyPaneFrame(e *vt.Emulator) paneFrame {
+// copyPaneFrame copies p's screen, inside its lock; p is nil for a pane another
+// process runs. A question Codex draws over its input box shows in the cells
+// alone, so it is noted from the same frame, for agentFrameFrom.
+func copyPaneFrame(p *Pane, e *vt.Emulator) paneFrame {
+	if p != nil && p.agentReader() == codexReader {
+		p.noteCodexOverlay(e)
+	}
 	f := paneFrame{width: e.Width(), rows: readScreenRows(e), message: copyScreenRows(e, true), ink: make([]rowInk, e.Height())}
 	for y := range f.ink {
 		for x, first := 0, true; x < f.width; x++ {
@@ -60,7 +66,7 @@ func (p *Pane) statusDraft(f paneFrame) *string {
 	}
 
 	reader := p.agentReader()
-	box := reader.read(f.message)
+	box := p.agentFrameFrom(f.message)
 	if !box.box || box.codexScrolled || box.draftHidden > 0 {
 		return nil
 	}
@@ -168,7 +174,13 @@ func (p *Pane) noteUnframedBox(f paneFrame) {
 		return
 	}
 	for i, row := range f.message {
-		if isScrolledBoxRule(row) || i > 0 && isComposerPromptRow(row) && isComposerTopRule(f.message[i-1], f.width) {
+		if isScrolledBoxRule(row) {
+			return
+		}
+		if i == 0 || !isComposerPromptRow(row) {
+			continue
+		}
+		if top := f.message[i-1]; isComposerTopRule(top, f.width) || longTitleRule.MatchString(strings.TrimRight(top, " ")) {
 			return
 		}
 	}

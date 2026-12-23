@@ -148,7 +148,7 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		p.noteBoxWait(rows, now)
 		p.openStartupGate(now) // STARTING ends here for a watch line (ini-kbpo)
 		p.resolveHeldMail(now)
-		if p.QueuedMessageCount() > 0 && !p.dialogLatched() && !screenShowsModal(rows) && (p.agentReader() == noAgentReader || p.agentReader().read(rows).free()) {
+		if p.QueuedMessageCount() > 0 && !p.dialogLatched() && !screenShowsModal(rows) && (p.agentReader() == noAgentReader || p.agentFrameFrom(rows).free()) {
 			// Its own goroutine because the drain paces itself between
 			// messages; single-flight so a tick never starts a second drain
 			// beside one already running.

@@ -58,6 +58,8 @@ type agentFrame struct {
 	nextTool      bool // Codex will submit these items at its next tool call.
 	busy, dialog  bool
 	dialogName    string
+	overlay       bool   // a question, or the unsettled shape of one, is drawn over a live input box
+	writes        uint64 // the screen writes this frame was read at (readAgentFrame)
 	// menuFilter is the text in agy's input box above its open slash menu,
 	// the text the menu filters on ("" when no menu is open).
 	menuFilter string
@@ -209,6 +211,31 @@ func codexComposer(rows []string, bottomBlank bool) (int, int) {
 	return -1, -1
 }
 
+// codexOptionCursor is the selected row of a numbered question. A user's turn
+// has its "›" in the first column, an option never.
+var codexOptionCursor = regexp.MustCompile(`^\s+› \d+\. `)
+
+// codexToolQuestion reads a numbered question drawn in place of the input
+// box: its key row "enter to submit | esc to cancel" ends the screen, whole or
+// wrapped by a narrow pane, below the cursor. Unnamed it read as no box at
+// all, and held mail was dropped after emptyBoxHoldBound with nobody told of
+// the question. MEASURED, Codex 0.177.3, an MCP tool approval.
+func codexToolQuestion(rows []string) (string, bool) {
+	for i := len(rows) - 1; i > 0 && i >= len(rows)-3; i-- {
+		if !strings.HasPrefix(strings.TrimSpace(rows[i]), "enter to submit") {
+			continue
+		}
+		if !slices.ContainsFunc(rows[:i], codexOptionCursor.MatchString) {
+			return "", false
+		}
+		if strings.Contains(compactPromptText(strings.Join(rows[:i], "\n")), "MCPservertoruntool") {
+			return "tool approval", true
+		}
+		return "", true
+	}
+	return "", false
+}
+
 // codexTrustOption is the first option row of Codex's folder trust prompt,
 // the › cursor on it or not. MEASURED, Codex 0.170.
 var codexTrustOption = regexp.MustCompile(`^\s*›?\s*1\.\s+Trust and continue\s*$`)
@@ -251,6 +278,9 @@ func readCodexFrame(rows []string, bottomBlank bool) agentFrame {
 		return agentFrame{dialog: true, dialogName: "command approval"}
 	case "? / esc close":
 		return agentFrame{dialog: true, dialogName: "shortcuts"}
+	}
+	if name, ok := codexToolQuestion(rows); ok {
+		return agentFrame{dialog: true, dialogName: name}
 	}
 	i, end := codexComposer(rows, bottomBlank)
 	if codexTrustShown(rows, i) {

@@ -59,7 +59,9 @@ needs a retry), prints one line and exits with:
   0  queued by <agent>: runs at the next step of its running task, N ahead (Codex or agy)
   0  held for <agent>: queued behind a running task, N ahead (receipt <id>)
      (--after waits for idle on Codex and agy. Grok Build always waits for idle.)
-  0  held: <agent> is at a dialog (<name>), N ahead (receipt <id>)
+  0  held: <agent> is at a dialog (<name>), nothing typed; it goes in when
+     that closes, and after 10 minutes it is given up and reported, N ahead
+     (receipt <id>)
   0  withdrawn: <id> (send <agent> --withdraw <id> before typing starts)
   0  deferred to <agent> (a dialog is open, or the pane is not reading its input;
      delivered when it closes or reads again)

@@ -161,12 +161,12 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 	if emu == nil {
 		return
 	}
+	p, _ := pv.(*Pane)
 	emu.Lock()
-	frame := copyPaneFrame(emu.Emulator)
+	frame := copyPaneFrame(p, emu.Emulator)
 	emu.Unlock()
 	// The footer and the banner keep a space for each blank column.
 	rows, width := frame.rows, frame.width
-	p, _ := pv.(*Pane)
 	if p != nil && p.agentReader() == grokReader {
 		info.ContextPercent, info.Banner = grokStatus(rows, info.ModalLatched)
 		return
