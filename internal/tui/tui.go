@@ -228,11 +228,11 @@ type TUI struct {
 	// wake asks, stepped once a minute.
 	ceiling   ceilingState
 	processes processSampler
-	// seatFiles is the Codex and Grok seats' conversation files, codexModels
-	// the models of the Codex ones' last turns, for a list asked with detail (ini-k5he).
+	// seatFiles is the Codex, Grok and agy seats' conversation files, lastModels
+	// the models of their last turns, for a list asked with detail (ini-k5he).
 	seatFiles     seatFiles
 	seatFilesOnce sync.Once
-	codexModels   codexModels
+	lastModels    lastModels
 	// paneTexts answers which strips and unsent texts changed (ini-py2b).
 	paneTexts paneTexts
 	// The waits (ini-agq): each waiting bead's judged wait (main loop), the

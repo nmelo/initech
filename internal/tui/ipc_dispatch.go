@@ -94,7 +94,7 @@ type PaneInfo struct {
 	// sent with detail only (initech app-serve renders it as the conversation).
 	// Empty for a pane with none.
 	SessionFile string `json:"session_file,omitempty"`
-	// SessionNone says a Codex or Grok seat is known to hold no conversation yet: it
+	// SessionNone says a Codex, Grok or agy seat is known to hold no conversation yet: it
 	// has said nothing. An empty SessionFile without it is not known.
 	SessionNone bool `json:"session_none,omitempty"`
 

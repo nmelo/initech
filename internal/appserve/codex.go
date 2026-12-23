@@ -104,6 +104,29 @@ func (j joined) ReadAt(p []byte, off int64) (n int, err error) {
 	return n, io.EOF
 }
 
+// span is the bytes of a file from from up to to.
+type span struct{ from, to int64 }
+
+// cutOut adds c to the spans of a file that are left out, in order. c begins
+// after the ones before it or takes them in.
+func cutOut(cut []span, c span) []span {
+	return append(slices.DeleteFunc(cut, func(old span) bool { return old.from >= c.from }), c)
+}
+
+// leavingOut is the first size bytes of f without the spans cut, and how many
+// are left.
+func leavingOut(f io.ReaderAt, size int64, cut []span) (parts []part, left int64) {
+	at := int64(0)
+	for _, c := range append(cut, span{size, size}) {
+		if n := c.from - at; n > 0 {
+			parts = append(parts, part{io.NewSectionReader(f, at, n), n})
+			left += n
+		}
+		at = c.to
+	}
+	return parts, left
+}
+
 // codexWords is text as Codex keeps it, in pieces.
 type codexWords struct {
 	Content []struct {

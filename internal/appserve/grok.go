@@ -46,8 +46,8 @@ func openGrok(path string) (*source, error) {
 // leaves them in the file, and a mark after them says before which prompt the
 // conversation goes on.
 func grokParts(f io.ReaderAt, size int64) ([]part, int64) {
-	type span struct{ from, to int64 }
-	var prompts []span // of a prompt still in the conversation: its number, its place
+	type prompt struct{ number, at int64 }
+	var prompts []prompt // still in the conversation
 	var cut []span
 	lines := bufio.NewReaderSize(io.NewSectionReader(f, 0, size), 1<<20)
 	for at := int64(0); ; {
@@ -74,28 +74,17 @@ func grokParts(f io.ReaderAt, size int64) ([]part, int64) {
 		json.Unmarshal(ln, &ev)
 		switch u := ev.Params.Update; {
 		case u.What == "user_message_chunk" && u.Meta.Prompt != nil:
-			prompts = append(prompts, span{*u.Meta.Prompt, start})
+			prompts = append(prompts, prompt{*u.Meta.Prompt, start})
 		case u.What == "rewind_marker" && u.Target != nil:
-			i := slices.IndexFunc(prompts, func(p span) bool { return p.from >= *u.Target })
+			i := slices.IndexFunc(prompts, func(p prompt) bool { return p.number >= *u.Target })
 			if i < 0 {
 				continue
 			}
-			from := prompts[i].to
+			cut = cutOut(cut, span{prompts[i].at, at})
 			prompts = prompts[:i]
-			cut = slices.DeleteFunc(cut, func(c span) bool { return c.from >= from })
-			cut = append(cut, span{from, at})
 		}
 	}
-	var parts []part
-	at, left := int64(0), int64(0)
-	for _, c := range append(cut, span{size, size}) {
-		if n := c.from - at; n > 0 {
-			parts = append(parts, part{io.NewSectionReader(f, at, n), n})
-			left += n
-		}
-		at = c.to
-	}
-	return parts, left
+	return leavingOut(f, size, cut)
 }
 
 // grokEvent is a line of a Grok conversation.

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nmelo/initech/internal/agylog"
 	"github.com/nmelo/initech/internal/codexlog"
 	"github.com/nmelo/initech/internal/groklog"
 )
@@ -170,6 +171,10 @@ func openTail(path string) (*os.File, lineReader, error) {
 	if groklog.Within(path) {
 		f, err := groklog.Open(path)
 		return f, &grokLines{feed: true}, err
+	}
+	if agylog.Within(path) {
+		f, err := agylog.Open(path)
+		return f, &agyLines{session: agylog.ID(path)}, err
 	}
 	f, err := os.Open(path)
 	return f, &renderer{}, err

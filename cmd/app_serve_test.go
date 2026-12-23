@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nmelo/initech/internal/agylog"
 	"github.com/nmelo/initech/internal/appserve"
 	iexec "github.com/nmelo/initech/internal/exec"
 	"github.com/nmelo/initech/internal/progress"
@@ -600,7 +601,11 @@ func TestAppServePanes_ASeatHasItsOwnEnginesConversation(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(grok), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{own, auth, grok, filepath.Join(home, ".grok", "auth.json")} {
+	agy := agylog.Path("01a2a32f-0000-4000-8000-000000000003")
+	if err := os.MkdirAll(filepath.Dir(agy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{own, auth, grok, filepath.Join(home, ".grok", "auth.json"), agy, filepath.Join(agylog.Dir(), "history.jsonl")} {
 		if err := os.WriteFile(f, []byte("{}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -611,14 +616,17 @@ func TestAppServePanes_ASeatHasItsOwnEnginesConversation(t *testing.T) {
 	 {"name":"d","engine":"grok","alive":true,"session_file":"` + own + `"},
 	 {"name":"e","engine":"grok","alive":true,"session_file":"` + grok + `"},
 	 {"name":"f","engine":"codex","alive":true,"session_file":"` + grok + `"},
-	 {"name":"g","engine":"grok","alive":true,"session_file":"` + filepath.Join(home, ".grok", "auth.json") + `"}]`
+	 {"name":"g","engine":"grok","alive":true,"session_file":"` + filepath.Join(home, ".grok", "auth.json") + `"},
+	 {"name":"h","engine":"agy","alive":true,"session_file":"` + agy + `"},
+	 {"name":"i","engine":"agy","alive":true,"session_file":"` + filepath.Join(agylog.Dir(), "history.jsonl") + `"},
+	 {"name":"j","engine":"grok","alive":true,"session_file":"` + agy + `"}]`
 	sock := tui.SocketPath(dir, "demo")
 	serveFakeTUI(t, sock, tui.IPCResponse{OK: true, Data: panes})
 	got, err := (&appBackend{runner: &iexec.DefaultRunner{}}).PanesFor(appserve.Rig{Name: "demo", Root: dir, Socket: sock}, "a")
-	if err != nil || len(got) != 7 {
+	if err != nil || len(got) != 10 {
 		t.Fatalf("panes = %+v %v", got, err)
 	}
-	for i, want := range []string{own, "", "", "", grok, "", ""} {
+	for i, want := range []string{own, "", "", "", grok, "", "", agy, "", ""} {
 		if got[i].SessionFile != want || !got[i].OtherEngine || got[i].SaidNothing != (i == 2) {
 			t.Errorf("%s: %+v, want file %q", got[i].Name, got[i], want)
 		}

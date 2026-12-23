@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nmelo/initech/internal/agylog"
+	"github.com/nmelo/initech/internal/codexlog"
 	"github.com/nmelo/initech/internal/config"
 )
 
@@ -351,10 +353,10 @@ func TestCodexModels_TheLastTurnsModel(t *testing.T) {
 		return `{"type":"turn_context","payload":{"model":"` + model + `"}}` + "\n"
 	}
 	long := `{"type":"response_item","payload":{"text":"` + strings.Repeat("x", 700<<10) + ` \"turn_context\""}}` + "\n"
-	var m codexModels
+	var m lastModels
 	want := func(when, model string) {
 		t.Helper()
-		if got := m.of(path); got != model {
+		if got := m.of(path, codexlog.Open, codexModelOf); got != model {
 			t.Errorf("%s: %q, want %q", when, got, model)
 		}
 	}
@@ -369,7 +371,7 @@ func TestCodexModels_TheLastTurnsModel(t *testing.T) {
 	want("a line half written", "gpt-b")
 	add(turn("gpt-c")[30:])
 	want("once it is whole", "gpt-c")
-	m = codexModels{}
+	m = lastModels{}
 	want("read afresh", "gpt-c")
 }
 
@@ -512,4 +514,77 @@ func TestSeatFiles_TheListNamesAGrokSeat(t *testing.T) {
 	if got := list["claude"]; got["session_none"] != nil {
 		t.Errorf("a Claude seat has %s", got["session_none"])
 	}
+}
+
+// agy holds the lock of the conversation it is in, and none before the first
+// word. A lock that names one not begun is the same; one of another home is not
+// known.
+func TestSeatFiles_TheLockAnAgyHoldsNamesItsConversation(t *testing.T) {
+	h := newCodexHome(t)
+	id := func(n int) string { return fmt.Sprintf("01a2a32f-0000-4000-8000-%012d", n) }
+	put := func(path, text string) string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	lock := func(n int) string { return put(filepath.Join(agylog.Dir(), "presence", id(n)+".lock"), "") }
+	step := func(model string) string {
+		return `{"step_index":1,"type":"PLANNER_RESPONSE","model":"` + model + `","content":"hi"}` + "\n"
+	}
+	mine := put(agylog.Path(id(1)), step("gemini-a")+`{"step_index":2,"type":"USER_INPUT","model":"no","content":"\"PLANNER_RESPONSE\""}`+"\n")
+	put(agylog.Path(id(2)), step("gemini-b"))
+	database := put(filepath.Join(agylog.Dir(), "conversations", id(2)+".db"), "")
+	away := put(filepath.Join(h.dir, "own-home", "presence", id(2)+".lock"), "")
+	for name, c := range map[string]struct {
+		held  []string
+		spoke bool
+		want  seatFile
+	}{
+		"its lock, beside another's database": {[]string{database, lock(1)}, false, seatFile{path: mine}},
+		"a new seat":                          {[]string{"/dev/ttys001"}, false, seatFile{none: true}},
+		"a database and no lock":              {[]string{"/dev/ttys001", database}, false, seatFile{}},
+		"no lock where one was":               {[]string{"/dev/ttys001"}, true, seatFile{}},
+		"one not begun":                       {[]string{lock(3)}, false, seatFile{none: true}},
+		"one not begun, after another":        {[]string{lock(3), database}, true, seatFile{none: true}},
+		"two locks":                           {[]string{lock(1), lock(2)}, false, seatFile{}},
+		"two locks, one not begun":            {[]string{lock(3), lock(1)}, false, seatFile{path: mine}},
+		"a home of its own":                   {[]string{away}, false, seatFile{}},
+		"that beside its own":                 {[]string{lock(1), away}, false, seatFile{}},
+	} {
+		if got := heldAgy(c.held, c.spoke); got != c.want {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
+	}
+	h.proc(30, 1, "agy")
+	h.held[30] = []string{lock(1)}
+	p := newEmuPane("one", 80, 24)
+	defer p.emu.Close()
+	p.agentType, p.cfg.Command, p.pid = config.AgentTypeGeneric, []string{"agy"}, 30
+	tu := newTestTUI(p)
+	tu.seatFiles = seatFiles{now: h.files.now, tree: h.files.tree, open: h.files.open}
+	got := draftList(t, tu, true)["one"]
+	var account PaneAccount
+	json.Unmarshal(got["account"], &account)
+	if string(got["session_file"]) != fmt.Sprintf("%q", mine) || account.Model == nil || *account.Model != "gemini-a" {
+		t.Errorf("session_file %s, account %s", got["session_file"], got["account"])
+	}
+
+	// The same process without its lock is not known, at every read after it; a
+	// new process of the seat has said nothing.
+	seat := []seatState{{name: "eng1", engine: EngineAgy, pid: 30}}
+	h.want("at its conversation", seat, "", map[string]seatFile{"eng1": {path: mine}})
+	h.held[30] = []string{"/dev/ttys001"}
+	for range 3 {
+		h.at = h.at.Add(2 * seatFilesKeep)
+		h.want("its lock gone", seat, "", map[string]seatFile{"eng1": {}})
+	}
+	h.proc(31, 1, "agy")
+	h.held[31] = []string{"/dev/ttys002"}
+	seat[0].pid = 31
+	h.want("started again", seat, "", map[string]seatFile{"eng1": {none: true}})
 }

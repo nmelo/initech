@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nmelo/initech/internal/agylog"
 	"github.com/nmelo/initech/internal/codexlog"
 	"github.com/nmelo/initech/internal/groklog"
 )
@@ -144,13 +145,17 @@ type lineReader interface {
 }
 
 // openSource opens the conversation at path: Codex's by its file name, Grok's
-// by its place, for its name is one any program may use, else Claude Code's.
+// and Antigravity's by their place, for their names are ones any program may
+// use, else Claude Code's.
 func openSource(path string) (*source, error) {
 	if codexlog.Named(path) {
 		return openCodex(path)
 	}
 	if groklog.Within(path) {
 		return openGrok(path)
+	}
+	if agylog.Within(path) {
+		return openAgy(path)
 	}
 	f, err := os.Open(path)
 	if err != nil {

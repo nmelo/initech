@@ -1,9 +1,9 @@
 package tui
 
-// seat_files.go names the conversation file of each Codex and Grok seat, for
-// the app and initech last (ini-k5he). A running Codex holds its conversation's
-// file open, and Grok one beside it, so the seat's own process says which it is,
-// and no folder is searched: the folder holds every rig's conversations, and
+// seat_files.go names the conversation file of each Codex, Grok and Antigravity
+// (agy) seat, for the app and initech last (ini-k5he). A running Codex holds its
+// conversation's file open, Grok one beside it and agy a lock with its id, so
+// the seat's own process says which it is, and no folder is searched: the folder holds every rig's conversations, and
 // beside it lies the sign-in.
 //
 // One program is asked about every seat together, and its answer is kept, so
@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nmelo/initech/internal/agylog"
 	"github.com/nmelo/initech/internal/codexlog"
 	"github.com/nmelo/initech/internal/groklog"
 )
@@ -47,7 +48,7 @@ type seatFile struct {
 	none bool
 }
 
-// seatState is a Codex or Grok pane as a list finds it.
+// seatState is a Codex, Grok or agy pane as a list finds it.
 type seatState struct {
 	name    string
 	engine  string
@@ -61,6 +62,7 @@ type seatKnown struct {
 	seatFile
 	pid   int
 	asked time.Time
+	spoke bool // this process had a conversation at some read
 }
 
 // stands is how long the answer is good for when nothing changed.
@@ -86,7 +88,7 @@ type seatFiles struct {
 // of is the conversation of each seat in seats. wanted is a seat whose
 // conversation was asked for, "" for none: only for it, when it does not run
 // and nothing is known of it, is Codex itself asked, which starts a program.
-// Grok is not asked: its stopped seat has what was known while it ran.
+// Grok and agy are not asked: a stopped seat has what was known while it ran.
 func (c *seatFiles) of(seats []seatState, wanted string) map[string]seatFile {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -144,11 +146,14 @@ func (c *seatFiles) read(seats []seatState, now time.Time) {
 			continue
 		}
 		was, have := c.known[s.name]
-		next := seatKnown{pid: s.pid, asked: now}
+		next := seatKnown{pid: s.pid, asked: now, spoke: have && was.pid == s.pid && was.spoke}
 		if files := held[procs[s.name]]; len(files) > 0 {
-			if s.engine == EngineGrok {
+			switch s.engine {
+			case EngineGrok:
 				next.seatFile = heldGrok(files)
-			} else {
+			case EngineAgy:
+				next.seatFile = heldAgy(files, next.spoke)
+			default:
 				next.seatFile = heldConversation(files)
 			}
 		} else if have && was.pid == s.pid {
@@ -160,8 +165,9 @@ func (c *seatFiles) read(seats []seatState, now time.Time) {
 		}
 		if next.path != was.path {
 			LogInfo("conversation", "conversation file changed", "agent", s.name, "engine", s.engine,
-				"id", codexlog.ID(next.path)+groklog.ID(next.path), "said_nothing", next.none, "same_process", have && was.pid == s.pid)
+				"id", codexlog.ID(next.path)+groklog.ID(next.path)+agylog.ID(next.path), "said_nothing", next.none, "same_process", have && was.pid == s.pid)
 		}
+		next.spoke = next.spoke || next.path != ""
 		c.known[s.name] = next
 	}
 }
@@ -228,6 +234,34 @@ func heldGrok(files []string) seatFile {
 		}
 	}
 	return seatFile{path: best, none: best == "" && fresh && !unread}
+}
+
+// heldAgy is the conversation whose lock the seat's agy holds: that of the one
+// it is in, even before its first word. A new seat holds no lock and no
+// database: it has said nothing yet. Any other way to hold no lock is not known,
+// so that an agy which names it otherwise does not read as one that is silent:
+// a database held all the same, or, with spoke, a conversation the same process
+// had before. Two locks that both have a conversation are not known either.
+func heldAgy(files []string, spoke bool) seatFile {
+	var found seatFile
+	locks, database := 0, false
+	for _, f := range files {
+		id, ok := agylog.Held(f)
+		if !ok {
+			database = database || agylog.Database(f)
+			continue
+		}
+		locks++
+		path := agylog.Path(id)
+		switch {
+		case id == "" || found.path != "" && agylog.ID(path) != "":
+			return seatFile{}
+		case agylog.ID(path) != "":
+			found.path = path
+		}
+	}
+	found.none = found.path == "" && (locks > 0 || !database && !spoke)
+	return found
 }
 
 // stopped is the conversation of a seat that does not run: the one Codex would
@@ -340,27 +374,28 @@ func procOpenFiles(proc string, pids []int) map[int][]string {
 	return held
 }
 
-// codexModelBack bounds how far back the last turn's model is looked for.
-const codexModelBack = 8 << 20
+// lastModelBack bounds how far back a conversation's last model is looked for.
+const lastModelBack = 8 << 20
 
-// codexModels keeps the model of each conversation's last turn, by file, so a
+// lastModels keeps the model of each conversation's last turn, by file, so a
 // conversation is read again only where it grew. Safe from any goroutine.
-type codexModels struct {
+type lastModels struct {
 	mu    sync.Mutex
-	known map[string]codexModelAt
+	known map[string]lastModelAt
 }
 
-type codexModelAt struct {
+type lastModelAt struct {
 	size  int64
 	model string
 }
 
 // of is the model the last turn of the conversation at path ran on, "" when it
-// has had none.
-func (c *codexModels) of(path string) string {
+// has had none. open opens it by its engine's rule, and modelOf is the model a
+// line of it names, "" for most.
+func (c *lastModels) of(path string, open func(string) (*os.File, error), modelOf func([]byte) string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	f, err := codexlog.Open(path)
+	f, err := open(path)
 	if err != nil {
 		return ""
 	}
@@ -371,25 +406,51 @@ func (c *codexModels) of(path string) string {
 	}
 	was := c.known[path]
 	if was.size > st.Size() {
-		was = codexModelAt{}
+		was = lastModelAt{}
 	}
-	next := codexModelAt{size: st.Size(), model: lastTurnModel(f, was.size, st.Size())}
+	next := lastModelAt{size: st.Size(), model: lastModelIn(f, was.size, st.Size(), modelOf)}
 	if next.model == "" {
 		next.model = was.model
 	}
 	if c.known == nil {
-		c.known = map[string]codexModelAt{}
+		c.known = map[string]lastModelAt{}
 	}
 	c.known[path] = next
 	return next.model
 }
 
-// lastTurnModel is the model of the last turn begun in f between from and end,
-// "" for none. It reads backward, a line that from cuts included.
-func lastTurnModel(f io.ReaderAt, from, end int64) string {
+// codexModelOf is the model of the turn a line of Codex's begins.
+func codexModelOf(ln []byte) string {
+	var turn struct {
+		Type    string `json:"type"`
+		Payload struct {
+			Model string `json:"model"`
+		} `json:"payload"`
+	}
+	if !bytes.Contains(ln, []byte(`"turn_context"`)) || json.Unmarshal(ln, &turn) != nil || turn.Type != "turn_context" {
+		return ""
+	}
+	return turn.Payload.Model
+}
+
+// agyModelOf is the model that wrote the reply on a line of agy's.
+func agyModelOf(ln []byte) string {
+	var step struct {
+		Type  string `json:"type"`
+		Model string `json:"model"`
+	}
+	if !bytes.Contains(ln, []byte(`"PLANNER_RESPONSE"`)) || json.Unmarshal(ln, &step) != nil || step.Type != "PLANNER_RESPONSE" {
+		return ""
+	}
+	return step.Model
+}
+
+// lastModelIn is the last model a line of f between from and end names, "" for
+// none. It reads backward, a line that from cuts included.
+func lastModelIn(f io.ReaderAt, from, end int64, modelOf func([]byte) string) string {
 	const step = 256 << 10
 	var tail []byte
-	for pos := end; pos > 0 && end-pos < codexModelBack; {
+	for pos := end; pos > 0 && end-pos < lastModelBack; {
 		n := min(int64(step), pos)
 		chunk := make([]byte, n, n+int64(len(tail)))
 		if _, err := f.ReadAt(chunk, pos-n); err != nil && err != io.EOF {
@@ -402,15 +463,8 @@ func lastTurnModel(f io.ReaderAt, from, end int64) string {
 			if i < 0 && pos > 0 {
 				break
 			}
-			var turn struct {
-				Type    string `json:"type"`
-				Payload struct {
-					Model string `json:"model"`
-				} `json:"payload"`
-			}
-			if ln := tail[i+1:]; bytes.Contains(ln, []byte(`"turn_context"`)) && json.Unmarshal(ln, &turn) == nil &&
-				turn.Type == "turn_context" && turn.Payload.Model != "" {
-				return turn.Payload.Model
+			if model := modelOf(tail[i+1:]); model != "" {
+				return model
 			}
 			if i < 0 {
 				return ""
@@ -424,18 +478,23 @@ func lastTurnModel(f io.ReaderAt, from, end int64) string {
 	return ""
 }
 
-// conversationsOf is the conversation of each Codex and Grok pane in views, by name.
+// conversationsOf is the conversation of each Codex, Grok and agy pane in views,
+// by name.
 // wanted is the pane whose conversation was asked for, "" for none. Never on
 // the main loop: it can wait for a program.
 func (t *TUI) conversationsOf(views []PaneView, wanted string) map[string]seatFile {
 	var seats []seatState
 	for _, v := range views {
 		p, ok := v.(*Pane)
-		if !ok || p == nil || p.Engine() != EngineCodex && p.Engine() != EngineGrok {
+		if !ok || p == nil {
+			continue
+		}
+		engine := p.Engine()
+		if engine != EngineCodex && engine != EngineGrok && engine != EngineAgy {
 			continue
 		}
 		p.mu.Lock()
-		s := seatState{name: p.name, engine: p.Engine(), changed: p.activitySince, resumed: p.codexThread, cfg: p.cfg}
+		s := seatState{name: p.name, engine: engine, changed: p.activitySince, resumed: p.codexThread, cfg: p.cfg}
 		if p.alive {
 			s.pid = p.pid
 		}
@@ -461,19 +520,22 @@ func (t *TUI) conversationsOf(views []PaneView, wanted string) map[string]seatFi
 	return t.seatFiles.of(seats, wanted)
 }
 
-// fillSeat puts a Codex or Grok seat's conversation and model into its list
-// entry.
+// fillSeat puts a Codex, Grok or agy seat's conversation and model into its
+// list entry.
 func (t *TUI) fillSeat(info *PaneInfo, f seatFile) {
 	info.SessionFile, info.SessionNone = f.path, f.none
 	if f.path == "" {
 		return
 	}
 	model := ""
-	if info.Engine == EngineGrok {
+	switch info.Engine {
+	case EngineGrok:
 		head, _ := groklog.HeadOf(f.path)
 		model = head.Model
-	} else {
-		model = t.codexModels.of(f.path)
+	case EngineAgy:
+		model = t.lastModels.of(f.path, agylog.Open, agyModelOf)
+	default:
+		model = t.lastModels.of(f.path, codexlog.Open, codexModelOf)
 	}
 	if model != "" {
 		if info.Account == nil {
