@@ -483,6 +483,34 @@ final class WalkTests: XCTestCase {
         try stop("light-pairing")
     }
 
+    /// An iPad on its side with the keyboard up, in the panes a person mostly has
+    /// open: none of the bands, one of them, a short conversation and a long one.
+    func testSidewaysOrdinaryPanes() throws {
+        try XCTSkipIf(!pad, "iPad only")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        func with(_ role: String, _ change: (inout AgentStatus) -> Void) {
+            var all = WalkFixtures.status
+            for r in all.rigs.indices { for a in all.rigs[r].agents.indices where all.rigs[r].rig == "rig-a" && all.rigs[r].agents[a].role == role { change(&all.rigs[r].agents[a]) } }
+            server.status = all
+        }
+        func keys(_ row: String, _ name: String) throws {
+            launch()
+            element(row).tap()
+            pause(3)
+            let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
+            field.tap()
+            pause(2)
+            try stop(name)
+        }
+        try keys("Rig A", "side-plain-keys")                         // short, no band
+        try keys("Integration and release", "side-long-keys")        // long, no band
+        try keys("qa1", "side-unsent-keys")                          // short, the unsent band
+        with("eng2") { $0.strip = [] }
+        try keys("the release", "side-dialog-keys")                  // short, the dialog alone
+        with("super") { $0.strip = ["#1 Release 2.4.0 tonight? Two fixes, both tested. Recommended: yes.", "#2 Order the brackets? Recommended: yes."] }
+        try keys("Rig A", "side-list-keys")                          // short, the list alone
+    }
+
     func testAnIPadOnItsSide() throws {
         try XCTSkipIf(!pad, "the iPhone app is upright only")
         XCUIDevice.shared.orientation = .landscapeLeft
