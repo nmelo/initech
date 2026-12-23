@@ -180,6 +180,19 @@ func TestLast_NoTranscript_SaysSoAndFails(t *testing.T) {
 	}
 }
 
+// Another engine's seat whose folder holds a Claude conversation has none of
+// its own to print yet, and never prints that one.
+func TestLast_AnotherEnginesSeat_DoesNotPrintAClaudeTranscript(t *testing.T) {
+	for engine, field := range map[string]string{"codex": "agent_type", "opencode": "agent_type", "grok": "engine", "agy": "engine"} {
+		p := pane("eng1", absFixture(t))
+		p[field] = engine
+		out, _, err := lastCLI(t, []map[string]any{p}, "eng1")
+		if err == nil || out != "" || !strings.Contains(err.Error(), "initech peek eng1") {
+			t.Errorf("a %s seat: err %v, printed %d entries of a Claude conversation", engine, err, headers(out))
+		}
+	}
+}
+
 func TestLast_ARemoteAgent_IsRefused(t *testing.T) {
 	remote := pane("eng9", absFixture(t))
 	remote["host"] = "workbench"

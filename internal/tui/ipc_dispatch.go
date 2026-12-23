@@ -85,6 +85,10 @@ type PaneInfo struct {
 	// asking for detail.
 	ContextSoon *int `json:"context_soon,omitempty"`
 
+	// Engine is the engine the pane's seat runs (EngineClaude and the rest),
+	// sent with detail for a pane this process runs; omitted when not known.
+	Engine string `json:"engine,omitempty"`
+
 	// SessionFile is the pane's newest Claude Code session transcript, the
 	// file its journal reads, sent with detail only (initech app-serve
 	// renders it as the conversation). Empty for a pane with none.
@@ -139,9 +143,12 @@ type PaneAccount struct {
 // (paneContext). This waits on the emulator lock and runs on the IPC
 // goroutine. A stopped pane's screen is stale, so it is not read.
 func fillPaneDetail(info *PaneInfo, pv PaneView) {
-	if p, ok := pv.(*Pane); ok && p != nil && p.jsonlDir != "" {
-		// A stopped pane's transcript is still its conversation.
-		info.SessionFile = p.newestTranscript()
+	if p, ok := pv.(*Pane); ok && p != nil {
+		info.Engine = p.Engine()
+		if p.jsonlDir != "" && KeepsClaudeTranscript(info.Engine) {
+			// A stopped pane's transcript is still its conversation.
+			info.SessionFile = p.newestTranscript()
+		}
 	}
 	if pv == nil || !info.Alive {
 		return

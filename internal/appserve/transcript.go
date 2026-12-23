@@ -18,12 +18,14 @@ const (
 	KindNelson  = "nelson"  // what the operator typed into the pane
 	KindMessage = "message" // a message another agent sent ("[from <agent>] ...")
 	KindTool    = "tool"    // one tool run: a line that expands
+	KindSystem  = "system"  // initech's own words about the page
+	KindScreen  = "screen"  // the pane's screen, for a conversation initech cannot read
 )
 
 // Kinds is every message kind a conversation sends, and only those. The
 // operator guide names each one in its conversation paragraph (a test holds
 // the two together), and the app shows any other kind as plain text.
-var Kinds = []string{KindAgent, KindNelson, KindMessage, KindTool}
+var Kinds = []string{KindAgent, KindNelson, KindMessage, KindTool, KindSystem, KindScreen}
 
 // Limits on reading a transcript page.
 const (

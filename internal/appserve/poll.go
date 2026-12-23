@@ -88,6 +88,7 @@ func (s *Server) Run(ctx context.Context) {
 // for each that became stuck. A rig seen for the first time sets the
 // baseline and publishes nothing.
 func (s *Server) Poll() {
+	began := s.cfg.Now()
 	var running []Rig
 	seen := map[string]map[string]PaneState{}
 	found := s.cfg.Backend.FindRigs()
@@ -124,7 +125,7 @@ func (s *Server) Poll() {
 	sort.Slice(running, func(i, j int) bool { return running[i].Name < running[j].Name })
 	s.mu.Lock()
 	first := !s.polled
-	s.panes, s.found, s.polled = seen, found, true
+	s.panes, s.found, s.polled, s.pollAt = seen, found, true, began
 	s.rigs, s.rigsAt = running, s.cfg.Now()
 	close(s.nextPoll)
 	s.nextPoll = make(chan struct{})

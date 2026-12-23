@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -92,7 +93,7 @@ func TestTail_StartsAtTheEndAndReadsWholeLines(t *testing.T) {
 	}
 
 	next := filepath.Join(t.TempDir(), "sess-2.jsonl")
-	os.WriteFile(next, []byte(tline("user", "s2", t0, "new session")+"\n"), 0o600)
+	os.WriteFile(next, []byte(tline("user", "s2", time.Unix(1_800_000_000, 0), "new session")+"\n"), 0o600)
 	b.mu.Lock()
 	b.panes["/r/alpha"] = []PaneState{{Name: "eng1", State: "idle", SessionFile: next}}
 	b.mu.Unlock()
@@ -128,5 +129,42 @@ func TestTail_NoTranscriptAndAMalformedLineSendNothing(t *testing.T) {
 	got := eventsOf(s, 0, "transcript")
 	if len(got) != 1 || got[0].Data.(TranscriptEvent).Message.Text != "still here" {
 		t.Errorf("events = %+v, want only the good line", got)
+	}
+}
+
+// A pane that goes back to an older conversation (a resume) sends none of its
+// history: only what was written since a pane list last named the other file.
+// The same for a file that flips there and back.
+func TestTail_AResumedConversationIsNotSentAgain(t *testing.T) {
+	at := func(s int) time.Time { return time.Unix(1_800_000_000+int64(s), 0) }
+	cur := writeTranscript(t, []string{tline("user", "c1", at(-50), "current")})
+	old := filepath.Join(t.TempDir(), "old.jsonl")
+	if err := os.WriteFile(old, []byte(tline("user", "o1", at(-900), "old one")+"\n"+tline("assistant", "o2", at(-899), "old two")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clk := &lockedClock{t: at(0)}
+	b := &fakeBackend{rigs: []Rig{{Name: "alpha", Root: "/r/alpha"}}}
+	s := New(Config{Backend: b, Digest: shaToken(), HasToken: true, Now: clk.Now})
+	name := func(path string) {
+		b.mu.Lock()
+		b.panes = map[string][]PaneState{"/r/alpha": {{Name: "eng1", State: "idle", SessionFile: path}}}
+		b.mu.Unlock()
+		s.Poll()
+		s.tailOnce()
+	}
+	name(cur)
+	appendLine(t, old, tline("user", "o3", at(12), "typed after the resume"))
+	clk.Add(30 * time.Second)
+	name(old)
+	clk.Add(30 * time.Second)
+	name(cur)
+	clk.Add(30 * time.Second)
+	name(old)
+	var got []string
+	for _, e := range eventsOf(s, 0, "transcript") {
+		got = append(got, e.Data.(TranscriptEvent).Message.Text)
+	}
+	if strings.Join(got, "; ") != "typed after the resume" {
+		t.Errorf("sent %q, want only what was typed after the resume, once", got)
 	}
 }

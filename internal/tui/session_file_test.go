@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/nmelo/initech/internal/config"
 )
 
 // ini-r0q.1 AC2: the detailed pane list names each pane's newest session
@@ -30,6 +32,35 @@ func TestFillPaneDetail_NamesThePanesNewestTranscript(t *testing.T) {
 		fillPaneDetail(&info, &Pane{name: "eng2", jsonlDir: d})
 		if info.SessionFile != "" {
 			t.Errorf("%s: session_file = %q, want none", name, info.SessionFile)
+		}
+	}
+}
+
+// A seat of another engine is never given a Claude conversation, though one
+// lies in the folder of transcripts its own folder maps to: a Claude seat ran
+// there once, and the app and initech last showed it as this seat's (ini-k5he).
+func TestFillPaneDetail_AnotherEnginesSeatIsNotGivenAClaudeTranscript(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "claude.jsonl")
+	if err := os.WriteFile(old, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		engine, agentType string
+		command           []string
+		want              string
+	}{
+		{"claude", config.AgentTypeClaudeCode, []string{"claude"}, old},
+		{"codex", config.AgentTypeCodex, []string{"codex"}, ""},
+		{"opencode", config.AgentTypeOpenCode, []string{"opencode"}, ""},
+		{"grok", config.AgentTypeGeneric, []string{"grok"}, ""},
+		{"agy", config.AgentTypeGeneric, []string{"agy"}, ""},
+		{"", config.AgentTypeGeneric, []string{"my-claude"}, old}, // not known: it can be a wrapper around Claude
+	} {
+		info := PaneInfo{Name: "eng1"}
+		fillPaneDetail(&info, &Pane{name: "eng1", agentType: c.agentType, cfg: PaneConfig{Command: c.command}, jsonlDir: dir})
+		if info.SessionFile != c.want || info.Engine != c.engine {
+			t.Errorf("a %q seat: session_file %q, engine %q; want %q", c.engine, info.SessionFile, info.Engine, c.want)
 		}
 	}
 }

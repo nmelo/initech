@@ -591,13 +591,8 @@ func (b *appBackend) Panes(r appserve.Rig) ([]appserve.PaneState, error) {
 	}
 	out := make([]appserve.PaneState, 0, len(panes))
 	for _, pi := range panes {
-		ps := appserve.PaneState{Name: pi.Name, Banner: pi.Banner, SessionFile: pi.SessionFile}
-		// A TUI older than session_file names none: without this, every
-		// pane of a rig not yet restarted reads as having no transcript and
-		// its super as having nothing waiting.
-		if ps.SessionFile == "" && pi.Host == "" {
-			ps.SessionFile = tui.NewestTranscript(filepath.Join(r.Root, pi.Name))
-		}
+		ps := appserve.PaneState{Name: pi.Name, Banner: pi.Banner, SessionFile: transcriptOf(pi, r.Root),
+			OtherEngine: !tui.KeepsClaudeTranscript(engineOf(pi))}
 		if s := agentState(pi); s != nil {
 			ps.State = *s
 		}

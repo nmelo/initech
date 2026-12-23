@@ -47,6 +47,8 @@ type paneInfo struct {
 	// AgentType is the pane's agent type; "" from a TUI too old to send it
 	// (ini-sf5.1).
 	AgentType string `json:"agent_type,omitempty"`
+	// Engine is the engine the seat runs, "" when the TUI did not say.
+	Engine string `json:"engine,omitempty"`
 
 	ModalLatched bool `json:"modal_latched,omitempty"`
 	ModalAgeSec  int  `json:"modal_age_sec,omitempty"`
@@ -163,6 +165,7 @@ func busyText(b *tui.PaneBusy) string {
 type agentJSON struct {
 	Role           string         `json:"role"`
 	Host           string         `json:"host"`
+	Engine         *string        `json:"engine"`
 	State          *string        `json:"state"`
 	Alive          bool           `json:"alive"`
 	Visible        bool           `json:"visible"`
@@ -241,6 +244,37 @@ func agentState(pi paneInfo) *string {
 	return &s
 }
 
+// engineOf is the engine pi's seat runs, "" when not known. A TUI too old to
+// name it says the agent type, which is enough for all but the generic ones.
+func engineOf(pi paneInfo) string {
+	if pi.Engine != "" {
+		return pi.Engine
+	}
+	switch pi.AgentType {
+	case config.AgentTypeClaudeCode:
+		return tui.EngineClaude
+	case config.AgentTypeCodex:
+		return tui.EngineCodex
+	case config.AgentTypeOpenCode:
+		return tui.EngineOpenCode
+	}
+	return ""
+}
+
+// transcriptOf is the conversation file of pi, a pane of the rig at root on
+// this machine, "" for none. A TUI too old to name one gets the newest Claude
+// Code transcript of the agent's folder. A seat known to run another engine
+// has no Claude transcript, whatever its folder holds or an older TUI names.
+func transcriptOf(pi paneInfo, root string) string {
+	switch {
+	case !tui.KeepsClaudeTranscript(engineOf(pi)):
+		return ""
+	case pi.SessionFile == "" && pi.Host == "" && root != "":
+		return tui.NewestTranscript(filepath.Join(root, pi.Name))
+	}
+	return pi.SessionFile
+}
+
 // beadNoteOf is status --json's bead_note for pi: the no-bead marker's words,
 // else the stale-bead note while the TUI's bd poll is failing, else "".
 func beadNoteOf(pi paneInfo) string {
@@ -280,6 +314,9 @@ func toAgentJSON(pi paneInfo, fromBD map[string][]beadInfo) agentJSON {
 			ids = append(ids, b.ID)
 		}
 		a.Beads = &ids
+	}
+	if e := engineOf(pi); e != "" {
+		a.Engine = &e
 	}
 	if b := pi.Background; b != nil {
 		a.Background = backgroundJSON{Shells: b.Shells, Monitors: b.Monitors, Tasks: b.Tasks}

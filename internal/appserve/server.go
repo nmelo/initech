@@ -30,6 +30,9 @@ type PaneState struct {
 	// SessionFile is the pane's newest transcript, "" for none. Not part of
 	// what the feed compares: a pane's state is its state and banner.
 	SessionFile string
+	// OtherEngine marks a seat known to run an engine other than Claude Code:
+	// with no conversation file initech reads, its screen is its page.
+	OtherEngine bool
 }
 
 // Backend is what the service reads from initech; cmd implements it over
@@ -98,6 +101,7 @@ type Server struct {
 	mu       sync.Mutex
 	rigs     []Rig
 	rigsAt   time.Time
+	pollAt   time.Time // when the last finished poll began to read the pane lists
 	statuses map[string]cachedStatus
 	panes    map[string]map[string]PaneState // by rig root, then pane: the last poll
 	found    []Rig                           // every rig the last poll's scan found, running or not
@@ -357,7 +361,8 @@ const MaxPageLimit = 200
 
 // handleConversation is one page of a pane's conversation: the newest one,
 // or the one before ?before=<cursor>, with ?limit=<n> (default 50). A pane
-// with no transcript is an empty page at the start.
+// with no transcript is an empty page at the start, or its screen for another
+// engine's seat (screenPage).
 func (s *Server) handleConversation(w http.ResponseWriter, r *http.Request) {
 	if s.notYetRead(w) {
 		return
@@ -394,14 +399,16 @@ func (s *Server) handleConversation(w http.ResponseWriter, r *http.Request) {
 			if ps.Name != paneName {
 				continue
 			}
-			if ps.SessionFile == "" {
-				writeJSON(w, http.StatusOK, Page{Messages: []Message{}, StartReached: true})
-				return
+			pg := Page{Messages: []Message{}, StartReached: true}
+			err := errNoTranscript
+			if ps.SessionFile != "" {
+				var got Page
+				if got, err = ReadPage(ps.SessionFile, before, limit); err == nil {
+					pg = got
+				}
 			}
-			pg, err := ReadPage(ps.SessionFile, before, limit)
-			if err != nil {
-				writeJSON(w, http.StatusOK, Page{Messages: []Message{}, StartReached: true})
-				return
+			if err != nil && ps.OtherEngine {
+				pg = s.screenPage(rg, paneName)
 			}
 			writeJSON(w, http.StatusOK, pg)
 			return

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/nmelo/initech/internal/appserve"
@@ -97,9 +96,13 @@ func lastTranscript(agent string) (string, error) {
 		if pi.Host != "" {
 			return "", fmt.Errorf("%w; %s is on %s", errLastRemote, agent, pi.Host)
 		}
-		path := pi.SessionFile
-		if path == "" && proj != nil && proj.Root != "" {
-			path = tui.NewestTranscript(filepath.Join(proj.Root, agent))
+		root := ""
+		if proj != nil {
+			root = proj.Root
+		}
+		path := transcriptOf(pi, root)
+		if e := engineOf(pi); path == "" && !tui.KeepsClaudeTranscript(e) {
+			return "", fmt.Errorf("initech cannot read the conversation of %s (%s); initech peek %s shows its screen", agent, e, agent)
 		}
 		if path == "" {
 			return "", fmt.Errorf("no transcript for %s", agent)

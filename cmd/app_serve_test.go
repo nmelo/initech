@@ -415,6 +415,47 @@ func TestAppServePanes_FindsTheTranscriptForAnOlderTUI(t *testing.T) {
 	}
 }
 
+// A seat of another engine is never given a Claude conversation: not the one a
+// Claude seat once left in the same folder, and not one that an older TUI
+// names for it. A TUI too old to say the engine is believed, as before, and so
+// is a generic seat of no known engine: it can be a wrapper around Claude.
+func TestAppServePanes_AnotherEnginesSeatIsNotGivenAClaudeTranscript(t *testing.T) {
+	skipWindows(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	dir := shortProjectDir(t)
+	writeBasicConfig(t, dir, "demo")
+	left := func(pane string) string {
+		session := filepath.Join(home, ".claude", "projects", claudeFixtureKey(filepath.Join(dir, pane)))
+		if err := os.MkdirAll(session, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(session, "s1.jsonl")
+		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	claude, codex, grok := left("claude1"), left("codex1"), left("grok1")
+	panes := `[{"name":"claude1","agent_type":"claude-code","alive":true},
+	 {"name":"codex1","agent_type":"codex","alive":true},
+	 {"name":"grok1","agent_type":"generic","engine":"grok","alive":true,"session_file":"` + grok + `"},
+	 {"name":"codex1","alive":true},
+	 {"name":"grok1","agent_type":"generic","alive":true}]`
+	sock := tui.SocketPath(dir, "demo")
+	serveFakeTUI(t, sock, tui.IPCResponse{OK: true, Data: panes})
+	got, err := (&appBackend{runner: &iexec.DefaultRunner{}}).Panes(appserve.Rig{Name: "demo", Root: dir, Socket: sock})
+	if err != nil || len(got) != 5 {
+		t.Fatalf("panes = %+v %v", got, err)
+	}
+	for i, want := range []string{claude, "", "", codex, grok} {
+		if got[i].SessionFile != want || got[i].OtherEngine != (want == "") {
+			t.Errorf("pane %d (%s): session file %q, another engine %v; want %q", i, got[i].Name, got[i].SessionFile, got[i].OtherEngine, want)
+		}
+	}
+}
+
 // A service started from a shell inside a pane drops that pane's identity:
 // its reads are not aimed at that rig and its sends not signed as that agent.
 func TestAppServeLeavePane_DropsThePanesIdentity(t *testing.T) {

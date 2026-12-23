@@ -27,6 +27,7 @@
           "dnd": null,
           "dnd_age_sec": null,
           "draft": null,
+          "engine": null,
           "host": "",
           "model_check": {
             "effort": {
@@ -70,6 +71,7 @@
           "dnd": null,
           "dnd_age_sec": null,
           "draft": null,
+          "engine": null,
           "host": "",
           "model_check": {
             "effort": {
@@ -121,6 +123,7 @@
           "dnd": null,
           "dnd_age_sec": null,
           "draft": null,
+          "engine": null,
           "host": "",
           "model_check": {
             "effort": {

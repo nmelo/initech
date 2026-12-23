@@ -256,9 +256,24 @@ func TestAppContract_FixturesAreWhatTheServiceWrites(t *testing.T) {
 		}
 		path = "/v1/conversation/demo/eng1?limit=2&before=" + jsonInt(page.Before)
 	}
+	// A seat of an engine initech cannot read: its screen, and the line that
+	// says so with the time on this Mac's clock.
+	zone := time.Local
+	time.Local = time.UTC
+	tu.setPanes(`[{"name":"grok1","agent_type":"generic","engine":"grok","activity":"idle","alive":true}]`)
+	got["conversation-screen"] = call("GET", "/v1/conversation/demo/grok1", "")
+	tu.setPanes(panesFor("panes-before.json"))
+	time.Local = zone
+	page.Messages = nil
+	if err := json.Unmarshal(got["conversation-screen"], &page); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range page.Messages {
+		kinds[m.Kind] = true
+	}
 	for _, k := range appserve.Kinds {
 		if !kinds[k] {
-			t.Errorf("no page of the recorded transcript carries kind %q", k)
+			t.Errorf("no recorded page carries kind %q", k)
 		}
 	}
 	if skipped == 0 {

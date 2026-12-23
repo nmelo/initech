@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"slices"
 	"time"
 )
 
@@ -24,10 +25,12 @@ type TranscriptEvent struct {
 	Message Message `json:"message"`
 }
 
-// tailPos is how far the tail has read a pane's transcript.
+// tailPos is how far the tail has read a pane's transcript, and when the last
+// pane list that named the file was read.
 type tailPos struct {
 	file   string
 	offset int64
+	named  time.Time
 }
 
 // RunTail looks for new transcript lines every TailEvery until ctx ends.
@@ -43,13 +46,14 @@ func (s *Server) RunTail(ctx context.Context) {
 }
 
 // tailOnce reads what each polled pane's transcript gained: a transcript
-// event per new message. A
-// pane seen for the first time starts at the end of its file; a pane that
-// moved to a new session file starts that file at its beginning.
+// event per new message. A pane seen for the first time starts at the end of
+// its file. A pane that moved to another file gets of it only what was written
+// since a pane list last named the one before: all of a new session's file,
+// and none of the history of a resumed one.
 func (s *Server) tailOnce() {
 	s.mu.Lock()
 	rigs := append([]Rig(nil), s.rigs...)
-	polled := s.panes
+	polled, listed := s.panes, s.pollAt
 	s.mu.Unlock()
 
 	for _, rg := range rigs {
@@ -64,13 +68,16 @@ func (s *Server) tailOnce() {
 				continue
 			}
 			if !known {
-				s.tails[key] = tailPos{ps.SessionFile, st.Size()}
+				s.tails[key] = tailPos{ps.SessionFile, st.Size(), listed}
 				continue
 			}
+			var since time.Time
 			if pos.file != ps.SessionFile {
-				pos = tailPos{ps.SessionFile, 0}
+				since = pos.named
+				pos = tailPos{file: ps.SessionFile}
 			}
-			msgs := s.readNew(&pos, st.Size())
+			pos.named = listed
+			msgs := slices.DeleteFunc(s.readNew(&pos, st.Size()), func(m Message) bool { return m.At.Before(since) })
 			s.tails[key] = pos
 			for _, m := range msgs {
 				s.feed.Publish("transcript", TranscriptEvent{Rig: rg.Name, Pane: ps.Name, Message: m})

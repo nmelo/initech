@@ -634,8 +634,10 @@ func NewPane(cfg PaneConfig, rows, cols int) (*Pane, error) {
 	// Determine the JSONL session directory for this pane.
 	// Standard Claude: ~/.claude/projects/<encoded-cwd>/
 	// CCS: $CLAUDE_CONFIG_DIR/projects/<encoded-cwd>/
+	// None for a seat known to run another engine: a Claude seat may have run
+	// in the folder, and its transcripts are not this seat's.
 	jsonlDir, jsonlRealDir := "", ""
-	if cfg.Dir != "" {
+	if cfg.Dir != "" && KeepsClaudeTranscript((&Pane{cfg: cfg, agentType: agentType}).Engine()) {
 		jsonlDir = sessionDirFor(cfg.Dir)
 		jsonlRealDir = paneRealSessionDir(cfg.Name, cfg.Dir)
 	}
