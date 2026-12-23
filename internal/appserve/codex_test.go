@@ -139,18 +139,25 @@ func TestCodex_APageOfARealConversation(t *testing.T) {
 	}
 }
 
-// Paging a long conversation back reaches its start with every message once,
-// in order, past lines far longer than a read.
-// A command reads in its details as it was typed.
+// A command reads in its details as it was typed. The line is one a real seat
+// of Codex 0.177.3 wrote, with other words in it.
 func TestCodex_ACommandReadsAsItWasTyped(t *testing.T) {
+	const (
+		line    = `{"timestamp":"2026-12-23T14:30:13.968Z","ordinal":53,"type":"event_msg","payload":{"type":"item_completed","thread_id":"01a2a32f-0000-7000-8000-000000000001","turn_id":"01a2a32f-0000-7000-8000-000000000099","item":{"type":"CommandExecution","id":"exec-1","process_id":"35355","command":["/bin/zsh","-lc","test -s notes.txt && sort <notes.txt >sorted.txt 2>&1"],"cwd":"/work/demo","parsed_cmd":[],"source":"unified_exec_startup","status":"completed","aggregated_output":"","exit_code":0,"duration":{"secs":0,"nanos":331625}},"started_at_ms":1798036213967,"completed_at_ms":1798036213968}}`
+		command = `test -s notes.txt && sort <notes.txt >sorted.txt 2>&1`
+	)
 	c := newCx(t)
-	const command = `make && ./run <in >out 2>&1`
-	pg := c.page(c.put(1, cxHead(1, "")+cxLine(1, map[string]any{"type": "CommandExecution", "id": "a", "status": "completed", "command": []string{"zsh", "-lc", command}, "aggregated_output": "ok"})), 0, 50)
-	if len(pg.Messages) != 1 || pg.Messages[0].Tool.Detail != `{"command":"`+command+`"}`+"\n\nok" || pg.Messages[0].Text != "Bash: "+command {
-		t.Errorf("%+v", pg.Messages)
+	pg := c.page(c.put(1, cxHead(1, "")+line+"\n"), 0, 50)
+	if len(pg.Messages) != 1 {
+		t.Fatalf("%d messages, want the command", len(pg.Messages))
+	}
+	if m := pg.Messages[0]; m.Text != "Bash: "+command || !strings.HasPrefix(m.Tool.Detail, `{"command":"`+command+`"}`) {
+		t.Errorf("it reads %q, its details %q", m.Text, m.Tool.Detail)
 	}
 }
 
+// Paging a long conversation back reaches its start with every message once,
+// in order, past lines far longer than a read.
 func TestCodex_PagingALongConversationReachesItsStart(t *testing.T) {
 	c := newCx(t)
 	var b strings.Builder
