@@ -220,14 +220,14 @@ func (p *Pane) holdBehindBox(text string, enter bool) (SendVerdict, bool) {
 	b := p.boxText
 	blocked := b != nil && p.boxWaits.Load()
 	p.mu.Lock()
-	draining := p.redelivering != nil && p.redelivering.Text == text && p.redelivering.Enter == enter
+	draining := p.redelivering != nil && p.redelivering.Message == p.sending
 	woke := p.heldTyping != nil && p.sending != nil && p.heldTyping.Message == p.sending // the wake types it now
 	waking := !woke && (len(p.heldInHand) > 0 || p.heldTyping != nil)
 	p.mu.Unlock()
 	if !blocked && !waking && (draining || woke || !p.mailBehindBox()) {
 		return SendVerdict{}, false
 	}
-	if m, ok := p.takeRedelivery(text, enter); ok {
+	if m, ok := p.takeRedelivery(); ok {
 		p.requeueFront(m)
 		return SendVerdict{Outcome: DeliveryDeferred, Receipt: m.Receipt}, true
 	}

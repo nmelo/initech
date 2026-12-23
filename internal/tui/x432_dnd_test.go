@@ -244,7 +244,7 @@ func TestDND_ADrainMessageThatMeetsItGoesBackToTheFront(t *testing.T) {
 	p.enqueue(QueuedMessage{Message: made(Message{Text: "second", Enter: true}), Since: time.Now(), DND: true})
 	p.beginRedelivery(first) // popped by a drain
 	p.startDND()
-	if v := p.SendTextVerdict(first.Text, first.Enter); v.Outcome != DeliveryHeld {
+	if v := p.sendText(first.Text, first.Enter, true, sendOrigin{Msg: first.Message}); v.Outcome != DeliveryHeld {
 		t.Fatalf("verdict %+v, want held", v)
 	}
 	if p.endRedelivery() {

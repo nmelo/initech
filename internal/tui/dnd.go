@@ -325,7 +325,7 @@ func (p *Pane) holdIfDND(text string, enter bool, o sendOrigin) (SendVerdict, bo
 	}
 	now := time.Now()
 	held := SendVerdict{Outcome: DeliveryHeld, Reason: dndHeldLine(p.name, now.Sub(p.dndSince), len(p.messageQueue)+native) + ", " + heldWords}
-	if m := p.redelivering; m != nil && m.Text == text && m.Enter == enter {
+	if m := p.redelivering; m != nil && m.Message == o.Msg {
 		p.redelivering = nil
 		p.messageQueue = append([]QueuedMessage{*m}, p.messageQueue...)
 		held.Receipt = m.Receipt

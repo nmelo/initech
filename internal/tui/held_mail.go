@@ -87,15 +87,14 @@ func (p *Pane) beginRedelivery(m QueuedMessage) {
 	p.mu.Unlock()
 }
 
-// takeRedelivery claims the in-flight re-delivery if text and enter match it.
-// Matching on content keeps a concurrent, different send from being mistaken
-// for the drain's message.
-func (p *Pane) takeRedelivery(text string, enter bool) (QueuedMessage, bool) {
+// takeRedelivery claims the in-flight re-delivery if it is the message the send
+// path is typing. The words do not tell: another sender can send the same ones.
+func (p *Pane) takeRedelivery() (QueuedMessage, bool) {
 	defer p.heldChanged() // the held file follows every change (ini-8rkg)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	m := p.redelivering
-	if m == nil || m.Text != text || m.Enter != enter {
+	if m == nil || m.Message != p.sending {
 		return QueuedMessage{}, false
 	}
 	p.redelivering = nil
@@ -198,10 +197,17 @@ func (p *Pane) resolveHeldMail(now time.Time) int {
 
 // noteDialogWait runs the clock of a dialog that stays: since when one is up on
 // a live pane that is awake and not in do-not-disturb. rows is the maintenance
-// tick's one read.
+// tick's one read. Where an agent has a reader only that one tells a question
+// from a quoted one: screenShowsModal knows the live part of Claude's screen alone.
 func (p *Pane) noteDialogWait(rows []string, now time.Time) {
-	up := p.IsAlive() && !p.IsSuspended() && !p.InDND() &&
-		(p.dialogLatched() || screenShowsModal(rows) || p.agentReader() != noAgentReader && p.agentFrameFrom(rows).dialog)
+	up := p.IsAlive() && !p.IsSuspended() && !p.InDND()
+	if up && !p.dialogLatched() {
+		if p.agentReader() != noAgentReader {
+			up = p.agentFrameFrom(rows).dialog
+		} else {
+			up = screenShowsModal(rows)
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch {

@@ -1,70 +1,170 @@
 package tui
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 )
 
+// letGoLoops are the three that type a waiting message.
+var letGoLoops = map[string]func(s *boxSeat, m QueuedMessage){
+	"a wake": func(s *boxSeat, m QueuedMessage) {
+		s.p.typeInHand([]QueuedMessage{m})
+		newTestTUI(s.p).typeWakeMail(s.p, []QueuedMessage{m})
+	},
+	"the queue": func(s *boxSeat, m QueuedMessage) {
+		s.p.requeueFront(m)
+		s.p.drainModalQueue()
+	},
+	"a late wake's mail": func(s *boxSeat, m QueuedMessage) {
+		stale := testPane(s.p.name)
+		stale.messageQueue = []QueuedMessage{m}
+		if err := newTestTUI(s.p).resumePane(stale, "eng1"); err != nil {
+			panic(err)
+		}
+		time.Sleep(20 * time.Second) // the other engines take it from their queue
+	},
+}
+
+// atLetGo types a message of eng1 with deliver and runs then at the moment it
+// is let go, beside the write of the held file, which takes three seconds.
+func (s *boxSeat) atLetGo(t *testing.T, deliver func(*boxSeat, QueuedMessage), then func()) {
+	t.Helper()
+	m := newMessage(boxNote, "eng1", true)
+	s.p.beginSend(m)
+	s.p.endSend(m, SendVerdict{Outcome: DeliveryHeld, Receipt: m.Receipt})
+	inHand, sent, done := false, false, make(chan struct{})
+	s.p.mu.Lock()
+	s.p.heldHook = func(p *Pane) {
+		p.mu.Lock()
+		has := p.heldTyping != nil || p.redelivering != nil || len(p.heldInHand) > 0
+		now := inHand && !has && !sent && len(p.messageQueue) == 0
+		inHand, sent = has, sent || now
+		p.mu.Unlock()
+		if now {
+			go func() {
+				defer close(done)
+				then()
+			}()
+			time.Sleep(3 * time.Second)
+		}
+	}
+	s.p.mu.Unlock()
+	deliver(s, waitingFrom(m, time.Now()))
+	synctest.Wait()
+	s.p.mu.Lock()
+	came := sent
+	s.p.mu.Unlock()
+	if !came {
+		t.Fatal("the moment never came")
+	}
+	<-done
+}
+
 // A message is known to be in before the one who typed it lets it go. The held
 // file is written at that moment, and on a loaded Mac that takes a while: the
 // same words sent again then were typed a second time.
 func TestLetGo_TheSameWordsAtThatMomentAreNotTyped(t *testing.T) {
-	for name, deliver := range map[string]func(s *boxSeat, m QueuedMessage){
-		"a wake": func(s *boxSeat, m QueuedMessage) {
-			s.p.typeInHand([]QueuedMessage{m})
-			newTestTUI(s.p).typeWakeMail(s.p, []QueuedMessage{m})
-		},
-		"the queue": func(s *boxSeat, m QueuedMessage) {
-			s.p.requeueFront(m)
-			s.p.drainModalQueue()
-		},
-		"a late wake's mail": func(s *boxSeat, m QueuedMessage) {
-			stale := testPane(s.p.name)
-			stale.messageQueue = []QueuedMessage{m}
-			if err := newTestTUI(s.p).resumePane(stale, "eng1"); err != nil {
-				panic(err)
-			}
-			time.Sleep(20 * time.Second) // the other engines take it from their queue
-		},
-	} {
+	for name, deliver := range letGoLoops {
 		t.Run(name, func(t *testing.T) {
 			eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
-				m := newMessage(boxNote, "eng1", true)
-				s.p.beginSend(m)
-				s.p.endSend(m, SendVerdict{Outcome: DeliveryHeld, Receipt: m.Receipt})
-				inHand, again, done := false, false, make(chan struct{})
-				s.p.mu.Lock()
-				s.p.heldHook = func(p *Pane) {
-					p.mu.Lock()
-					has := p.heldTyping != nil || p.redelivering != nil || len(p.heldInHand) > 0
-					now := inHand && !has && !again && len(p.messageQueue) == 0
-					inHand, again = has, again || now
-					p.mu.Unlock()
-					if now {
-						go func() {
-							defer close(done)
-							s.resend(boxNote, "eng1", true, false)
-						}()
-						time.Sleep(3 * time.Second) // the write to a slow disk
-					}
-				}
-				s.p.mu.Unlock()
-				deliver(s, waitingFrom(m, time.Now()))
-				synctest.Wait()
-				s.p.mu.Lock()
-				sent := again
-				s.p.mu.Unlock()
-				if !sent {
-					t.Fatal("the moment never came")
-				}
-				<-done
+				s.atLetGo(t, deliver, func() { s.resend(boxNote, "eng1", true, false) })
 				if s.got(boxNote) != 1 {
 					t.Fatalf("the agent has it %d times", s.got(boxNote))
 				}
 			})
 		})
 	}
+}
+
+// The same words of another sender are a message of their own while the first
+// one is in hand, also when a dialog opens just then: each goes in once.
+func TestLetGo_AnotherSendersSameWordsAreHisOwn(t *testing.T) {
+	for _, dialog := range []bool{false, true} {
+		for _, state := range []string{"a drain", "do-not-disturb"} {
+			t.Run(fmt.Sprintf("%s, dialog %t", state, dialog), func(t *testing.T) {
+				eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+					first := waitingFrom(newMessage(boxNote, "eng1", true), time.Now())
+					s.p.beginRedelivery(first) // typed and in; its end is being written
+					set := func(on bool) {
+						s.p.mu.Lock()
+						s.p.dialogOpen, s.p.dnd = on && dialog, on && state != "a drain"
+						s.p.mu.Unlock()
+					}
+					set(true)
+					v := s.p.SendTextVerdictFrom(boxNote, true, sendOrigin{From: "eng2"})
+					if !s.p.redeliveryKept() {
+						t.Fatalf("the first one was handed back to the queue: %+v", v)
+					}
+					if v.Receipt == first.Receipt || strings.Contains(v.Reason, first.Receipt) {
+						t.Fatalf("answered with the other's receipt: %+v", v)
+					}
+					s.p.endRedelivery()
+					set(false)
+					s.p.drainModalQueue()
+					s.ticks(20 * time.Second)
+					if s.got(boxNote) != 1 || s.p.QueueLen() != 0 {
+						t.Fatalf("eng2's own is in %d times, %d waiting", s.got(boxNote), s.p.QueueLen())
+					}
+				})
+			})
+		}
+	}
+	for name, deliver := range letGoLoops {
+		t.Run(name, func(t *testing.T) {
+			eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+				s.atLetGo(t, deliver, func() { s.resend(boxNote, "eng2", true, false) })
+				s.ticks(20 * time.Second)
+				if s.got(boxNote) != 2 {
+					t.Fatalf("two senders, the agent has it %d times", s.got(boxNote))
+				}
+			})
+		})
+	}
+}
+
+// A question an agent quotes while it works is no dialog: its mail waits for the
+// turn. The real one ends the mail after ten minutes.
+func TestHeldMail_AQuotedQuestionStartsNoClock(t *testing.T) {
+	quote := []string{"The tool asked:", "Would you like to run the following command?", "1. Yes, proceed", "2. No, and tell it what to do", "Press enter to confirm or esc to cancel", ""}
+	real := map[string][]string{
+		"codex": l67zCodexShapes(t)[0].rows, "agy": l67zAgyShapes(t)[0].rows,
+		"grok": strings.Split(agentCapture(t, "local-grok-w100h24-approve"), "\n"),
+	}
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		if s.family == "claude" {
+			return // it has no reader; TestHeldMail_ADialogThatStaysEndsAllMail
+		}
+		start := time.Now()
+		s.working = true
+		quoted := append(slices.Clone(quote), strings.Split(s.screen(), "\n")...)
+		if f := s.p.agentFrameFrom(quoted); !screenShowsModal(quoted) || !f.busy || f.dialog {
+			t.Fatalf("the screen is no working agent with a quoted question: %+v", f)
+		}
+		m := waitingFrom(newMessage("after the turn", "owner", true), start)
+		m.HeldForAgent, m.After = true, true
+		s.p.requeueFront(m)
+		after := func(rows []string, from, to time.Duration) (ended int) {
+			for at := from; at <= to; at += time.Minute {
+				s.p.noteBoxWait(rows, start.Add(at))
+				s.p.noteDialogWait(rows, start.Add(at))
+				ended += s.p.resolveHeldMail(start.Add(at))
+			}
+			return ended
+		}
+		if n := after(quoted, 0, time.Hour); n != 0 {
+			t.Fatal("a quoted question ended the mail")
+		}
+		if n := after(real[s.family], 61*time.Minute, 70*time.Minute); n != 0 {
+			t.Fatal("the real one ended it early")
+		}
+		if n := after(real[s.family], 71*time.Minute, 71*time.Minute); n != 1 {
+			t.Fatalf("ten minutes of the real one: %d ended", n)
+		}
+	})
 }
 
 // A dialog that stays ends all mail of the agent after ten minutes, whatever it

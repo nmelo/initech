@@ -687,7 +687,7 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 		// A drain re-delivering mail it already holds (ini-1898): back to the
 		// front with its original time, quietly. The "deferred" line below is
 		// logged once per message, when it is first held.
-		if m, ok := pane.takeRedelivery(text, enter); ok {
+		if m, ok := pane.takeRedelivery(); ok {
 			pane.requeueFront(m)
 			LogDebug("inject", "held message still held: dialog open", "pane", pane.Name(),
 				"held_for", time.Since(m.Since).Round(time.Second))
@@ -1799,7 +1799,7 @@ func (p *Pane) writeBody(body []byte, mode string) childWrite {
 // redelivery once the pane reads again. A message a drain is redelivering goes
 // back to the front with its original time, as it does for a dialog.
 func holdForStuckInput(pane *Pane, text string, enter bool) SendVerdict {
-	if m, ok := pane.takeRedelivery(text, enter); ok {
+	if m, ok := pane.takeRedelivery(); ok {
 		pane.requeueFront(m)
 		return SendVerdict{Outcome: DeliveryDeferred, Reason: StuckInputDeferral, Receipt: m.Receipt}
 	}
@@ -1821,7 +1821,7 @@ func endStuckSend(pane *Pane, text string, enter bool, wrote childWrite) SendVer
 	}
 	LogWarn("inject", "message not resent: pane stopped reading while it was written",
 		"pane", pane.Name(), "bytes", len(text))
-	pane.takeRedelivery(text, enter) // Not put back, and it ends a drain: the pane is stuck.
+	pane.takeRedelivery() // Not put back, and it ends a drain: the pane is stuck.
 	return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: stoppedReadingVerdictReason}
 }
 
