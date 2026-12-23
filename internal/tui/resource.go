@@ -606,21 +606,22 @@ func (p *Pane) QueueLen() int {
 }
 
 // typeWakeMail types the messages that woke np, in order, each with a gap, and
-// then lets the queue go. What was held while np started came after them, so
-// the queue waits for the last one (wakeMailInHand). When one stays in the box,
-// the rest goes back to the front of the queue and waits behind it there.
+// then lets the queue go. Everything that came while np started came after them:
+// the queue and every new send wait for the last one (wakeMailInHand). When one
+// stays in the box, or a dialog is up, the rest waits at the front of the queue.
 func (t *TUI) typeWakeMail(np *Pane, msgs []QueuedMessage) {
 	for i, msg := range msgs {
-		if np.boxWaits.Load() {
-			np.mu.Lock()
-			np.messageQueue = append(slices.Clone(msgs[i:]), np.messageQueue...)
-			np.heldInHand = nil
-			np.mu.Unlock()
-			np.heldChanged()
+		if dialog := paneHasModal(np); dialog || np.boxWaits.Load() {
+			np.wakeMailToFront(msgs[i:], dialog)
 			break
 		}
 		np.typingNext() // marked typing in the held file before it goes in
 		v := t.injectText(np, msg)
+		if np.isQueued(msg.Message) { // held again inside the send, at the end of the queue
+			np.wakeMailToFront(msgs[i:], v.Outcome == DeliveryDeferred)
+			np.typedOne()
+			break
+		}
 		np.typedOne()
 		if v.Receipt == "" {
 			np.settleReceipt(msg, v)
@@ -629,9 +630,50 @@ func (t *TUI) typeWakeMail(np *Pane, msgs []QueuedMessage) {
 			time.Sleep(queueDrainInterval)
 		}
 	}
-	if np.QueueLen() > 0 {
+	np.mu.Lock()
+	for i := range np.messageQueue {
+		// Until these are typed a new send may not slip in before them.
+		np.messageQueue[i].behindBox = np.messageQueue[i].behindBox || !np.dnd
+	}
+	waiting := len(np.messageQueue) > 0
+	np.mu.Unlock()
+	if waiting {
 		np.startModalDrain()
 	}
+}
+
+// isQueued reports whether m waits on the pane's queue.
+func (p *Pane) isQueued(m *Message) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.ContainsFunc(p.messageQueue, func(q QueuedMessage) bool { return q.Message == m })
+}
+
+// wakeMailToFront puts what a wake could not type at the front of the queue,
+// in its order. At a dialog it waits like all mail there, from now.
+func (p *Pane) wakeMailToFront(rest []QueuedMessage, dialog bool) {
+	defer p.heldChanged()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	front := slices.Clone(rest)
+	for i := range front {
+		front[i].Since, front[i].HeldForDialog, front[i].behindBox = time.Now(), dialog, true
+	}
+	later := slices.DeleteFunc(p.messageQueue, func(q QueuedMessage) bool {
+		return slices.ContainsFunc(rest, func(r QueuedMessage) bool { return r.Message == q.Message })
+	})
+	p.messageQueue, p.heldInHand = append(front, later...), nil
+}
+
+// behindWakeMail reports that the send being typed has to wait for the mail
+// that woke the agent: it is not that mail itself.
+func (p *Pane) behindWakeMail() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.heldTyping != nil && p.sending != nil && p.heldTyping.Message == p.sending {
+		return false
+	}
+	return len(p.heldInHand) > 0 || p.heldTyping != nil
 }
 
 // wakeMailInHand reports that a wake still types the mail that caused it.

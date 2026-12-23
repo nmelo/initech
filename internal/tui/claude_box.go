@@ -196,7 +196,8 @@ func (p *Pane) reportClaudeEnd(ps *pendingSubmit, ev AgentEvent) {
 }
 
 // holdBehindBox keeps a message for a Claude pane while the box still holds a
-// text initech goes on with, or while mail waits that was sent behind one.
+// text initech goes on with, while a wake still types the mail that caused it,
+// or while mail waits that was sent behind either.
 func (p *Pane) holdBehindBox(text string, enter bool) (SendVerdict, bool) {
 	if p.byHand {
 		return SendVerdict{}, false // a person's paste is typing: it never waits
@@ -206,7 +207,8 @@ func (p *Pane) holdBehindBox(text string, enter bool) (SendVerdict, bool) {
 	p.mu.Lock()
 	draining := p.redelivering != nil && p.redelivering.Text == text && p.redelivering.Enter == enter
 	p.mu.Unlock()
-	if !blocked && (draining || !p.mailBehindBox()) {
+	waking := p.behindWakeMail()
+	if !blocked && !waking && (draining || !p.mailBehindBox()) {
 		return SendVerdict{}, false
 	}
 	if m, ok := p.takeRedelivery(text, enter); ok {

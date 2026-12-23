@@ -514,3 +514,20 @@ func TestSameAgain_LeftInTheBoxAndAnotherSinceIsStillHisEnter(t *testing.T) {
 		}
 	})
 }
+
+// A third time, before the box has emptied: it is still the one text.
+func TestSameAgain_AskedForTwiceItIsTypedOnce(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.ignores = 3
+		s.resend(boxNote, "eng1", true, false)
+		s.ticks(time.Minute)
+		s.resend("Then feed the hens", "eng1", true, false)
+		s.ticks(20 * time.Second)
+		s.set(func() { s.ignores = int(s.f.enters.Load()) + 1 })
+		s.resend(boxNote, "eng1", true, false)
+		v := s.resend(boxNote, "eng1", true, false)
+		if all, _, _ := s.f.stream(); strings.Count(all, boxNote) != 1 || v.Outcome != DeliveryHeld {
+			t.Fatalf("typed %d times, the last answer %+v", strings.Count(all, boxNote), v)
+		}
+	})
+}

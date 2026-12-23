@@ -416,3 +416,139 @@ func TestClaudeBox_TheMailThatWokeItGoesFirst(t *testing.T) {
 		})
 	}
 }
+
+const (
+	wokeOne = boxNote
+	wokeTwo = "Then feed the hens again"
+	started = "Third, sweep the whole yard"
+	direct  = "Last, lock the garden gate"
+)
+
+// wakeMail puts two messages into the wake's hand and one behind them, held
+// while the agent started.
+func (s *boxSeat) wakeMail() []QueuedMessage {
+	queued := func(text string) QueuedMessage { return waitingFrom(newMessage(text, "eng1", true), time.Now()) }
+	woke := []QueuedMessage{queued(wokeOne), queued(wokeTwo)}
+	s.p.typeInHand(woke)
+	s.p.mu.Lock()
+	s.p.messageQueue = []QueuedMessage{queued(started)}
+	s.p.mu.Unlock()
+	return woke
+}
+
+func (s *boxSeat) waiting() string {
+	s.p.mu.Lock()
+	defer s.p.mu.Unlock()
+	var out []string
+	for _, m := range s.p.messageQueue {
+		out = append(out, m.Text)
+	}
+	return strings.Join(out, "|")
+}
+
+// A send that comes while the wake waits for quiet, or between two of its
+// messages, does not go in before them.
+func TestClaudeBox_ADirectSendDoesNotOvertakeTheWake(t *testing.T) {
+	for _, when := range []string{"before the first", "between two"} {
+		t.Run(when, func(t *testing.T) {
+			claudeSeat(t, func(t *testing.T, s *boxSeat) {
+				woke, app := s.wakeMail(), newTestTUI(s.p)
+				var v SendVerdict
+				if when == "before the first" {
+					v = s.send(direct)
+				}
+				done := make(chan struct{})
+				go func() { app.typeWakeMail(s.p, woke); close(done) }()
+				if when == "between two" {
+					for s.got(wokeOne) == 0 {
+						time.Sleep(10 * time.Millisecond)
+					}
+					time.Sleep(queueDrainInterval / 2) // its send is over, the next has not begun
+					v = s.send(direct)
+				}
+				if v.Outcome != DeliveryHeld || !strings.Contains(v.Reason, "waiting for earlier messages") {
+					t.Errorf("answer %+v", v)
+				}
+				<-done
+				s.ticks(time.Minute)
+				if got := s.sent(); got != strings.Join([]string{wokeOne, wokeTwo, started, direct}, "|") {
+					t.Fatalf("the agent got %q", got)
+				}
+			})
+		})
+	}
+}
+
+// A dialog at the wake: its mail waits in front of what came later, and is
+// given up after ten minutes like all mail at a dialog.
+func TestClaudeBox_ADialogAtTheWakeKeepsTheOrder(t *testing.T) {
+	latch := func(s *boxSeat, open bool) {
+		s.p.mu.Lock()
+		s.p.dialogOpen = open
+		s.p.mu.Unlock()
+	}
+	inOrder := strings.Join([]string{wokeOne, wokeTwo, started}, "|")
+	claudeSeat(t, func(t *testing.T, s *boxSeat) {
+		woke := s.wakeMail()
+		latch(s, true)
+		newTestTUI(s.p).typeWakeMail(s.p, woke)
+		if got := s.waiting(); got != inOrder || s.p.wakeMailInHand() {
+			t.Fatalf("waiting %q, in hand %v", got, s.p.wakeMailInHand())
+		}
+		latch(s, false)
+		s.p.drainModalQueue()
+		s.ticks(time.Minute)
+		if got := s.sent(); got != inOrder {
+			t.Fatalf("the agent got %q", got)
+		}
+	})
+	claudeSeat(t, func(t *testing.T, s *boxSeat) {
+		woke := s.wakeMail()
+		time.Sleep(5 * time.Minute) // it slept that long: the wait at the dialog is counted from the dialog
+		latch(s, true)
+		newTestTUI(s.p).typeWakeMail(s.p, woke)
+		if n := s.p.resolveHeldMail(time.Now().Add(heldMessageDeadline - time.Second)); n != 0 {
+			t.Fatalf("%d given up early", n)
+		}
+		if n := s.p.resolveHeldMail(time.Now().Add(heldMessageDeadline)); n != 2 {
+			t.Fatalf("%d given up after ten minutes, want the wake's two", n)
+		}
+	})
+	claudeSeat(t, func(t *testing.T, s *boxSeat) { // the dialog opened inside the send
+		woke := s.wakeMail()
+		s.p.enqueue(woke[0])
+		s.p.wakeMailToFront(woke, true)
+		if got := s.waiting(); got != inOrder {
+			t.Fatalf("waiting %q", got)
+		}
+	})
+}
+
+// The text has just left the box and nothing drains yet: a new send waits
+// behind the rest of the wake's mail.
+func TestClaudeBox_NoSendSlipsInBehindAWakesText(t *testing.T) {
+	claudeSeat(t, func(t *testing.T, s *boxSeat) {
+		woke := s.wakeMail()
+		s.p.mu.Lock()
+		s.p.modalDraining = true
+		s.p.mu.Unlock()
+		s.late = 4 * time.Second
+		newTestTUI(s.p).typeWakeMail(s.p, woke)
+		s.ticks(20 * time.Second)
+		s.set(func() { s.late = 0 })
+		if s.got(wokeOne) != 1 || s.p.boxText != nil || s.waiting() != wokeTwo+"|"+started {
+			t.Fatalf("got %q, record %v, waiting %q", s.sent(), s.p.boxText, s.waiting())
+		}
+		if v := s.send(direct); v.Outcome != DeliveryHeld {
+			t.Errorf("answer %+v", v)
+		}
+		s.p.mu.Lock()
+		s.p.modalDraining = false
+		s.p.mu.Unlock()
+		s.p.drainModalQueue()
+		s.ticks(time.Minute)
+		if got := s.sent(); got != strings.Join([]string{wokeOne, wokeTwo, started, direct}, "|") {
+			t.Fatalf("the agent got %q", got)
+		}
+	})
+}

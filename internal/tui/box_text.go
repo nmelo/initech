@@ -48,6 +48,7 @@ type boxText struct {
 	seen      bool // the box held exactly our text at some read
 	enters    int
 	lastEnter time.Time
+	asked     bool // its sender asked for an Enter by sending the words again
 	left      bool // given up while the text may stand in the box: only a key by hand from here
 
 	oursReads  int       // reads in a row that showed exactly our text

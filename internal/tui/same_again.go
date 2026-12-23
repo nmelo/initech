@@ -170,7 +170,7 @@ func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
 	b := p.boxText
 	// He was told that this text was not submitted. Its words again mean it,
 	// also after another message of his: typed anew, both would go in.
-	if b != nil && b.left && b.msg.From == o.From && b.msg.Text == text {
+	if b != nil && (b.left || b.asked) && b.msg.From == o.From && b.msg.Text == text {
 		m = b.msg.Message
 	}
 	if m == nil || m.Text != text {
@@ -228,7 +228,7 @@ func (p *Pane) sendersEnter(b *boxText, o sendOrigin) SendVerdict {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text is still in %s's box, and it cannot be submitted now; peek %s", p.name, p.name)}
 	}
 	b.enters = max(b.enters, boxEnters) // no automatic one follows
-	b.left, b.told, b.kept, b.waitSince = false, false, true, time.Now()
+	b.left, b.asked, b.told, b.kept, b.waitSince = false, true, false, true, time.Now()
 	p.boxWaits.Store(true)
 	p.noteBoxHeld(b, false)
 	mail := p.mailbox()
