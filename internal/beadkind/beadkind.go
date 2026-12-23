@@ -75,8 +75,9 @@ type Bead struct {
 	Status    string
 	Assignee  string
 	UpdatedAt time.Time
-	// CommentCount is bd's comment count. Plan B does not read comments (they
-	// are not audit events); it is kept for callers that pass the poll whole.
+	// CommentCount is bd's comment count. A comment moves nothing else, so a
+	// change here is what says the journal has a comment's row to read. Plan B
+	// does not read comments (they are not audit events).
 	CommentCount int
 }
 
@@ -100,11 +101,13 @@ type Reader struct {
 	kindAt   map[string]time.Time // when each kind's change was made
 	seq      int64
 	caughtUp bool
+	more     bool                      // the last page read was full: rows may be left
 	started  time.Time                 // the first poll's now
 	firstRow time.Time                 // the oldest journal row read
 	prev     map[string]state          // last state seen per bead
 	rowSeen  map[string]map[int64]bool // per bead: the updated_at (unix) of each journal row
 	lastPoll map[string]time.Time      // per bead: updated_at at the last poll
+	listed   map[string]Bead           // the last poll's list; nil before the first
 	readAt   map[string]time.Time      // plan B: updated_at when last read
 }
 
@@ -172,7 +175,7 @@ func (r *Reader) Poll(ctx context.Context, beads []Bead, now time.Time) {
 			r.setMode(ModePlanB) // off: plan B, nothing to say
 		}
 	}
-	if r.Mode() == ModeJournal {
+	if r.Mode() == ModeJournal && r.journalHasMore(beads) {
 		if why := r.readJournal(ctx, beads, now); why.log != "" {
 			r.switchToPlanB(why)
 		}
@@ -181,13 +184,35 @@ func (r *Reader) Poll(ctx context.Context, beads []Bead, now time.Time) {
 		r.readHistory(ctx, beads, now)
 	}
 	r.mu.Lock()
+	r.listed = make(map[string]Bead, len(beads))
 	for _, b := range beads {
+		r.listed[b.ID] = b
 		r.lastPoll[b.ID] = b.UpdatedAt
 		if _, ok := r.prev[b.ID]; !ok {
 			r.prev[b.ID] = state{b.Status, b.Assignee}
 		}
 	}
 	r.mu.Unlock()
+}
+
+// journalHasMore reports whether the journal may hold a row that matters and
+// is not read: the first poll, a last page that was full (a catch-up or a
+// burst not read to its end), or a list that differs from the last poll's. The
+// status and assignee are compared as well as updated_at, whose whole seconds
+// can hide a second write. An unchanged rig then starts no bd here (ini-s4uv).
+func (r *Reader) journalHasMore(beads []Bead) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.listed == nil || r.more || len(beads) != len(r.listed) {
+		return true
+	}
+	for _, b := range beads {
+		was := r.listed[b.ID] // the zero Bead, unlike any, for one not listed before
+		if !was.UpdatedAt.Equal(b.UpdatedAt) || was.Status != b.Status || was.Assignee != b.Assignee || was.CommentCount != b.CommentCount {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Reader) setMode(m Mode) {
@@ -262,7 +287,8 @@ func (r *Reader) readJournal(ctx context.Context, beads []Bead, now time.Time) t
 		}
 		r.mu.Lock()
 		r.seq = since
-		if n < PageSize {
+		r.more = n == PageSize
+		if !r.more {
 			r.caughtUp = true
 		}
 		caught := r.caughtUp

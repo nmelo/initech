@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nmelo/initech/internal/beadcomments"
 	"github.com/nmelo/initech/internal/config"
 	"github.com/nmelo/initech/internal/progress"
 )
@@ -20,15 +21,13 @@ type crossingRig struct {
 	comments   map[string][]progress.Comment
 	commits    map[string][]progress.Commit
 	bdErr      error
-	bdCalls    map[string]int
+	bdCalls    int
 	gitCalls   map[string]int
 	duringRead func()
 }
 
 func (r *crossingRig) calls() (bd, git int) {
-	for _, n := range r.bdCalls {
-		bd += n
-	}
+	bd = r.bdCalls
 	for _, n := range r.gitCalls {
 		git += n
 	}
@@ -39,21 +38,28 @@ func (r *crossingRig) calls() (bd, git int) {
 // over the rig r.
 func crossingTUI(t *testing.T, r *crossingRig) *TUI {
 	t.Helper()
-	r.bdCalls, r.gitCalls = map[string]int{}, map[string]int{}
-	origL, origC, origB, origG, origH := bdListBeads, bdStatusCustom, bdBeadComments, gitBeadCommits, projectHasBeads
+	r.bdCalls, r.gitCalls = 0, map[string]int{}
+	origL, origC, origB, origG, origH := bdListBeads, bdStatusCustom, bdAllComments, gitBeadCommits, projectHasBeads
 	t.Cleanup(func() {
-		bdListBeads, bdStatusCustom, bdBeadComments, gitBeadCommits, projectHasBeads = origL, origC, origB, origG, origH
+		bdListBeads, bdStatusCustom, bdAllComments, gitBeadCommits, projectHasBeads = origL, origC, origB, origG, origH
 	})
 	bdListBeads = func(ctx context.Context, dir string) ([]bdBead, error) { return r.beads, nil }
 	bdStatusCustom = func(ctx context.Context, dir string) (string, error) {
 		return "ready_for_qa,in_qa,qa_passed,waiting", nil
 	}
-	bdBeadComments = func(ctx context.Context, dir, id string) ([]progress.Comment, error) {
-		r.bdCalls[id]++
+	bdAllComments = func(ctx context.Context, dir string) (beadcomments.All, error) {
+		r.bdCalls++
 		if r.duringRead != nil {
 			r.duringRead()
 		}
-		return r.comments[id], r.bdErr
+		if r.bdErr != nil {
+			return nil, r.bdErr
+		}
+		all := beadcomments.All{}
+		for id, cs := range r.comments {
+			all[id] = cs
+		}
+		return all, nil
 	}
 	gitBeadCommits = func(ctx context.Context, clone, id string) ([]progress.Commit, error) {
 		r.gitCalls[id]++
@@ -82,8 +88,9 @@ func crossingPoll(tui *TUI, now time.Time) string {
 	return strings.Join(tui.paceStuckIDs["p03"], " ")
 }
 
-// AC5: a crossing bead costs one bd comments and one git log; a fresh bead and
-// a closed one cost nothing; later polls cost nothing until the bead moves.
+// AC5: a crossing bead costs the poll's one comment read and one git log; a
+// fresh bead and a closed one cost nothing; later polls cost nothing until the
+// bead moves, and then a comment read only when its comments grew (ini-s4uv).
 func TestCrossing_OneReadPerBeadThenNoneUntilItMoves(t *testing.T) {
 	now := time.Now()
 	r := &crossingRig{beads: []bdBead{
@@ -98,20 +105,30 @@ func TestCrossing_OneReadPerBeadThenNoneUntilItMoves(t *testing.T) {
 			t.Fatalf("poll %d: stuck %q, want ini-c.2", i, got)
 		}
 	}
-	if bd, git := r.calls(); bd != 1 || git != 1 || r.bdCalls["ini-c.2"] != 1 || r.gitCalls["ini-c.2"] != 1 {
+	if bd, git := r.calls(); bd != 1 || git != 1 || r.gitCalls["ini-c.2"] != 1 {
 		t.Errorf("four polls made bd %v and git %v, want one each for ini-c.2", r.bdCalls, r.gitCalls)
 	}
 	// The bead moves and ages past the value again: one more read.
 	later := now.Add(time.Hour)
 	r.beads[1].UpdatedAt = later
 	crossingPoll(tui, later)
-	if r.bdCalls["ini-c.2"] != 1 {
-		t.Errorf("a bead that just moved was read again: %v", r.bdCalls)
+	if r.bdCalls != 1 || r.gitCalls["ini-c.2"] != 1 {
+		t.Errorf("a bead that just moved was read again: bd %d git %v", r.bdCalls, r.gitCalls)
 	}
 	crossingPoll(tui, later.Add(20*time.Minute))
 	crossingPoll(tui, later.Add(21*time.Minute))
-	if r.bdCalls["ini-c.2"] != 2 || r.gitCalls["ini-c.2"] != 2 {
-		t.Errorf("the second crossing: bd %v git %v, want 2 each for ini-c.2", r.bdCalls, r.gitCalls)
+	if r.bdCalls != 1 || r.gitCalls["ini-c.2"] != 2 {
+		t.Errorf("the second crossing, no new comment: bd %d git %v, want no new bd read and 2 git for ini-c.2", r.bdCalls, r.gitCalls)
+	}
+	r.beads[1].UpdatedAt, r.beads[1].CommentCount = later.Add(time.Hour), 1
+	r.comments = map[string][]progress.Comment{"ini-c.2": {{CreatedAt: later.Add(time.Hour)}}}
+	crossingPoll(tui, later.Add(2*time.Hour)) // the poll sees the count rise: a move, so no crossing yet
+	if r.bdCalls != 1 {
+		t.Errorf("a new comment, no crossing: %d bd reads, want no new one", r.bdCalls)
+	}
+	crossingPoll(tui, later.Add(2*time.Hour+20*time.Minute))
+	if r.bdCalls != 2 {
+		t.Errorf("the crossing after a new comment: %d bd reads, want one more", r.bdCalls)
 	}
 }
 
@@ -169,8 +186,8 @@ func TestCrossing_AMoveTheReadFoundCrossesOnceMore(t *testing.T) {
 	}
 	crossingPoll(tui, later.Add(time.Minute))
 	crossingPoll(tui, later.Add(2*time.Minute))
-	if bd, git := r.calls(); bd != 2 || git != 2 {
-		t.Errorf("bd %d git %d over two crossings, want 2 each", bd, git)
+	if bd, git := r.calls(); bd != 1 || git != 2 {
+		t.Errorf("bd %d git %d over two crossings, want one bd (no new comment) and 2 git", bd, git)
 	}
 }
 
@@ -211,8 +228,8 @@ func TestCrossing_AWaitingBeadIsReadAndAWorkingOwnerIsNot(t *testing.T) {
 	if len(tui.paceRows) != 1 || !strings.Contains(tui.paceRows[0], "1 waiting ini-c.5") {
 		t.Errorf("rows %q, want ini-c.5 alone waiting", tui.paceRows)
 	}
-	if r.bdCalls["ini-c.7"] != 0 {
-		t.Errorf("a blocked bead was read: %v", r.bdCalls)
+	if r.gitCalls["ini-c.7"] != 0 || r.bdCalls != 1 {
+		t.Errorf("a blocked bead was read, or more than one bd read: git %v bd %d", r.gitCalls, r.bdCalls)
 	}
 }
 

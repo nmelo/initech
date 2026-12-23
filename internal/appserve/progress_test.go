@@ -20,11 +20,19 @@ type progressBackend struct {
 	failPrefix  string
 }
 
-func (b *progressBackend) ActiveEfforts(r Rig) ([]string, error) {
+func (b *progressBackend) ActiveProgress(r Rig) ([]progress.Report, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.effortCalls++
-	return b.efforts[r.Root], nil
+	var out []progress.Report
+	for _, prefix := range b.efforts[r.Root] {
+		b.reads = append(b.reads, r.Name+" "+prefix)
+		if prefix == b.failPrefix {
+			return nil, errors.New("bd unreachable")
+		}
+		out = append(out, progress.Report{Rig: r.Name, Prefix: prefix, Total: 3})
+	}
+	return out, nil
 }
 
 func (b *progressBackend) Progress(r Rig, prefix string) (progress.Report, error) {
@@ -62,7 +70,7 @@ func fakeTimer(clk *lockedClock, total time.Duration, cancel func()) (func(time.
 // asked, and the status poll's timer is not used for it.
 func TestProgress_EveryFiveMinutesOnlyForActiveEfforts(t *testing.T) {
 	clk := &lockedClock{t: time.Unix(1_800_000_000, 0)}
-	b := &progressBackend{efforts: map[string][]string{"/r/a": {"ini-x.", "ini-w."}, "/r/gone": {"ini-z."}}}
+	b := &progressBackend{efforts: map[string][]string{"/r/a": {"ini-w.", "ini-x."}, "/r/gone": {"ini-z."}}}
 	b.rigs = []Rig{{Name: "a", Root: "/r/a"}, {Name: "b", Root: "/r/b"}, {Name: "gone", Root: "/r/gone"}}
 	b.down = map[string]bool{"/r/gone": true}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -85,18 +93,19 @@ func TestProgress_EveryFiveMinutesOnlyForActiveEfforts(t *testing.T) {
 		t.Errorf("reads over ten minutes = %v, want %v", b.reads, want)
 	}
 	if b.effortCalls != 6 { // rigs a and b, three runs
-		t.Errorf("%d effort lists, want 6", b.effortCalls)
+		t.Errorf("%d reads of a rig, want 6", b.effortCalls)
 	}
 }
 
 // GET /v1/progress is the latest run as a list of reports and starts no
 // read; empty before a run. GET /v1/progress/{rig} is that rig's part;
 // ?prefix= an effort in the run, or one read on request at most once per
-// cache window. A failed effort is left out of the run. Behind the token.
+// cache window. A rig that fails to read is left out of the run. Behind the
+// token.
 func TestProgress_ServesTheLatestRunAndReadsNothingOnRequest(t *testing.T) {
 	clk := &lockedClock{t: time.Unix(1_800_000_000, 0)}
-	b := &progressBackend{efforts: map[string][]string{"/r/a": {"ini-x.", "ini-bad."}}, failPrefix: "ini-bad."}
-	b.rigs = []Rig{{Name: "a", Root: "/r/a"}, {Name: "b", Root: "/r/b"}}
+	b := &progressBackend{efforts: map[string][]string{"/r/a": {"ini-x."}, "/r/bad": {"ini-bad."}}, failPrefix: "ini-bad."}
+	b.rigs = []Rig{{Name: "a", Root: "/r/a"}, {Name: "b", Root: "/r/b"}, {Name: "bad", Root: "/r/bad"}}
 	s := New(Config{Backend: b, Digest: shaToken(), HasToken: true, Now: clk.Now})
 	h := s.Handler()
 	auth := "Bearer " + testToken

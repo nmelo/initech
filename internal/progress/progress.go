@@ -29,6 +29,9 @@ type Bead struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 	ClosedAt       time.Time `json:"closed_at"`
 	DependentCount int       `json:"dependent_count"`
+	// CommentCount is how many comments bd's list counts: a read of them that
+	// holds fewer did not read them all.
+	CommentCount int `json:"comment_count"`
 
 	// Moved is the bead's last move where the caller knows more than bd's
 	// updated_at (a comment or a commit since); zero when it does not. Stuck

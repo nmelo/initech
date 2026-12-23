@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nmelo/initech/internal/beadcomments"
 	"github.com/nmelo/initech/internal/config"
 	"github.com/nmelo/initech/internal/progress"
 	"github.com/nmelo/initech/internal/watch"
@@ -270,16 +271,16 @@ func TestWatchStaleAtDeadlinePoll(t *testing.T) {
 			if err := yaml.Unmarshal([]byte("stuck_after: 1m\n"), &tu.project.Beads); err != nil {
 				t.Fatal(err)
 			}
-			has, comments := projectHasBeads, bdBeadComments
-			t.Cleanup(func() { projectHasBeads, bdBeadComments = has, comments })
+			has, comments := projectHasBeads, bdAllComments
+			t.Cleanup(func() { projectHasBeads, bdAllComments = has, comments })
 			projectHasBeads = func(string) bool { return true }
 			reads := 0
-			bdBeadComments = func(context.Context, string, string) ([]progress.Comment, error) {
+			bdAllComments = func(context.Context, string) (beadcomments.All, error) {
 				reads++
 				if fresh {
-					return []progress.Comment{{CreatedAt: wcT0.Add(time.Second)}}, nil
+					return beadcomments.All{"a": {{CreatedAt: wcT0.Add(time.Second)}}}, nil
 				}
-				return nil, nil
+				return beadcomments.All{}, nil
 			}
 			stubBeads(t, func() []bdBead {
 				return []bdBead{{ID: "a", Title: "Build", Status: "in_progress", Assignee: "eng2", UpdatedAt: wcT0}}
@@ -343,10 +344,13 @@ func TestWatchStaleRestartReadsFamilyBeforeEnding(t *testing.T) {
 						bdBead{ID: "leaf", Parent: "part", Status: "closed", UpdatedAt: wcT0})
 					target = "leaf"
 				}
+				// bd exports every comment its list counts.
+				old := progress.Comment{CreatedAt: wcT0, Author: "worker"}
+				r.comments = map[string][]progress.Comment{b.ID: {old, old, old, old}}
 				if moved && tc.commit {
 					r.commits = map[string][]progress.Commit{target: {{Subject: "fix (" + target + ")", When: recent}}}
 				} else if moved {
-					r.comments = map[string][]progress.Comment{target: {{CreatedAt: recent, Author: "worker"}}}
+					r.comments[target][3].CreatedAt = recent
 				}
 				prev, path := wiredTUI(t, wcT0)
 				if _, err := watchAdd(prev.watches, "worker", staleRequest("", now.Add(time.Hour)), wcT0); err != nil {
@@ -382,9 +386,12 @@ func TestWatchStaleRestartReadsFamilyBeforeEnding(t *testing.T) {
 					t.Errorf("panel used %v, want %v", got, recent)
 				}
 				tu.pollBeadsOnce(now.Add(beadPollInterval))
+				if r.bdCalls != 1 {
+					t.Errorf("%d comment reads for the family, want one", r.bdCalls)
+				}
 				for _, member := range r.beads {
-					if r.bdCalls[member.ID] != 1 || r.gitCalls[member.ID] != 1 {
-						t.Errorf("%s reads: bd %v, git %v", member.ID, r.bdCalls, r.gitCalls)
+					if r.gitCalls[member.ID] != 1 {
+						t.Errorf("%s reads: git %v", member.ID, r.gitCalls)
 					}
 				}
 				if moved {
@@ -428,7 +435,7 @@ func TestWatchStaleParentRechecksChildOnNextCrossing(t *testing.T) {
 	move := now.Add(time.Minute)
 	r.beads[0].UpdatedAt = move
 	tu.pollBeadsOnce(move)
-	if got := r.bdCalls["child"]; got != 1 {
+	if got := r.gitCalls["child"]; got != 1 {
 		t.Errorf("child reads before second crossing: %d, want one", got)
 	}
 	tu.watches = opsStore(t)

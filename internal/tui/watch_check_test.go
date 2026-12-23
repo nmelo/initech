@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nmelo/initech/internal/beadcomments"
 	"github.com/nmelo/initech/internal/progress"
 	"github.com/nmelo/initech/internal/watch"
 )
@@ -375,23 +376,29 @@ func TestWatchCheck_AnUnknownKindIsNeverJudged(t *testing.T) {
 
 func TestWatchCheck_CommentsAreReadOnlyWhenTheCountRose(t *testing.T) {
 	var reads int
-	orig := bdBeadComments
-	bdBeadComments = func(context.Context, string, string) ([]progress.Comment, error) {
+	orig := bdAllComments
+	bdAllComments = func(context.Context, string) (beadcomments.All, error) {
 		reads++
-		return nil, nil
+		return beadcomments.All{"ini-a": make([]progress.Comment, 9)}, nil
 	}
-	t.Cleanup(func() { bdBeadComments = orig })
+	t.Cleanup(func() { bdAllComments = orig })
 	watched := map[string]bool{"ini-a": true}
-	c := readWatchComments("", watched, []bdBead{{ID: "ini-a", CommentCount: 2}}, nil, wcT0)
-	c = readWatchComments("", watched, []bdBead{{ID: "ini-a", CommentCount: 2}}, c, wcT0)
+	var read pollComments
+	poll := func(watched map[string]bool, count int, prev map[string]cachedComments) map[string]cachedComments {
+		beads := []bdBead{{ID: "ini-a", CommentCount: count}}
+		read.begin("", beads, wcT0)
+		return readWatchComments(&read, watched, beads, prev, wcT0)
+	}
+	c := poll(watched, 2, nil)
+	c = poll(watched, 2, c)
 	if reads != 1 {
 		t.Fatalf("read %d times with no new comment, want once (the first)", reads)
 	}
-	c = readWatchComments("", watched, []bdBead{{ID: "ini-a", CommentCount: 3}}, c, wcT0)
+	c = poll(watched, 3, c)
 	if reads != 2 {
 		t.Fatalf("read %d times after the count rose, want 2", reads)
 	}
-	if c = readWatchComments("", map[string]bool{}, []bdBead{{ID: "ini-a", CommentCount: 9}}, c, wcT0); reads != 2 || len(c) != 0 {
+	if c = poll(map[string]bool{}, 9, c); reads != 2 || len(c) != 0 {
 		t.Fatalf("read an unwatched bead's comments")
 	}
 }

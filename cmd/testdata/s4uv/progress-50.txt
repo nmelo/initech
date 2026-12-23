@@ -1,0 +1,87 @@
+demo * at Sat 18:00 ET; commits counted over the last 6 h; stuck after 1h
+
+bead            stage        owner      AC commits  last move  by       title
+s-a.0           in_progress  eng1      1/2       -  16:00      status   bead 0
+s-solo4         in_progress  eng1      1/2       -  12:02      eng1     bead 4
+s-c.5           in_progress  eng2      1/2       -  11:00      status   bead 5
+s-solo9         in_progress  eng2      1/2       -  16:02      eng1     bead 9
+s-b.10          in_progress  eng3      1/2       -  15:00      status   bead 10
+s-solo14        in_progress  eng3      1/2       -  11:02      eng1     bead 14
+s-a.15          in_progress  eng4      1/2       -  10:00      status   bead 15
+s-solo19        in_progress  eng4      1/2       -  15:02      eng1     bead 19
+s-c.20          in_progress  eng1      0/2       -  14:00      status   bead 20
+s-solo24        in_progress  eng1      1/2       -  10:02      eng1     bead 24
+s-b.25          in_progress  eng2      1/2       -  09:00      status   bead 25
+s-solo29        in_progress  eng2      1/2       -  14:02      eng1     bead 29
+s-a.30          in_progress  eng3      1/2       -  13:00      status   bead 30
+s-solo34        in_progress  eng3      0/2       -  09:00      status   bead 34
+s-c.35          in_progress  eng4      1/2       -  08:00      status   bead 35
+s-solo39        in_progress  eng4      1/2       -  13:02      eng1     bead 39
+s-b.40          in_progress  eng1      1/2       -  12:00      status   bead 40
+s-solo44        in_progress  eng1      1/2       -  08:02      eng1     bead 44
+s-a.45          in_progress  eng2      1/2       -  16:00      status   bead 45
+s-solo49        in_progress  eng2      1/2       -  12:02      eng1     bead 49
+s-c.2           ready_for_qa eng3      0/2       -  14:01      eng3     bead 2
+s-b.7           ready_for_qa eng4      0/2       -  09:01      eng3     bead 7
+s-a.12          ready_for_qa eng1      0/2       -  13:01      eng3     bead 12
+s-c.17          ready_for_qa eng2      0/2       -  08:01      eng3     bead 17
+s-b.22          ready_for_qa eng3      0/2       -  12:01      eng3     bead 22
+s-a.27          ready_for_qa eng4      0/2       -  16:00      status   bead 27
+s-c.32          ready_for_qa eng1      0/2       -  11:01      eng3     bead 32
+s-b.37          ready_for_qa eng2      0/2       -  15:01      eng3     bead 37
+s-a.42          ready_for_qa eng3      0/2       -  10:01      eng3     bead 42
+s-c.47          ready_for_qa eng4      0/2       -  14:01      eng3     bead 47
+s-b.1           waiting      eng2      0/2       -  15:00      status   bead 1
+s-a.6           waiting      eng3      0/2       -  10:00      status   bead 6
+s-c.11          waiting      eng4      0/2       -  14:00      status   bead 11
+s-b.16          waiting      eng1      0/2       -  09:00      status   bead 16
+s-a.21          waiting      eng2      0/2       -  13:00      status   bead 21
+s-c.26          waiting      eng3      0/2       -  08:00      status   bead 26
+s-b.31          waiting      eng4      0/2       -  12:00      status   bead 31
+s-a.36          waiting      eng1      0/2       -  16:00      status   bead 36
+s-c.41          waiting      eng2      0/2       -  11:00      status   bead 41
+s-b.46          waiting      eng3      0/2       -  15:00      status   bead 46
+
+closed 10 of 50: worked by engineers 8, writing/review only 2; stuck 0, blocked 0
+stages: closed 10, in_progress 20, ready_for_qa 10, waiting 10
+closed in the last 6 h: 5
+  13:00 s-a.3 bead 3
+  13:00 s-a.48 bead 48
+  14:00 s-c.38 bead 38
+  15:00 s-b.28 bead 28
+  16:00 s-a.18 bead 18
+critical path (open, most waiting on it): none
+engineers on it: 4 (eng1 eng2 eng3 eng4)
+
+quiet 1h or more:
+  s-a.0 eng1: stalled
+  s-solo4 eng1: stalled
+  s-c.5 eng2: stalled
+  s-solo9 eng2: stalled
+  s-b.10 eng3: stalled
+  s-solo14 eng3: stalled
+  s-a.15 eng4: stalled
+  s-solo19 eng4: stalled
+  s-c.20 eng1: stalled
+  s-solo24 eng1: stalled
+  s-b.25 eng2: stalled
+  s-solo29 eng2: stalled
+  s-a.30 eng3: stalled
+  s-solo34 eng3: stalled
+  s-c.35 eng4: stalled
+  s-solo39 eng4: stalled
+  s-b.40 eng1: stalled
+  s-solo44 eng1: stalled
+  s-a.45 eng2: stalled
+  s-solo49 eng2: stalled
+  s-c.2 eng3: stalled
+  s-b.7 eng4: stalled
+  s-a.12 eng1: stalled
+  s-c.17 eng2: stalled
+  s-b.22 eng3: stalled
+  s-a.27 eng4: stalled
+  s-c.32 eng1: stalled
+  s-b.37 eng2: stalled
+  s-a.42 eng3: stalled
+  s-c.47 eng4: stalled
+note: owner panes not read (no initech answering): no quiet bead reads working

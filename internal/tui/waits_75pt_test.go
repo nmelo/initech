@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nmelo/initech/internal/beadcomments"
 	"github.com/nmelo/initech/internal/progress"
 )
 
 // ini-75pt in the poll: a waiting bead's stated wait (its newest WAIT
-// comment) is read at most once a minute, an edge older than it is not
+// comment) is read once and again when its comments grow, an edge older than it is not
 // judged, and a wait with several targets is over only when all are. No
 // assertion here waits on a clock: whether a line went out is read from
 // paceOverSent, set on the main loop before the send.
@@ -23,17 +24,21 @@ func blocks(to string, at time.Time) progress.Dependency {
 	return progress.Dependency{DependsOn: to, Type: "blocks", CreatedAt: at}
 }
 
-// waitComments makes bdBeadComments answer from m, counting reads per bead.
-func useWaitComments(t *testing.T, m map[string][]progress.Comment, fail *atomic.Bool, reads map[string]*atomic.Int32) {
+// useWaitComments makes bdAllComments answer m, counting the reads.
+func useWaitComments(t *testing.T, m map[string][]progress.Comment, fail *atomic.Bool, reads *atomic.Int32) {
 	t.Helper()
-	bdBeadComments = func(ctx context.Context, dir, id string) ([]progress.Comment, error) {
-		if c, ok := reads[id]; ok {
-			c.Add(1)
+	bdAllComments = func(ctx context.Context, dir string) (beadcomments.All, error) {
+		if reads != nil {
+			reads.Add(1)
 		}
 		if fail != nil && fail.Load() {
 			return nil, errors.New("bd unreachable")
 		}
-		return m[id], nil
+		all := beadcomments.All{}
+		for id, cs := range m {
+			all[id] = cs
+		}
+		return all, nil
 	}
 }
 
@@ -127,20 +132,29 @@ func TestWaits75_TheL1rShapeAndTwin(t *testing.T) {
 	}
 }
 
-// AC3: comments are read at most once a minute per waiting bead.
-func TestWaits75_CommentsAreReadOnceAMinute(t *testing.T) {
-	r := &waitsRig{beads: []bdBead{{ID: "ini-w", Status: "waiting"}, {ID: "ini-n", Status: "in_progress"}}}
+// A waiting bead's comments are read once, not once a minute, and again at the
+// poll that sees its count rise; a bead not waiting asks for none (ini-s4uv).
+func TestWaits75_CommentsAreReadAgainOnlyWhenTheyGrow(t *testing.T) {
+	r := &waitsRig{beads: []bdBead{{ID: "ini-w", Status: "waiting", CommentCount: 1}, {ID: "ini-n", Status: "in_progress", CommentCount: 1}, {ID: "ini-x", Status: "in_progress"}}}
 	tui, _ := waitsTUI(t, r)
-	reads := map[string]*atomic.Int32{"ini-w": {}, "ini-n": {}}
-	useWaitComments(t, nil, nil, reads)
+	var reads atomic.Int32
+	m := map[string][]progress.Comment{"ini-w": {{Text: "WAIT: a word", CreatedAt: c0}}, "ini-n": {{Text: "x"}}}
+	useWaitComments(t, m, nil, &reads)
 	for s := 0; s < 150; s += 10 {
 		tui.pollBeadsOnce(c0.Add(time.Duration(s) * time.Second))
 	}
-	if n := reads["ini-w"].Load(); n != 3 {
-		t.Fatalf("%d comment reads over 150 s of polls, want 3 (at 0, 60 and 120 s)", n)
+	if n := reads.Load(); n != 1 {
+		t.Fatalf("%d comment reads over 150 s of unchanged polls, want 1", n)
 	}
-	if n := reads["ini-n"].Load(); n != 0 {
-		t.Fatalf("a bead not waiting had its comments read %d times", n)
+	r.beads[1].CommentCount, m["ini-n"] = 2, append(m["ini-n"], progress.Comment{Text: "y"})
+	tui.pollBeadsOnce(c0.Add(150 * time.Second))
+	if n := reads.Load(); n != 1 {
+		t.Fatalf("a comment on a bead not waiting made %d reads, want no new one", n)
+	}
+	r.beads[0].CommentCount, m["ini-w"] = 2, append(m["ini-w"], progress.Comment{Text: "WAIT: ini-x lands", CreatedAt: c0.Add(time.Minute)})
+	tui.pollBeadsOnce(c0.Add(160 * time.Second))
+	if n := reads.Load(); n != 2 || tui.paceWaits["ini-w"].Target.Name != "ini-x" {
+		t.Fatalf("after a new WAIT comment: %d reads, target %+v, want 2 and ini-x at the same poll", n, tui.paceWaits["ini-w"].Target)
 	}
 }
 
@@ -148,7 +162,7 @@ func TestWaits75_CommentsAreReadOnceAMinute(t *testing.T) {
 // judged over, so a failed read cannot send the old false line.
 func TestWaits75_AFailedReadKeepsTheLastJudgement(t *testing.T) {
 	r := &waitsRig{beads: []bdBead{
-		{ID: "ini-fed0", Status: "waiting", Dependencies: []progress.Dependency{blocks("ini-nxyf", c0)}},
+		{ID: "ini-fed0", Status: "waiting", CommentCount: 1, Dependencies: []progress.Dependency{blocks("ini-nxyf", c0)}},
 		{ID: "ini-nxyf", Status: "closed"},
 	}}
 	tui, _ := waitsTUI(t, r)
@@ -163,6 +177,7 @@ func TestWaits75_AFailedReadKeepsTheLastJudgement(t *testing.T) {
 	tui.pollBeadsOnce(c0.Add(time.Hour + time.Minute))
 	first := tui.paceWaits["ini-fed0"]
 	fail.Store(true)
+	r.beads[0].CommentCount = 2 // a new comment, so bd is asked, and fails
 	tui.pollBeadsOnce(c0.Add(time.Hour + 2*time.Minute))
 	if got := tui.paceWaits["ini-fed0"]; got != first || got.Over {
 		t.Fatalf("after a failed read: %+v, want the last judgement %+v", got, first)

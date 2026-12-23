@@ -12,8 +12,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -635,10 +635,10 @@ func agentsAsMaps(agents []agentJSON) ([]map[string]any, error) {
 // initech progress's default.
 const appServeProgressHours = 6
 
-// ActiveEfforts is the effort prefixes of the rig's beads in flight or in
-// waiting, from one bd list, so an effort holding only waiting beads still has
-// a report; a rig with beads off has none.
-func (b *appBackend) ActiveEfforts(r appserve.Rig) ([]string, error) {
+// ActiveProgress is one report for each effort with a bead in flight or in
+// waiting, so an effort holding only waiting beads still has one, all built
+// from one read of bd; a rig with beads off has none.
+func (b *appBackend) ActiveProgress(r appserve.Rig) ([]progress.Report, error) {
 	p, err := config.Load(filepath.Join(r.Root, "initech.yaml"))
 	if err != nil {
 		return nil, err
@@ -646,24 +646,34 @@ func (b *appBackend) ActiveEfforts(r appserve.Rig) ([]string, error) {
 	if !p.Beads.IsEnabled() {
 		return nil, nil
 	}
-	raw, err := b.runner.RunInDir(r.Root, "bd", "list", "--status", strings.Join(append(shownStatuses[:len(shownStatuses):len(shownStatuses)], "waiting"), ","), "--json")
+	rd, err := readProgress(b.runner, p)
 	if err != nil {
 		return nil, err
 	}
-	var beads []progress.Bead
-	if err := json.Unmarshal([]byte(raw), &beads); err != nil {
-		return nil, err
+	var out []progress.Report
+	for _, prefix := range activeEfforts(rd.all) {
+		out = append(out, rd.report(prefix, appServeProgressHours, p.Beads.Value(), progressNow().UTC()))
 	}
+	return out, nil
+}
+
+// activeEfforts is the effort prefixes of the beads in flight or in waiting,
+// sorted.
+func activeEfforts(beads []progress.Bead) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, bd := range beads {
+		if !isShownStatus(bd.Status) && bd.Status != "waiting" {
+			continue
+		}
 		prefix, _ := progress.Effort(bd.ID)
 		if !seen[prefix] {
 			seen[prefix] = true
 			out = append(out, prefix)
 		}
 	}
-	return out, nil
+	slices.Sort(out)
+	return out
 }
 
 // Progress is initech progress --json for the rig and prefix.

@@ -3,7 +3,6 @@ package appserve
 import (
 	"context"
 	"net/http"
-	"sort"
 	"time"
 
 	"github.com/nmelo/initech/internal/progress"
@@ -17,9 +16,10 @@ const ProgressEvery = 5 * time.Minute
 // the code initech progress runs. These are the service's only bd and git
 // calls on a timer.
 type ProgressReader interface {
-	// ActiveEfforts is the bead prefixes (progress.Effort) of r's beads past
-	// open and not closed.
-	ActiveEfforts(r Rig) ([]string, error)
+	// ActiveProgress is one report, as Progress gives it, for each effort
+	// (progress.Effort) with a bead in flight or in waiting, by prefix, all
+	// from one read of bd.
+	ActiveProgress(r Rig) ([]progress.Report, error)
 	// Progress is initech progress --json for r and prefix.
 	Progress(r Rig, prefix string) (progress.Report, error)
 }
@@ -42,24 +42,17 @@ func (s *Server) RunProgress(ctx context.Context) {
 }
 
 // readProgress replaces the latest run: for every running rig, one report per
-// active effort. A rig with no active effort has none; an effort that fails
-// to read keeps nothing from the run before, since a stale report would read
-// as current.
+// active effort. A rig with no active effort has none; a rig that fails to
+// read keeps nothing from the run before, since a stale report would read as
+// current.
 func (s *Server) readProgress(pr ProgressReader) {
 	latest := []progress.Report{}
 	for _, rg := range s.cfg.Backend.FindRigs() {
 		if _, err := s.cfg.Backend.Panes(rg); err != nil {
 			continue
 		}
-		efforts, err := pr.ActiveEfforts(rg)
-		if err != nil {
-			continue
-		}
-		sort.Strings(efforts)
-		for _, prefix := range efforts {
-			if rep, err := pr.Progress(rg, prefix); err == nil {
-				latest = append(latest, rep)
-			}
+		if reports, err := pr.ActiveProgress(rg); err == nil {
+			latest = append(latest, reports...)
 		}
 	}
 	s.mu.Lock()

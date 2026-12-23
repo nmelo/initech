@@ -153,7 +153,7 @@ func (t *TUI) judgePaceWaits(beads []bdBead, now time.Time) {
 	records := make(map[string]string, len(waiting))
 	for _, b := range waiting {
 		records[b.ID] = progress.WaitOverSent(b)
-		cs, fresh := t.waitComments(b.ID, now)
+		cs, fresh := t.waitComments(b.ID)
 		if !fresh {
 			// The comments could not be read: the last judgement stands, and
 			// a bead never judged is not over (it might have a stated wait).
@@ -208,49 +208,31 @@ func (t *TUI) judgePaceWaits(beads []bdBead, now time.Time) {
 	})
 }
 
-// paceWaitCommentState is the comments of each waiting bead, read for its
-// stated wait (a WAIT comment) at most once a minute. The poll goroutine's
-// alone, as the answer cache is.
+// paceWaitCommentState is what the waits keep about their comments. The poll
+// goroutine's alone, as the answer cache is.
 type paceWaitCommentState struct {
-	read   map[string]paceWaitComments
 	last   map[string]progress.WaitState // the last judgement made with comments
 	failed map[string]bool               // a failed read already logged
 }
 
-type paceWaitComments struct {
-	at time.Time
-	cs []progress.Comment
-	ok bool // the read at at succeeded
-}
-
-// waitComments is bead id's comments for its stated wait: read at most once
-// a minute, each read bounded by beadPollTimeout. fresh is false when the
-// newest read failed; a failure is logged once, naming the bead and never a
-// comment's text.
-func (t *TUI) waitComments(id string, now time.Time) ([]progress.Comment, bool) {
+// waitComments is bead id's comments for its stated wait, from the poll's one
+// comment read. fresh is false when they are not read; that is logged once,
+// naming the bead and never a comment's text.
+func (t *TUI) waitComments(id string) (cs []progress.Comment, fresh bool) {
 	s := &t.paceWaitReads
-	if s.read == nil {
-		s.read = map[string]paceWaitComments{}
+	if s.last == nil {
 		s.last = map[string]progress.WaitState{}
 		s.failed = map[string]bool{}
 	}
-	c, have := s.read[id]
-	if have && now.Sub(c.at) < paceWaitEvery {
-		return c.cs, c.ok
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), beadPollTimeout)
-	defer cancel()
-	cs, err := bdBeadComments(ctx, t.projectRoot, id)
-	if err != nil {
+	cs, ok := t.pollComments.of(id)
+	if !ok {
 		if !s.failed[id] {
 			s.failed[id] = true
 			LogWarn("waits", "comments not read; the bead's last wait judgement stands", "bead", progress.Clean(id))
 		}
-		s.read[id] = paceWaitComments{at: now, cs: c.cs, ok: false}
-		return c.cs, false
+		return nil, false
 	}
 	delete(s.failed, id)
-	s.read[id] = paceWaitComments{at: now, cs: cs, ok: true}
 	return cs, true
 }
 

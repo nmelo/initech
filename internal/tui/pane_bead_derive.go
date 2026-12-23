@@ -162,13 +162,16 @@ func (t *TUI) pollBeadsOnce(now time.Time) {
 	t.readPaceChain()
 	beads, answered := askBdBeads(t.projectRoot)
 	// Comment watches: the comments of their beads, read here off the main
-	// goroutine, only for a bead whose comment count rose (ini-20r2).
+	// goroutine, only for a bead whose comment count rose (ini-20r2). The
+	// watches, the crossings and the waits below share this poll's one
+	// comment read (bead_comments.go).
 	var comments map[string]cachedComments
 	if answered {
+		t.pollComments.begin(t.projectRoot, beads, now)
 		var watched map[string]bool
 		var prev map[string]cachedComments
 		t.runOnMain(func() { watched, prev = t.watchCommentBeads(now), t.watchComments })
-		comments = readWatchComments(t.projectRoot, watched, beads, prev, now)
+		comments = readWatchComments(&t.pollComments, watched, beads, prev, now)
 	}
 	var due []paceCandidate
 	var afterMoves bool

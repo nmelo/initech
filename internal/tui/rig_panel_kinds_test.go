@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nmelo/initech/internal/beadcomments"
 	"github.com/nmelo/initech/internal/beadkind"
 	"github.com/nmelo/initech/internal/config"
 	"github.com/nmelo/initech/internal/progress"
@@ -176,9 +177,9 @@ func TestPanelKinds_NoSourceKeepsTheStatusKind(t *testing.T) {
 func TestPaceRead_KeepsACommitAsTheMover(t *testing.T) {
 	tui := newTestTUI()
 	tui.projectRoot = t.TempDir()
-	origC, origG := bdBeadComments, gitBeadCommits
-	t.Cleanup(func() { bdBeadComments, gitBeadCommits = origC, origG })
-	bdBeadComments = func(context.Context, string, string) ([]progress.Comment, error) { return nil, nil }
+	origC, origG := bdAllComments, gitBeadCommits
+	t.Cleanup(func() { bdAllComments, gitBeadCommits = origC, origG })
+	bdAllComments = func(context.Context, string) (beadcomments.All, error) { return beadcomments.All{}, nil }
 	gitBeadCommits = func(context.Context, string, string) ([]progress.Commit, error) {
 		return []progress.Commit{{When: k0.Add(time.Hour), Subject: "fix: thing (ini-m)"}}, nil
 	}

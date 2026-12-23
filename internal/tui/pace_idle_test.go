@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/nmelo/initech/internal/beadcomments"
 	"github.com/nmelo/initech/internal/config"
-	"github.com/nmelo/initech/internal/progress"
 	"gopkg.in/yaml.v3"
 )
 
@@ -18,13 +18,13 @@ import (
 // default 20m.
 func idleRig(t *testing.T, beads *[]bdBead) (*TUI, tcell.SimulationScreen, *lineRecorder) {
 	t.Helper()
-	origL, origC, origB, origH := bdListBeads, bdStatusCustom, bdBeadComments, projectHasBeads
-	t.Cleanup(func() { bdListBeads, bdStatusCustom, bdBeadComments, projectHasBeads = origL, origC, origB, origH })
+	origL, origC, origB, origH := bdListBeads, bdStatusCustom, bdAllComments, projectHasBeads
+	t.Cleanup(func() { bdListBeads, bdStatusCustom, bdAllComments, projectHasBeads = origL, origC, origB, origH })
 	bdListBeads = func(ctx context.Context, dir string) ([]bdBead, error) { return *beads, nil }
 	bdStatusCustom = func(ctx context.Context, dir string) (string, error) {
 		return "ready_for_qa,in_qa,qa_passed,waiting", nil
 	}
-	bdBeadComments = func(ctx context.Context, dir, id string) ([]progress.Comment, error) { return nil, nil }
+	bdAllComments = func(context.Context, string) (beadcomments.All, error) { return beadcomments.All{}, nil }
 	projectHasBeads = func(string) bool { return false }
 	rec := recordInitechLines(t)
 	tui, s := newTestTUIWithScreen("super", "eng1")

@@ -18,7 +18,6 @@ package tui
 // The pass runs after each bead poll and at the nearest deadline.
 
 import (
-	"context"
 	"fmt"
 	"regexp"
 	"time"
@@ -480,28 +479,26 @@ func (w *cachedCommentsWorld) Comments(id string) ([]progress.Comment, bool) {
 
 // readWatchComments returns the comment cache for the watched beads: prev's
 // entry kept for a bead whose comment_count has not risen since its last good
-// read, a fresh bd comments read (bounded by beadPollTimeout) for one that
-// rose or was never read, and nothing for an unwatched bead. A failed read
-// keeps prev's comments, marked not ok, and is tried at the next poll. It
-// never changes prev and touches no TUI state: the poll calls it off the main
-// goroutine and the main goroutine publishes the result (ini-20r2: the
-// deadline timer's pass reads the cache on the main goroutine at any time).
-func readWatchComments(dir string, watched map[string]bool, beads []bdBead, prev map[string]cachedComments, now time.Time) map[string]cachedComments {
+// read, the poll's one comment read for one that rose or was never read, and
+// nothing for an unwatched bead. A bead not read keeps prev's comments, marked
+// not ok, and is asked again at the next poll. It never changes prev and
+// touches no state of the main goroutine's: the poll calls it off that
+// goroutine, which publishes the result (ini-20r2: the deadline timer's pass
+// reads the cache on the main goroutine at any time).
+func readWatchComments(read *pollComments, watched map[string]bool, beads []bdBead, prev map[string]cachedComments, now time.Time) map[string]cachedComments {
 	out := make(map[string]cachedComments, len(watched))
 	for _, b := range beads {
 		if !watched[b.ID] {
 			continue
 		}
-		old, read := prev[b.ID]
-		if read && old.ok && b.CommentCount <= old.count {
+		old, have := prev[b.ID]
+		if have && old.ok && b.CommentCount <= old.count {
 			old.at = now // read as unchanged by this poll
 			out[b.ID] = old
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), beadPollTimeout)
-		cs, err := bdBeadComments(ctx, dir, b.ID)
-		cancel()
-		if err != nil {
+		cs, ok := read.of(b.ID)
+		if !ok {
 			LogWarn("watch", "comments not read; the bead's comment watches wait for the next poll", "bead", progress.Clean(b.ID))
 			out[b.ID] = cachedComments{count: old.count, cs: old.cs, ok: false, at: old.at}
 			continue

@@ -707,3 +707,61 @@ func TestKindOfEvents_AReopenIsAChange(t *testing.T) {
 		t.Fatalf("kind %q %v, want claimed", k, ok)
 	}
 }
+
+// The journal is read when the list says something changed, and not for a rig
+// where nothing did (ini-s4uv): each field that can carry a kind counts.
+func TestJournal_IsReadOnlyWhenTheListChanged(t *testing.T) {
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	base := []Bead{{ID: "ini-a", Status: "in_progress", Assignee: "eng1", UpdatedAt: at.Add(-time.Hour), CommentCount: 1}, {ID: "ini-b", Status: "open", UpdatedAt: at.Add(-time.Hour)}}
+	for name, next := range map[string][]Bead{
+		"nothing":        base,
+		"a comment":      {{ID: "ini-a", Status: "in_progress", Assignee: "eng1", UpdatedAt: at.Add(-time.Hour), CommentCount: 2}, base[1]},
+		"a status":       {{ID: "ini-a", Status: "in_qa", Assignee: "eng1", UpdatedAt: at.Add(-time.Hour), CommentCount: 1}, base[1]},
+		"an assignee":    {{ID: "ini-a", Status: "in_progress", Assignee: "eng2", UpdatedAt: at.Add(-time.Hour), CommentCount: 1}, base[1]},
+		"an update time": {{ID: "ini-a", Status: "in_progress", Assignee: "eng1", UpdatedAt: at.Add(-50 * time.Minute), CommentCount: 1}, base[1]},
+		"a new bead":     {base[0], base[1], {ID: "ini-c", Status: "open", UpdatedAt: at.Add(-time.Hour)}},
+		"a bead gone":    {base[0]},
+		"another bead":   {base[0], {ID: "ini-c", Status: "open", UpdatedAt: at.Add(-time.Hour)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeBD{enabled: true}
+			r := NewReader(Options{Run: f.run})
+			r.Poll(context.Background(), base, at)
+			r.Poll(context.Background(), base, at.Add(10*time.Second))
+			if n := f.callsWith("events tail"); n != 1 {
+				t.Fatalf("%d journal reads over two polls of one list, want 1", n)
+			}
+			r.Poll(context.Background(), next, at.Add(20*time.Second))
+			want := 2
+			if name == "nothing" {
+				want = 1
+			}
+			if n := f.callsWith("events tail"); n != want {
+				t.Errorf("%d journal reads after the third poll, want %d", n, want)
+			}
+		})
+	}
+}
+
+// A burst of more rows than one page, after the catch-up, is read to its end
+// at the polls that follow though the list does not change again, and then no
+// more: what is left unread is a reason to read.
+func TestJournal_ABurstOverOnePageIsReadToItsEnd(t *testing.T) {
+	f := &fakeBD{enabled: true, rows: []string{row(1, "create", "ini-a", "open", "", at(-60))}}
+	r := newReader(f, &said{})
+	r.Poll(context.Background(), []Bead{{ID: "ini-a", Status: "open", UpdatedAt: at(-60)}}, at(0))
+	for i := 2; i <= PageSize+1; i++ {
+		f.rows = append(f.rows, row(i, "update", "ini-a", "open", "", at(1)))
+	}
+	f.rows = append(f.rows, row(PageSize+2, "comment", "ini-a", "open", "", at(1)))
+	beads := []Bead{{ID: "ini-a", Status: "open", UpdatedAt: at(1), CommentCount: 1}}
+	for m := 1; m <= 5; m++ {
+		r.Poll(context.Background(), beads, at(m))
+	}
+	if k, _ := r.Kind("ini-a"); k != Comment {
+		t.Errorf("kind %q, want comment: its row is on the second page", k)
+	}
+	if n := f.callsWith("events tail"); n != 3 {
+		t.Errorf("%d journal reads, want 3: the start, the full page and the rest", n)
+	}
+}

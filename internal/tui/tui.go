@@ -572,8 +572,11 @@ type TUI struct {
 	savedSplit, savedHeld string
 	savedRows, savedCols  int
 
-	// paceWaitReads is each waiting bead's comments, read for its stated
-	// wait (ini-75pt). The bead poll goroutine's alone.
+	// pollComments is the bead poll's one comment reader, for the waits, the
+	// crossings and the comment watches (ini-s4uv). The poll goroutine's alone.
+	pollComments pollComments
+	// paceWaitReads is what the waits keep about their stated waits'
+	// comments (ini-75pt). The bead poll goroutine's alone.
 	paceWaitReads paceWaitCommentState
 	// watchComments is each watched bead's comments for its comment
 	// watches, read again only when its comment count rises (ini-20r2).

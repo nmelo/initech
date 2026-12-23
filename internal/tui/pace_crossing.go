@@ -9,7 +9,6 @@ package tui
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,33 +25,22 @@ type paceRead struct {
 	checkedAt time.Time
 	at        time.Time
 	by        string // who made that move: "status", a comment's author, or "commit"
+	// unread: the comments were not read, so at may miss one. Since one read
+	// serves every bead, one failure reaches them all: such a bead is checked
+	// again after commentRetryAfter, not only at its next crossing.
+	unread bool
 }
 
 // paceCandidate is a bead due a crossing read.
 type paceCandidate struct {
 	bead   progress.Bead
 	pollAt time.Time
+	prev   paceRead // the bead's last check
 }
 
 // paceReadBudget bounds the crossing reads of one poll; what it does not reach
 // stays uncounted and is read at the next poll.
 const paceReadBudget = beadPollInterval
-
-// bdBeadComments reads one bead's comments, bounded by ctx. A package variable
-// so tests stand in for bd.
-var bdBeadComments = func(ctx context.Context, dir, id string) ([]progress.Comment, error) {
-	cmd := exec.CommandContext(ctx, "bd", "comments", id, "--json")
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, err
-	}
-	var comments []progress.Comment
-	if err := json.Unmarshal(out, &comments); err != nil {
-		return nil, err
-	}
-	return comments, nil
-}
 
 // gitBeadCommits reads the commits on the clone's origin/main that mention id,
 // bounded by ctx, without fetching: progress.LastMove keeps those whose subject
@@ -186,18 +174,21 @@ func (t *TUI) paceCrossings(now time.Time) []paceCandidate {
 				at = paceAt
 			}
 		}
-		if !at.After(t.paceReads[b.ID].checkedAt) {
+		prev := t.paceReads[b.ID]
+		again := prev.unread && !at.IsZero() && now.Sub(prev.checkedAt) >= commentRetryAfter
+		if !at.After(prev.checkedAt) && !again {
 			continue
 		}
 		t.paceUnread[b.ID] = true
-		due = append(due, paceCandidate{bead: pb, pollAt: now})
+		due = append(due, paceCandidate{bead: pb, pollAt: now, prev: prev})
 	}
 	return due
 }
 
-// readPaceCrossings runs the reads off the main loop: at most one bd call and
-// one git call per bead. A failed read still counts as the read, so a bead
-// never costs a call per tick, and the bead reads by what the poll knows.
+// readPaceCrossings runs the reads off the main loop, on the poll goroutine:
+// the poll's one comment read (bead_comments.go) and one git call per bead. A
+// failed read still counts as the read, so a bead never costs a call per tick,
+// and the bead reads by what the poll knows.
 func (t *TUI) readPaceCrossings(due []paceCandidate) {
 	if len(due) == 0 {
 		return
@@ -209,20 +200,27 @@ func (t *TUI) readPaceCrossings(due []paceCandidate) {
 		if time.Now().After(deadline) {
 			break
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), beadPollTimeout)
-		comments, err := bdBeadComments(ctx, t.projectRoot, c.bead.ID)
-		if err != nil {
-			LogWarn("beads", "crossing read: bd comments failed; the bead reads by the poll", "bead", c.bead.ID, "err", err)
+		comments, ok := t.pollComments.of(c.bead.ID)
+		if !ok {
+			LogWarn("beads", "crossing read: comments not read; the bead reads by the poll", "bead", c.bead.ID)
+			if c.prev.unread { // still not read: what the last check found stands, with no git call
+				c.prev.checkedAt = c.pollAt
+				reads[c.bead.ID] = c.prev
+				continue
+			}
 		}
 		var commits []progress.Commit
 		if clone != "" {
+			// Git's time starts here: the comment read has its own.
+			ctx, cancel := context.WithTimeout(context.Background(), beadPollTimeout)
+			var err error
 			if commits, err = gitBeadCommits(ctx, clone, c.bead.ID); err != nil {
 				LogWarn("beads", "crossing read: git log failed; the bead reads without commits", "bead", c.bead.ID, "err", err)
 			}
+			cancel()
 		}
-		cancel()
 		at, by := progress.LastMove(c.bead, comments, commits)
-		reads[c.bead.ID] = paceRead{checkedAt: c.pollAt, at: at, by: by}
+		reads[c.bead.ID] = paceRead{checkedAt: c.pollAt, at: at, by: by, unread: !ok}
 	}
 	t.runOnMain(func() {
 		if t.paceReads == nil {

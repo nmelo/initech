@@ -1,0 +1,81 @@
+== poll at 0s
+read s-a.0 moved 2026-12-01T09:02:00Z by super at 2026-12-01T12:00:00Z
+read s-a.12 moved 2026-12-01T07:02:00Z by super at 2026-12-01T12:00:00Z
+read s-a.18 moved 2026-12-01T06:02:00Z by super at 2026-12-01T12:00:00Z
+read s-a.6 moved 2026-12-01T08:00:00Z by status at 2026-12-01T12:00:00Z
+read s-b.15 moved 2026-12-01T09:02:00Z by super at 2026-12-01T12:00:00Z
+read s-b.21 moved 2026-12-01T08:02:00Z by super at 2026-12-01T12:00:00Z
+read s-b.3 moved 2026-12-01T06:02:00Z by super at 2026-12-01T12:00:00Z
+read s-b.9 moved 2026-12-01T05:02:00Z by super at 2026-12-01T12:00:00Z
+row s-a 0/12 · 0/h · 0 stuck
+row s-b 0/12 · 0/h · 0 stuck
+wait s-a.10 on s-a.0 over false ""
+wait s-a.16 on unknown (stated wait) over false ""
+wait s-a.22 on unknown (stated wait) over false ""
+wait s-a.4 on unknown (stated wait) over false ""
+wait s-b.1 on s-a.0 over false ""
+wait s-b.13 on unknown over false ""
+wait s-b.19 on s-a.0 over false ""
+wait s-b.7 on unknown (stated wait) over false ""
+watch s-a.14 fired qa2 commented on s-a.14
+watch s-a.2 fired qa2 commented on s-a.2
+watch s-a.20 waiting 
+watch s-a.8 fired qa2 commented on s-a.8
+watch s-b.11 fired qa2 commented on s-b.11
+watch s-b.17 fired qa2 commented on s-b.17
+watch s-b.23 fired qa2 commented on s-b.23
+watch s-b.5 fired qa2 commented on s-b.5
+== poll at 10s
+read s-a.0 moved 2026-12-01T09:02:00Z by super at 2026-12-01T12:00:00Z
+read s-a.12 moved 2026-12-01T07:02:00Z by super at 2026-12-01T12:00:00Z
+read s-a.18 moved 2026-12-01T06:02:00Z by super at 2026-12-01T12:00:00Z
+read s-a.6 moved 2026-12-01T08:00:00Z by status at 2026-12-01T12:00:00Z
+read s-b.15 moved 2026-12-01T09:02:00Z by super at 2026-12-01T12:00:00Z
+read s-b.21 moved 2026-12-01T08:02:00Z by super at 2026-12-01T12:00:00Z
+read s-b.3 moved 2026-12-01T06:02:00Z by super at 2026-12-01T12:00:00Z
+read s-b.9 moved 2026-12-01T05:02:00Z by super at 2026-12-01T12:00:00Z
+row s-a 0/12 · 0/h · 0 stuck
+row s-b 0/12 · 0/h · 0 stuck
+wait s-a.10 on s-a.0 over false ""
+wait s-a.16 on unknown (stated wait) over false ""
+wait s-a.22 on unknown (stated wait) over false ""
+wait s-a.4 on unknown (stated wait) over false ""
+wait s-b.1 on s-a.0 over false ""
+wait s-b.13 on unknown over false ""
+wait s-b.19 on s-a.0 over false ""
+wait s-b.7 on unknown (stated wait) over false ""
+watch s-a.14 fired qa2 commented on s-a.14
+watch s-a.2 fired qa2 commented on s-a.2
+watch s-a.20 waiting 
+watch s-a.8 fired qa2 commented on s-a.8
+watch s-b.11 fired qa2 commented on s-b.11
+watch s-b.17 fired qa2 commented on s-b.17
+watch s-b.23 fired qa2 commented on s-b.23
+watch s-b.5 fired qa2 commented on s-b.5
+== poll at 1m10s
+read s-a.0 moved 2026-12-01T09:02:00Z by super at 2026-12-01T12:00:00Z
+read s-a.12 moved 2026-12-01T07:02:00Z by super at 2026-12-01T12:00:00Z
+read s-a.18 moved 2026-12-01T06:02:00Z by super at 2026-12-01T12:00:00Z
+read s-a.6 moved 2026-12-01T08:00:00Z by status at 2026-12-01T12:00:00Z
+read s-b.15 moved 2026-12-01T09:02:00Z by super at 2026-12-01T12:00:00Z
+read s-b.21 moved 2026-12-01T08:02:00Z by super at 2026-12-01T12:00:00Z
+read s-b.3 moved 2026-12-01T06:02:00Z by super at 2026-12-01T12:00:00Z
+read s-b.9 moved 2026-12-01T05:02:00Z by super at 2026-12-01T12:00:00Z
+row s-a 0/12 · 0/h · 0 stuck
+row s-b 0/12 · 0/h · 0 stuck
+wait s-a.10 on s-a.0 over false ""
+wait s-a.16 on unknown (stated wait) over false ""
+wait s-a.22 on unknown (stated wait) over false ""
+wait s-a.4 on unknown (stated wait) over false ""
+wait s-b.1 on s-a.0 over false ""
+wait s-b.13 on unknown over false ""
+wait s-b.19 on s-a.0 over false ""
+wait s-b.7 on unknown (stated wait) over false ""
+watch s-a.14 fired qa2 commented on s-a.14
+watch s-a.2 fired qa2 commented on s-a.2
+watch s-a.20 waiting 
+watch s-a.8 fired qa2 commented on s-a.8
+watch s-b.11 fired qa2 commented on s-b.11
+watch s-b.17 fired qa2 commented on s-b.17
+watch s-b.23 fired qa2 commented on s-b.23
+watch s-b.5 fired qa2 commented on s-b.5

@@ -356,12 +356,12 @@ func TestAppServeProgress_IsProgressJSONForTheEffort(t *testing.T) {
 	}
 
 	lister := &effortLister{out: `[{"id":"ini-a.1"},{"id":"ini-a.2"},{"id":"ini-b"}]`}
-	efforts, err := (&appBackend{runner: lister}).ActiveEfforts(appserve.Rig{Root: dir})
-	if err != nil || !reflect.DeepEqual(efforts, []string{"ini-a.", "ini-b"}) {
-		t.Errorf("efforts = %v %v", efforts, err)
+	reps, err := (&appBackend{runner: lister}).ActiveProgress(appserve.Rig{Root: dir})
+	if err != nil || len(reps) != 0 {
+		t.Errorf("reports = %v %v, want none: no bead is in flight", reps, err)
 	}
-	if len(lister.calls) != 1 || !strings.Contains(lister.calls[0], "bd list --status in_progress,ready_for_qa,in_qa,waiting --json") {
-		t.Errorf("calls = %v, want one bd list of the beads past open", lister.calls)
+	if len(lister.calls) != 1 || !strings.Contains(lister.calls[0], "bd list --all --limit 0 --json") {
+		t.Errorf("calls = %v, want one bd list and nothing more for a rig with no active effort", lister.calls)
 	}
 }
 

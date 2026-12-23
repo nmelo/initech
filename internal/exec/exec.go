@@ -14,7 +14,9 @@
 package exec
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -73,4 +75,64 @@ func (r *DefaultRunner) RunInDir(dir, name string, args ...string) (string, erro
 	}
 
 	return output, nil
+}
+
+// ErrTooMuchOutput is OutputInDir's error for a command that printed more
+// than its cap.
+var ErrTooMuchOutput = errors.New("printed more than its output cap")
+
+// OutputInDir runs a command in dir and returns its stdout alone, untrimmed,
+// ended when ctx ends or when it has printed more than maxBytes: for a large
+// answer a parser reads, where a warning on stderr must not be mixed in. Like
+// RunContext it is outside Runner; a caller that needs it asks for it.
+func (r *DefaultRunner) OutputInDir(ctx context.Context, dir string, maxBytes int, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	cmd.WaitDelay = 100 * time.Millisecond
+	out := &cappedBuffer{max: maxBytes, full: cancel}
+	var stderr bytes.Buffer
+	cmd.Stdout = out
+	cmd.Stderr = &cappedBuffer{max: 4096, buf: &stderr}
+	err := cmd.Run()
+	if out.over {
+		return "", fmt.Errorf("%s %s: %w (%d bytes)", name, strings.Join(args, " "), ErrTooMuchOutput, maxBytes)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s %s: %w\n%s", name, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return out.String(), nil
+}
+
+// cappedBuffer keeps the first max bytes written to it and drops the rest,
+// calling full (when set) once at the first byte over. It never fails a
+// write, so the writer is ended by full, not by a broken pipe.
+type cappedBuffer struct {
+	max  int
+	full func()
+	buf  *bytes.Buffer // where the bytes go; made on the first write when nil
+	over bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if b.buf == nil {
+		b.buf = &bytes.Buffer{}
+	}
+	keep := min(len(p), b.max-b.buf.Len())
+	b.buf.Write(p[:keep])
+	if keep < len(p) && !b.over {
+		b.over = true
+		if b.full != nil {
+			b.full()
+		}
+	}
+	return len(p), nil
+}
+
+func (b *cappedBuffer) String() string {
+	if b.buf == nil {
+		return ""
+	}
+	return b.buf.String()
 }

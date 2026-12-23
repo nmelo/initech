@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nmelo/initech/internal/beadcomments"
 	"github.com/nmelo/initech/internal/config"
 	iexec "github.com/nmelo/initech/internal/exec"
 	"github.com/nmelo/initech/internal/lifecycle"
@@ -144,28 +146,66 @@ func runProgress(cmd *cobra.Command, args []string) error {
 // after after. A rig with no such bead is a report with Total 0. initech
 // app-serve calls it too, with the rig's yaml value.
 func progressReport(r iexec.Runner, p *config.Project, prefix string, hours int, after time.Duration, now time.Time) (progress.Report, error) {
-	in := progress.Input{Rig: p.Name, Prefix: prefix, Hours: hours, Now: now}
-	in.Rule = progress.NewRule(after, progressWorkingChain(r, p.Root, &in.Notes))
-	in.Rule.IdleAfter = p.Beads.IdleValue()
+	rd, err := readProgress(r, p)
+	if err != nil {
+		return progress.Report{}, err
+	}
+	return rd.report(prefix, hours, after, now), nil
+}
 
+// progressRead is what reports need from bd, read once for any number of
+// them: every bead at once; the rig's working chain and every bead's comments
+// when the first report needs them. Three bd starts at most, whatever the
+// number of beads or reports (ini-s4uv).
+type progressRead struct {
+	r        iexec.Runner
+	p        *config.Project
+	all      []progress.Bead
+	chain    func() ([]string, []string) // the working chain, and its read's notes
+	comments func() beadcomments.All
+}
+
+func readProgress(r iexec.Runner, p *config.Project) (*progressRead, error) {
+	rd := &progressRead{r: r, p: p}
 	raw, err := r.RunInDir(p.Root, "bd", "list", "--all", "--limit", "0", "--json")
-	var all []progress.Bead
 	if err == nil {
-		err = json.Unmarshal([]byte(raw), &all)
+		err = json.Unmarshal([]byte(raw), &rd.all)
 	}
 	if err != nil {
-		return progress.Report{}, &progressExitError{fmt.Sprintf("bd unreachable: %s", firstLine(err.Error()))}
+		return nil, &progressExitError{fmt.Sprintf("bd unreachable: %s", firstLine(err.Error()))}
 	}
-	for _, b := range all {
+	rd.chain = sync.OnceValues(func() ([]string, []string) {
+		var notes []string
+		chain := progressWorkingChain(r, p.Root, &notes)
+		return chain, notes
+	})
+	rd.comments = sync.OnceValue(func() beadcomments.All {
+		all, err := beadcomments.Read(context.Background(), r, p.Root)
+		if err != nil {
+			return nil // every bead then reads as not read
+		}
+		return all
+	})
+	return rd, nil
+}
+
+// report builds one report from what was read.
+func (rd *progressRead) report(prefix string, hours int, after time.Duration, now time.Time) progress.Report {
+	r, p := rd.r, rd.p
+	chain, notes := rd.chain()
+	in := progress.Input{Rig: p.Name, Prefix: prefix, Hours: hours, Now: now, Notes: slices.Clone(notes)}
+	in.Rule = progress.NewRule(after, chain)
+	in.Rule.IdleAfter = p.Beads.IdleValue()
+	for _, b := range rd.all {
 		if strings.HasPrefix(b.ID, prefix) {
 			in.Beads = append(in.Beads, b)
 		}
 	}
 	if len(in.Beads) == 0 {
-		return progress.Build(in), nil
+		return progress.Build(in)
 	}
 
-	in.Comments = progressComments(r, p.Root, in.Beads, &in.Notes)
+	in.Comments = rd.commentsOf(in.Beads, &in.Notes)
 	for i := range in.Beads {
 		// A waiting bead's stated wait is in its comments (WAIT: ...).
 		in.Beads[i].WaitComments = in.Comments[in.Beads[i].ID]
@@ -185,7 +225,7 @@ func progressReport(r iexec.Runner, p *config.Project, prefix string, hours int,
 	if !in.PanesKnown {
 		in.Notes = append(in.Notes, "owner panes not read (no initech answering): no quiet bead reads working")
 	}
-	return progress.Build(in), nil
+	return progress.Build(in)
 }
 
 // progressWorkingChain is the rig's working chain, from its own bd config.
@@ -199,41 +239,23 @@ func progressWorkingChain(r iexec.Runner, root string, notes *[]string) []string
 	return lifecycle.Parse(strings.TrimSpace(raw)).Working()
 }
 
-// progressComments reads the comments of every bead the report uses (those
-// past open, and the closed ones for the engineer split), eight at a time.
-func progressComments(r iexec.Runner, root string, beads []progress.Bead, notes *[]string) map[string][]progress.Comment {
-	var ids []string
-	for _, b := range beads {
-		if b.Status != "open" {
-			ids = append(ids, b.ID)
-		}
-	}
-	out := make(map[string][]progress.Comment, len(ids))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 8)
+// commentsOf is the comments of every bead the report uses (those past open,
+// and the closed ones for the engineer split). A bead the read has fewer
+// comments for than the list counted was not read, and the note counts it.
+func (rd *progressRead) commentsOf(beads []progress.Bead, notes *[]string) map[string][]progress.Comment {
+	out := make(map[string][]progress.Comment, len(beads))
 	failed := 0
-	for _, id := range ids {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(id string) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			raw, err := r.RunInDir(root, "bd", "comments", id, "--json")
-			var cs []progress.Comment
-			if err == nil {
-				err = json.Unmarshal([]byte(raw), &cs)
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				failed++
-				return
-			}
-			out[id] = cs
-		}(id)
+	for _, b := range beads {
+		if b.Status == "open" {
+			continue
+		}
+		cs, ok := rd.comments().Of(b.ID, b.CommentCount)
+		if !ok {
+			failed++
+			continue
+		}
+		out[b.ID] = cs
 	}
-	wg.Wait()
 	if failed > 0 {
 		*notes = append(*notes, fmt.Sprintf("comments not read for %d bead(s); their last move and AC count may be short", failed))
 	}

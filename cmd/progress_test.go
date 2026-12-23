@@ -43,7 +43,35 @@ type progressFake struct {
 	list      string            // bd list output instead of the fixture's
 	tags      string            // git ls-remote --tags output
 	runs      map[string]string // gh run view <id> status; absent is "not found"
-	comments  map[string]string // bd comments <id> --json instead of the fixture's
+	comments  map[string]string // by bead id: its comments, a JSON list, instead of the fixture's
+}
+
+// export is bd --readonly export over the fixture's comment files and
+// f.comments: one line per bead.
+func (f *progressFake) export(data string) (string, error) {
+	byID := map[string]string{}
+	files, err := filepath.Glob(filepath.Join(data, "comments", "*.json"))
+	if err != nil {
+		return "", err
+	}
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return "", err
+		}
+		byID[strings.TrimSuffix(filepath.Base(file), ".json")] = string(raw)
+	}
+	for id, cs := range f.comments {
+		byID[id] = cs
+	}
+	var out bytes.Buffer
+	for id, cs := range byID {
+		if err := json.Compact(&out, []byte(`{"id":"`+id+`","comments":`+cs+`}`)); err != nil {
+			return "", err
+		}
+		out.WriteByte('\n')
+	}
+	return out.String(), nil
 }
 
 func (f *progressFake) RunInDir(dir, name string, args ...string) (string, error) {
@@ -63,11 +91,8 @@ func (f *progressFake) RunInDir(dir, name string, args ...string) (string, error
 			return f.list, nil
 		}
 		return readFixture(data, "list.json")
-	case name == "bd" && args[0] == "comments":
-		if c, ok := f.comments[args[1]]; ok {
-			return c, nil
-		}
-		return readFixture(data, "comments", args[1]+".json")
+	case name == "bd" && strings.Join(args, " ") == "--readonly export":
+		return f.export(data)
 	case name == "gh" && len(args) > 1 && args[0] == "run" && args[1] == "view":
 		if st, ok := f.runs[args[2]]; ok {
 			return `{"status":"` + st + `"}`, nil
@@ -521,25 +546,25 @@ func TestProgress_TheChainIsTheRigsStatusCustom(t *testing.T) {
 
 // ini-e4c: an effort holding only waiting beads still has a report for the
 // app, so the waiting count reaches it.
-func TestAppServe_ActiveEffortsAsksForWaitingToo(t *testing.T) {
+func TestAppServe_AnEffortOfOnlyWaitingBeadsHasAReport(t *testing.T) {
 	dir := t.TempDir()
 	cfg := "project: demo\nroot: " + dir + "\nroles:\n  - eng1\n"
 	if err := os.WriteFile(filepath.Join(dir, "initech.yaml"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fake := &progressFake{data: progressTestdata}
-	b := &appBackend{runner: fake}
-	if _, err := b.ActiveEfforts(appserve.Rig{Name: "demo", Root: dir}); err != nil {
+	progressCacheHome(t)
+	t.Setenv("INITECH_SOCKET", filepath.Join(dir, "none.sock"))
+	fake := &progressFake{data: progressTestdata, list: `[{"id":"ini-w.1","status":"waiting"},{"id":"ini-f.1","status":"in_progress"},{"id":"ini-f.2","status":"in_qa"},{"id":"ini-solo","status":"ready_for_qa"},{"id":"ini-o.1","status":"open"},{"id":"ini-c.1","status":"closed"},{"id":"ini-p.1","status":"qa_passed"}]`}
+	reps, err := (&appBackend{runner: fake}).ActiveProgress(appserve.Rig{Name: "demo", Root: dir})
+	if err != nil {
 		t.Fatal(err)
 	}
-	var asked string
-	for _, c := range fake.calls {
-		if strings.Contains(c, "bd list --status") {
-			asked = c
-		}
+	var got []string
+	for _, rep := range reps {
+		got = append(got, rep.Prefix)
 	}
-	if !strings.Contains(asked, "waiting") || !strings.Contains(asked, "in_progress") {
-		t.Errorf("bd list asked %q, want waiting beside the in-flight statuses", asked)
+	if strings.Join(got, " ") != "ini-f. ini-solo ini-w." {
+		t.Errorf("reports for %q, want the efforts in flight or waiting, by prefix", got)
 	}
 	if containsString(shownStatuses, "waiting") {
 		t.Error("the ribbon's shownStatuses gained waiting; only the effort list should")
