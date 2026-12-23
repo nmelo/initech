@@ -27,7 +27,7 @@ type boxSeat struct {
 	late    time.Duration // how long after the paste the box shows it
 	extra   string        // stands in the box behind the paste
 	ignores int           // Enters the agent ignores, from the first
-	working bool          // a Grok turn runs
+	working bool          // a turn runs
 	over    []string      // a Codex question over the box
 	inFold  string        // what the label stands for
 	read    int           // how much of the input take has used
@@ -153,6 +153,9 @@ func (s *boxSeat) render() string {
 		if box == "" {
 			box = codexHint
 		}
+		if s.working {
+			rows = append(rows, "• Working (3s • esc to interrupt)")
+		}
 		rows = append(rows, s.over...)
 		return strings.Join(append(rows, "", "› "+indent(box), "", "  main · 3% used", "  ? for shortcuts"), "\n")
 	case "agy":
@@ -160,7 +163,11 @@ func (s *boxSeat) render() string {
 		for _, turn := range s.turns {
 			rows = append(rows, strings.Repeat("─", 60), "> "+indent(turn), "", "  Done.", "")
 		}
-		return strings.Join(append(rows, rule, "> "+indent(s.box), rule, "? for shortcuts      auto · Model · high"), "\n")
+		foot := "? for shortcuts      auto · Model · high"
+		if s.working {
+			foot = "esc to cancel      auto · Model · high"
+		}
+		return strings.Join(append(rows, rule, "> "+indent(s.box), rule, foot), "\n")
 	}
 	for _, turn := range s.turns {
 		rows = append(rows, "  ❯ "+strings.ReplaceAll(turn, "\n", "\n    "), "", "  Done.", "")
@@ -791,6 +798,16 @@ func TestBoxText_DoNotDisturbHoldsTheEnter(t *testing.T) {
 		if n := s.f.enters.Load(); n != 0 {
 			t.Fatalf("%d Enters in do-not-disturb", n)
 		}
+		if s.family == "codex" { // a dialog's own wait stands still as well
+			s.set(func() { s.over = goalOverlay(4, 72, 1, "Resume paused goal?", overlayPick) })
+			dnd(false)
+			s.ticks(time.Minute)
+			dnd(true)
+			s.ticks(heldMessageDeadline + time.Minute)
+			dnd(false)
+			s.ticks(2 * time.Second)
+			s.set(func() { s.over = nil })
+		}
 		dnd(false)
 		s.ticks(5 * time.Second)
 		if s.got(boxNote) != 1 || s.f.enters.Load() != 1 {
@@ -811,4 +828,42 @@ func TestBoxText_AnEmptyBoxEndsTheWaitWhileTheAgentWorks(t *testing.T) {
 			t.Fatalf("record %v, ended %s %q", s.p.boxText, state, why)
 		}
 	})
+}
+
+// A working Codex or agy takes a new message at once, past held mail. Not past
+// mail that waits behind an unsent text: it was sent first.
+func TestBoxText_ALaterMessageDoesNotOvertakeOneBehindIt(t *testing.T) {
+	for _, family := range []string{"codex", "agy"} {
+		t.Run(family, func(t *testing.T) {
+			sendBubble(t, func(t *testing.T) {
+				s := newBoxSeat(t, family)
+				s.late = 3 * time.Second
+				s.send(boxNote)
+				s.send("Then feed the hens")
+				dropped := s.send("Sweep the yard")
+				s.set(func() { s.late, s.working = 0, true })
+				s.ticks(20 * time.Second)
+				if v := s.send("Last, lock the gate"); v.Outcome != DeliveryHeld {
+					t.Errorf("the third is answered %+v", v)
+				}
+				// Those before it withdrawn, the last one still keeps its place.
+				_, id := SplitReceipt(dropped.Reason)
+				if _, err := s.p.withdrawReceipt(id, "owner"); err != nil {
+					t.Fatal(err)
+				}
+				hens := s.p.takeQueued(func(m QueuedMessage) bool { return m.Text == "Then feed the hens" })
+				if v := s.send("And count the sheep"); v.Outcome != DeliveryHeld {
+					t.Errorf("the fourth is answered %+v", v)
+				}
+				s.p.requeueFront(hens[0])
+				s.set(func() { s.working = false })
+				s.ticks(time.Minute)
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if got := strings.Join(s.turns, "|"); got != boxNote+"|Then feed the hens|Last, lock the gate|And count the sheep" {
+					t.Fatalf("the agent got %q", got)
+				}
+			})
+		})
+	}
 }

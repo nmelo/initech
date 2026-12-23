@@ -108,9 +108,9 @@ type AgentEvent struct {
 	// window 1 owes them when a withheld submit ends.
 	From     string
 	ToSender string
-	// GoodEnd marks a ToSender line that reports a success. A sender with no
-	// pane in this rig is not told of one: it stays on the receipt.
-	GoodEnd bool
+	// End marks a ToSender line as the late end of a message that was
+	// answered "held": tellLateEnd says who hears of it.
+	End lateEnd
 	// Receipt is a receipt's change (ini-yjcy): onReceipt is told, and
 	// nothing else (no toast, no event log line).
 	Receipt *ReceiptState
@@ -178,7 +178,9 @@ func (t *TUI) handleAgentEvent(ev AgentEvent) {
 	// into the pane that failed: initech's own line to a stuck super tells
 	// "initech", which tellSender routes to super, into the same stuck box,
 	// and that line fails in turn (north, 10:27: three in five seconds).
-	if t.owesSender(ev) {
+	if ev.End != notLate {
+		t.tellLateEnd(ev)
+	} else if ev.From != "" && ev.ToSender != "" {
 		// The operator reads the report in the log, including when the
 		// recipient of this follow-up would be the failed pane itself.
 		if to := t.tellSenderPane(ev.From); to == ev.Pane {
@@ -366,7 +368,43 @@ func (t *TUI) pruneNotifications() {
 	t.notifications = alive
 }
 
-// owesSender reports whether ev carries a line for its sender. Main goroutine.
-func (t *TUI) owesSender(ev AgentEvent) bool {
-	return ev.From != "" && ev.ToSender != "" && (!ev.GoodEnd || t.hasLocalPane(ev.From))
+// lateEnd is how a message ended whose sender was already answered "held".
+type lateEnd uint8
+
+const (
+	notLate   lateEnd = iota
+	endGood           // it went in
+	endFailed         // it did not, or that is not known
+	endQuiet          // it failed, and is itself a line about an end: no line about it
+)
+
+// tellLateEnd tells one recipient of a late end, once. A good end is news for
+// an agent of this rig; for anyone else it stays on the receipt. A failed one
+// goes to the agent itself, or to super for a sender with no pane here: the
+// app, a terminal, an agent that is gone. Never into the pane that failed;
+// when no pane is left, the operator's notice says it. Main goroutine.
+func (t *TUI) tellLateEnd(ev AgentEvent) {
+	here := ev.From != ev.Pane && t.hasLocalPane(ev.From)
+	switch {
+	case ev.End != endQuiet && here:
+		t.sendInitechLineTo(ev.From, ev.ToSender)
+	case ev.End == endGood:
+	case ev.End == endFailed && ev.Pane != superPaneName && t.hasLocalPane(superPaneName):
+		who := ev.From
+		switch who {
+		case operatorSender:
+			who = "the operator"
+		case outsideSender:
+			who = "a sender outside the rig"
+		case "":
+			who = "an unnamed sender"
+		}
+		t.sendInitechLine("for " + who + ": " + ev.ToSender)
+	default:
+		LogInfo("inject", "a failed end is told by notice only", "pane", ev.Pane, "from", ev.From)
+		t.notifications = append(t.notifications, notification{
+			event:   AgentEvent{Type: EventAgentStalled, Pane: ev.Pane, Detail: ev.ToSender, Time: time.Now()},
+			expires: time.Now().Add(notificationTTL),
+		})
+	}
 }

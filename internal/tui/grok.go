@@ -11,6 +11,10 @@ import (
 // frame and prompt identify the box, even when the status line is gone.
 var grokTop = regexp.MustCompile(`^╭─+╮$`)
 
+// grokThumb is the scroll thumb in the cell before the right margin: a whole
+// block, or a part of one where the thumb ends inside a row (MEASURED, 1.0.116).
+var grokThumb = regexp.MustCompile(`[▁▂▃▄▅▆▇█▀▔] $`)
+
 const (
 	grokApproval = "command approval"
 	grokMenu     = "selection menu"
@@ -125,7 +129,8 @@ func readGrokFrame(rows []string) agentFrame {
 			return agentFrame{}
 		}
 		// The scroll thumb occupies the cell before the right margin.
-		if text, ok := strings.CutSuffix(content, "█ "); ok {
+		// Where the thumb ends inside a row Grok draws a part of a block.
+		if text := grokThumb.ReplaceAllString(content, ""); text != content {
 			hidden = 1           // Grok shows that at least one row is hidden, not how many.
 			content = text + " " // preserve the margin for wide-glyph comparisons
 		}

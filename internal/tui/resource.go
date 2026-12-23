@@ -448,6 +448,10 @@ type QueuedMessage struct {
 	// turn to end, its own end, and is never ended by emptyBoxHoldBound.
 	// Not kept in the held file: restored, it is ordinary agent mail.
 	After bool
+	// behindBox marks a message held behind an unsent text in the box, or
+	// behind such a message: a later one is not steered past it. Not kept in
+	// the held file.
+	behindBox bool
 	// DND marks a message held because the pane was in do-not-disturb
 	// (ini-x432), and Released is when dnd off let it go: from then on it
 	// waits for a dialog like held mail, its deadline counted from Released.

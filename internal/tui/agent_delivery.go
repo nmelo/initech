@@ -118,8 +118,8 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 	if workingSend && p.boxText == nil && !f.dialog && !latched && (!f.box || f.draft != "") {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "cannot read an empty composer in the running task; use --after to hold the message"}
 	}
-	steer := workingSend && f.box && f.draft == "" && !f.dialog
-	unsent := p.boxText
+	unsent, behind := p.boxText, p.mailBehindBox()
+	steer := workingSend && f.box && f.draft == "" && !f.dialog && !behind
 	if (!f.free() && !steer) || (backlog && !steer) || p.dialogLatched() || p.inputWedged() || unsent != nil {
 		reason := "waiting for an empty input box"
 		switch {
@@ -134,7 +134,7 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 		case backlog:
 			reason = "waiting for earlier messages"
 		}
-		return p.holdAgentMessage(QueuedMessage{Text: text, Enter: enter, From: from, Time: time.Now(), HeldForAgent: true, HeldForDialog: f.dialog || p.dialogLatched(), After: p.sendAfter}, f, reason)
+		return p.holdAgentMessage(QueuedMessage{Text: text, Enter: enter, From: from, Time: time.Now(), HeldForAgent: true, HeldForDialog: f.dialog || p.dialogLatched(), After: p.sendAfter, behindBox: unsent != nil || behind}, f, reason)
 	}
 	v := p.typeAgentMessage(text, enter, f)
 	if v.Outcome == DeliveryDeferred {
@@ -585,10 +585,13 @@ func (p *Pane) drainAgentQueue() {
 			}
 		}
 		event := AgentEvent{Type: EventMessageSent, Pane: p.name, Detail: line, From: m.From, ToSender: line, Time: time.Now()}
+		if v.Outcome == DeliveryNotDelivered || v.Outcome == DeliveryUnconfirmed {
+			event.End = endFailed
+		}
 		if len(m.WatchIDs) > 0 && (v.Outcome == DeliveryUnconfirmed || v.Outcome == DeliveryUnchecked) {
 			// The notification has its own receipt. A sender report to
 			// "initech" would send an extra alert to super.
-			event.ToSender = ""
+			event.ToSender, event.End = "", notLate
 		}
 		p.reportEvent(event)
 		if v.Outcome != DeliveryDelivered || p.QueueLen() == 0 {

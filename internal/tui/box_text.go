@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -202,6 +203,10 @@ func (p *Pane) endBoxText(b *boxText, v SendVerdict) SendVerdict {
 	return v
 }
 
+// lineAboutAnEnd is initech's own line that tells a sender, or super for him,
+// what became of a message (tellBoxSender, tellLateEnd).
+var lineAboutAnEnd = regexp.MustCompile(`^\[from initech\] (for [^:]+: )?your message to `)
+
 // tellBoxSender gives the sender the one line it was promised with "held".
 // What a send answered itself is never said again here.
 func (p *Pane) tellBoxSender(b *boxText, v SendVerdict) {
@@ -209,14 +214,17 @@ func (p *Pane) tellBoxSender(b *boxText, v SendVerdict) {
 		return
 	}
 	b.told = true
-	good := v.Outcome == DeliveryDelivered
-	what := v.Reason
-	if good {
+	end, what := endFailed, v.Reason
+	switch {
+	case v.Outcome == DeliveryDelivered:
+		end = endGood
 		what = "went in at " + time.Now().Format("15:04")
+	case b.msg.From == initechSender && lineAboutAnEnd.MatchString(b.msg.Text):
+		end = endQuiet
 	}
 	line := fmt.Sprintf("your message to %s%s: %s", p.name, receiptLine(b.msg.Receipt), what)
 	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), AgentEvent{
-		Type: EventMessageSent, Pane: p.name, From: b.msg.From, ToSender: line, Detail: line, GoodEnd: good,
+		Type: EventMessageSent, Pane: p.name, From: b.msg.From, ToSender: line, Detail: line, End: end,
 	})
 }
 
@@ -280,6 +288,9 @@ func (p *Pane) tendBoxTextLocked() {
 	if p.InDND() {
 		// No key of ours goes in, and the wait stands still.
 		b.oursReads, b.emptyReads, b.waitSince = 0, 0, now
+		if !b.dialogFrom.IsZero() {
+			b.dialogFrom = now
+		}
 		return
 	}
 	f := p.readAgentFrame()
@@ -415,4 +426,11 @@ func senderName(from string) string {
 		return "an unnamed sender"
 	}
 	return from
+}
+
+// mailBehindBox reports held mail that was sent behind a text in the box.
+func (p *Pane) mailBehindBox() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.ContainsFunc(p.messageQueue, func(m QueuedMessage) bool { return m.behindBox })
 }
