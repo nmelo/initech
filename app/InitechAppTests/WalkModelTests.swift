@@ -413,6 +413,54 @@ final class WalkModelTests: XCTestCase {
         home.stopFeed()
     }
 
+    /// A pane whose state flaps costs one read at once and then one in ten
+    /// seconds, the last of them after the last change. A pane he has left, and
+    /// a feed that is stopped (the lock), cost none.
+    func testAStateThatFlaps_IsReadOnceInTenSeconds_AndOnceAfterTheLastChange() async {
+        let mac = StubMac()
+        mac.held = [pin("eng1", 0), pin("eng2", 1)]
+        mac.rigsNow = [rig("rig-a", [agent("eng1"), agent("eng2")])]
+        let clock = AsyncStream<Void>.makeStream()
+        var waits: [Duration] = []
+        let home = HomeModel(service: mac, wait: { d in
+            await MainActor.run { waits.append(d) }
+            for await _ in clock.stream { return }
+            throw CancellationError()
+        })
+        await home.reload()
+        home.open(PaneRef(rig: "rig-a", pane: "eng1"))
+        await home.apply(.paneText(rig: "rig-a", pane: "eng1", strip: [], draft: ""))
+        let start = mac.statusReads
+        func flap(_ n: Int) async {
+            for i in 0..<n { await home.apply(.paneState(rig: "rig-a", pane: "eng1", from: "x", to: i % 2 == 0 ? "running" : "idle", banner: "none")) }
+        }
+        await flap(6)
+        await settle { waits.count == 1 }
+        XCTAssertEqual(mac.statusReads - start, 1, "one at once, however often it changes")
+        XCTAssertEqual(waits, [.seconds(10)])
+        clock.continuation.yield()
+        await settle { waits.count == 2 }
+        XCTAssertEqual(mac.statusReads - start, 2, "one after the last change")
+        clock.continuation.yield()
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertEqual(mac.statusReads - start, 2, "nothing changed since: nothing is read")
+
+        await flap(2) // reads at once, and owes one
+        await settle { waits.count == 3 }
+        home.selection = nil // he goes back
+        clock.continuation.yield()
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertEqual(mac.statusReads - start, 3, "the pane is closed")
+
+        home.open(PaneRef(rig: "rig-a", pane: "eng1"))
+        await flap(2)
+        await settle { waits.count == 4 }
+        home.stopFeed() // the lock
+        clock.continuation.yield()
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertEqual(mac.statusReads - start, 4, "it read behind the lock")
+    }
+
     /// A status answer that was on its way when the event came is older than it.
     func testAnOlderStatusAnswer_DoesNotUndoANewerText() async {
         let mac = StubMac()

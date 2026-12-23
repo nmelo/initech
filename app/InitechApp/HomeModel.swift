@@ -252,6 +252,8 @@ final class HomeModel: ObservableObject {
         feedTask?.cancel()
         feedTask = nil
         late?.cancel()
+        resting?.cancel()
+        (resting, owed) = (nil, nil)
     }
 
     /// apply folds one feed event into the model and waits for what it asks to be read.
@@ -261,7 +263,7 @@ final class HomeModel: ObservableObject {
     }
 
     /// Next is what an event asks to be read again.
-    private enum Next: Equatable { case nothing, status, rig(String), waiting, everything }
+    private enum Next: Equatable { case nothing, status, rig(String), openPane(PaneRef), waiting, everything }
 
     /// fold shows what an event says and returns what it asks to be read.
     private func fold(_ e: FeedEvent) -> Next {
@@ -274,7 +276,8 @@ final class HomeModel: ObservableObject {
             if agent.atDialog { return .status }
             // The open pane's context, engine and model come with status alone:
             // its change of state is the sign to look, where its text is told.
-            return textsCome && selection == PaneRef(rig: rig, pane: pane) ? .rig(rig) : .nothing
+            let ref = PaneRef(rig: rig, pane: pane)
+            return textsCome && selection == ref ? .openPane(ref) : .nothing
         case let .waitingItem(rig, pane, text):
             waiting[PaneRef(rig: rig, pane: pane)] = text
             return .nothing
@@ -310,11 +313,33 @@ final class HomeModel: ObservableObject {
         case .rig(let rig):
             readAgainLate(rig)
             await rigAsks.run { [self] in await refreshRig(rig) }
+        case .openPane(let ref): await readOpenPane(ref)
         case .waiting: await waitingAsks.run { [self] in await refreshWaiting() }
         case .everything: await reloadAsks.run { [self] in await reload() }
         }
     }
     private let statusAsks = Coalesced(), rigAsks = Coalesced(), waitingAsks = Coalesced(), reloadAsks = Coalesced()
+
+    /// readOpenPane reads the open pane's rig for its context, engine and model
+    /// as its state changes: at once, then at most once in ten seconds, the last
+    /// time after the last change. A state that flaps costs the Mac no more.
+    private func readOpenPane(_ ref: PaneRef) async {
+        guard resting == nil else { owed = ref; return }
+        resting = Task { [weak self, wait] in
+            do { try await wait(.seconds(10)) } catch { return }
+            await self?.rested()
+        }
+        await rigAsks.run { [self] in await refreshRig(ref.rig) }
+    }
+
+    private func rested() async {
+        let ref = owed
+        (resting, owed) = (nil, nil)
+        if let ref, ref == selection { await readOpenPane(ref) }
+    }
+    /// resting is the ten seconds after such a read; owed the pane that changed meanwhile.
+    private var resting: Task<Void, Never>?
+    private var owed: PaneRef?
 
     /// readAgainLate reads the rig once more when the pane has been quiet for
     /// longer than the service keeps a status (five seconds): the read an entry
