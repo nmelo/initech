@@ -207,6 +207,23 @@ final class PushTapUITests: XCTestCase {
         XCTAssertTrue(banner.waitForExistence(timeout: 15), "no banner for another pane")
     }
 
+    /// A tapped bead push takes him to its row whatever is open: on iPhone an
+    /// open pane covers the list, so it closes; on iPad it stays beside it.
+    func testATappedBeadPush_ShowsItsRow_ThoughAPaneIsOpen() throws {
+        launchAllowingNotifications()
+        element("eng1 pinned").tap()
+        XCTAssertTrue(element("eng1 transcript line").waitForExistence(timeout: 10))
+        try deliver(Self.beadPush)
+        XCTAssertTrue(banner.waitForExistence(timeout: 15), "no banner for a bead while a pane is open")
+        banner.tap()
+        let row = app.descendants(matching: .any).matching(identifier: "waiting-initech-fx-2").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "the tap did not open the Waiting list")
+        XCTAssertTrue(row.isHittable, "the open pane still covers the row the push was about")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertTrue(element("eng1 transcript line").exists, "on iPad the pane beside the list closed")
+        }
+    }
+
     // AC3: a bead push while Waiting on you is open: no banner, the list
     // reads again; anywhere else: a banner.
     func testABeadPushWhileOpenShowsABannerOnlyAwayFromTheList() throws {
