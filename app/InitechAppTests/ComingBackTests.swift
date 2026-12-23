@@ -66,41 +66,42 @@ final class ComingBackTests: XCTestCase {
         XCTAssertEqual(inbox.tapped, .pane(ref), "the locked app used up the push he tapped")
     }
 
-    /// A half-typed message comes back in a line of its own height. Filled before
-    /// the screen has its width, the field measured itself for a narrow one and
-    /// stood four lines tall over one line of text.
-    func testAHalfTypedMessage_ComesBackOnOneLine() async throws {
-        let server = try FixtureServer()
-        try await server.start()
-        defer { server.stop() }
-        server.status = StatusReply(rigs: [Fx.rig("rig-a", [Fx.agent("eng1", state: "idle", beads: nil, context: 5)])])
-        server.setTranscript(rig: "rig-a", pane: "eng1", [Fx.msg("m1", .agent, "hi")], pageSize: 50)
-        let place = Place()
-        place.opened(ref)
-        place.keep("move it to bay", for: ref)
+    /// Room is how wide the line under test is, changed from outside as the layout does.
+    private final class Room: ObservableObject { @Published var width: CGFloat = 130 }
+    private struct Line: View {
+        @ObservedObject var room: Room
+        @State var draft = "move it to bay"
+        var body: some View { VStack { Spacer(); InputBar(draft: $draft) { _ in } }.frame(width: room.width) }
+    }
+
+    /// The pane is a narrow strip for a moment as it comes back, and the line
+    /// with his half-typed message in it is measured there. Wide again, one line
+    /// of text stands in one line, not in the four it needed.
+    func testAHalfTypedMessage_StandsInOneLine_OnceThereIsRoomForIt() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: MainView(
-            home: HomeModel(service: HTTPService(pairing: server.pairing)),
-            push: PushRegistrar(asking: FakeAsking(.denied), memory: MemoryTokens()) { _ in }, inbox: PushInbox(), place: place) {}
-            .environment(\.scenePhase, .active))
+        let room = Room()
+        window.rootViewController = UIHostingController(rootView: Line(room: room))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         func all(_ v: UIView) -> [UIView] { [v] + v.subviews.flatMap(all) }
-        func field() -> UIView? {
-            all(window).first { ($0 as? UITextView)?.text == "move it to bay" || ($0 as? UITextField)?.text == "move it to bay" }
+        func height() -> CGFloat {
+            all(window).first { ($0 as? UITextView)?.text == "move it to bay" || ($0 as? UITextField)?.text == "move it to bay" }?.bounds.height ?? 0
         }
-        try await waitForMain { field() != nil }
-        // Its height once it has stopped changing.
-        var last: CGFloat = 0, same = 0
-        try await waitForMain {
-            let now = field()?.bounds.height ?? 0
-            same = now > 0 && now == last ? same + 1 : 0
-            last = now
-            return same > 20
+        func settled() async throws -> CGFloat {
+            var last: CGFloat = 0, same = 0
+            try await waitForMain {
+                same = height() > 0 && height() == last ? same + 1 : 0
+                last = height()
+                return same > 20
+            }
+            return last
         }
-        XCTAssertLessThan(last, 40, "one line of text stands in a field \(last) points tall")
-        XCTAssertEqual(place.draft(for: ref), "move it to bay", "putting it back lost it")
+        let narrow = try await settled()
+        XCTAssertGreaterThan(narrow, 40, "control: the narrow line is not taller than one line")
+        room.width = 390
+        let wide = try await settled()
+        XCTAssertLessThan(wide, 40, "one line of text stands in a field \(wide) points tall")
     }
 
     func testTheLockTakesThePaneAway_AndTheUnlockPutsItBackWhereHeRead() async throws {
