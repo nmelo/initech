@@ -72,6 +72,24 @@ func TestSwap_AnEndIsRememberedAcrossAWake(t *testing.T) {
 	})
 }
 
+// Both panes share the memory after a wake. Only the one the agent has now writes
+// what went in to the held file, so it stands there once.
+func TestSwap_OnlyTheNewPaneWritesWhatWentIn(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.unheard(boxNote, "eng1", true, false)
+		if e := s.p.heldSnapshot(); len(e) != 1 || e[0].WentIn == nil {
+			t.Fatalf("before the wake: %+v", e)
+		}
+		n := s.swapped(t)
+		if e := n.p.heldSnapshot(); len(e) != 1 || e[0].WentIn == nil || e[0].Text != boxNote {
+			t.Errorf("the new pane: %+v", e)
+		}
+		if e := s.p.heldSnapshot(); len(e) != 0 {
+			t.Errorf("the replaced pane still writes %+v", e)
+		}
+	})
+}
+
 // A new conversation knows nothing of what went into the old one. What waits
 // or stands in the box stays, and so does what may have arrived.
 func TestSwap_ANewConversationForgetsWhatWentIn(t *testing.T) {

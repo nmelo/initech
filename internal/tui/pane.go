@@ -499,7 +499,9 @@ type Pane struct {
 	// empty, busy, nor at a dialog; zero while it does (emptyBoxHoldBound).
 	// Under mu.
 	boxWaitSince time.Time
-	heldInHand   []QueuedMessage
+	// dialogSince is since when a dialog is up (noteDialogWait).
+	dialogSince time.Time
+	heldInHand  []QueuedMessage
 
 	// Do-not-disturb (dnd.go): while set, sends wait on messageQueue.
 	// Memory only, never saved. dndSince is when it went on, dndUntil when

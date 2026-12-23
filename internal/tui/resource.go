@@ -622,10 +622,10 @@ func (t *TUI) typeWakeMail(np *Pane, msgs []QueuedMessage) {
 			np.typedOne()
 			break
 		}
-		np.typedOne()
 		if v.Receipt == "" {
 			np.settleReceipt(msg, v)
 		}
+		np.typedOne() // after its end is known: in between, the same words again would find neither
 		if len(msgs) > 1 {
 			time.Sleep(queueDrainInterval)
 		}
@@ -775,12 +775,13 @@ func (p *Pane) drainModalQueue() {
 		}
 		p.beginRedelivery(m)
 		v := p.sendText(m.Text, m.Enter, true, sendOrigin{From: m.From, Msg: m.Message})
-		if !p.endRedelivery() {
+		if !p.redeliveryKept() {
 			return // re-held at the front: the dialog is back; wait for it.
 		}
 		if v.Receipt == "" {
 			p.settleReceipt(m, v)
 		}
+		p.endRedelivery() // after its end is known, as in typeWakeMail
 		if (m.HeldForDialog || m.DND) && !p.IsSuspended() && v.Outcome == DeliveryDelivered {
 			LogInfo("inject", "held message delivered", "pane", p.name, "dnd", m.DND,
 				"waited", time.Since(m.Since).Round(time.Second))
@@ -889,7 +890,9 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 			current.maybeDrainModalQueue()
 			return nil
 		}
+		current.typeInHand(msgs) // seen there by new sends and by the same words again
 		for i, m := range msgs {
+			current.typingNext()
 			// SendText delivers if the live pane is up, or queues and
 			// re-triggers (on its own goroutine, which waits on this same
 			// name lock) if the winner's process died and it is parked again.
@@ -897,9 +900,13 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 			if v.Receipt == "" {
 				current.settleReceipt(m, v)
 			}
+			current.typedOne()
 			if i < len(msgs)-1 {
 				time.Sleep(queueDrainInterval)
 			}
+		}
+		if current.QueueLen() > 0 && !current.IsSuspended() {
+			current.startModalDrain()
 		}
 		return nil
 	}

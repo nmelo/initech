@@ -139,6 +139,7 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		// GIVE UP LOUDLY, NEVER SILENTLY (ini-1898): a dead pane's mail and
 		// mail held past the deadline are reported, not retried forever.
 		p.noteBoxWait(rows, now)
+		p.noteDialogWait(rows, now)
 		p.openStartupGate(now) // STARTING ends here for a watch line (ini-kbpo)
 		p.resolveHeldMail(now)
 		p.expireWentIn(now)

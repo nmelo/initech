@@ -111,6 +111,22 @@ func TestHeldFile_AToldOrRemovedMessageLeavesIt(t *testing.T) {
 	}
 }
 
+// An entry that went in too long ago says nothing any more. It stands last in the
+// file and must not hide an earlier message of the same sender.
+func TestHeldFile_AnExpiredEntryHidesNothing(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		now := time.Now()
+		long := now.Add(-alreadyInFor)
+		entry := heldEntry{Receipt: "R1-" + s.family, Pane: s.p.name, Text: boxNote, Enter: true, Time: long, From: "eng1", State: heldStateTyping}
+		late := entry
+		late.Receipt, late.Text, late.WentIn = "R2-"+s.family, "a later one", &long
+		requeueHeld([]heldEntry{entry, late}, func(string) *Pane { return s.p }, now)
+		if v := s.resend(boxNote, "eng1", true, false); !strings.Contains(v.Reason, "may have arrived; peek first") || s.got(boxNote) != 0 {
+			t.Fatalf("%+v, the agent has it %d times", v, s.got(boxNote))
+		}
+	})
+}
+
 // After a restart: who hears what, and what the same words do then.
 func TestHeldFile_WhatARestartMakesOfIt(t *testing.T) {
 	ago := func(d time.Duration) *time.Time { at := time.Now().Add(-d); return &at }

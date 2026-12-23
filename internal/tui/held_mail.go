@@ -102,6 +102,14 @@ func (p *Pane) takeRedelivery(text string, enter bool) (QueuedMessage, bool) {
 	return *m, true
 }
 
+// redeliveryKept reports whether the send path kept the message in flight. False
+// when it handed it back because the dialog was open.
+func (p *Pane) redeliveryKept() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.redelivering != nil
+}
+
 // endRedelivery clears the in-flight mark and reports whether the send path
 // kept the message (true) or handed it back because the dialog was open.
 func (p *Pane) endRedelivery() (kept bool) {
@@ -177,10 +185,31 @@ func (p *Pane) resolveHeldMail(now time.Time) int {
 		if !m.Released.IsZero() {
 			return now.Sub(m.Released) >= heldMessageDeadline
 		}
+		// A dialog that stays stops all mail, whatever each message waited for
+		// first: a turn, an empty box, the end of the start.
+		if up := p.dialogSince; !up.IsZero() && now.Sub(later(m.Since, up)) >= heldMessageDeadline {
+			return true
+		}
 		return m.HeldForDialog && now.Sub(m.Since) >= heldMessageDeadline
 	})
 	p.surfaceHeldMail(msgs, "a dialog stayed open past "+heldMessageDeadline.String(), now)
 	return len(msgs) + p.endEmptyBoxHolds(now)
+}
+
+// noteDialogWait runs the clock of a dialog that stays: since when one is up on
+// a live pane that is awake and not in do-not-disturb. rows is the maintenance
+// tick's one read.
+func (p *Pane) noteDialogWait(rows []string, now time.Time) {
+	up := p.IsAlive() && !p.IsSuspended() && !p.InDND() &&
+		(p.dialogLatched() || screenShowsModal(rows) || p.agentReader() != noAgentReader && p.agentFrameFrom(rows).dialog)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case !up:
+		p.dialogSince = time.Time{}
+	case p.dialogSince.IsZero():
+		p.dialogSince = now
+	}
 }
 
 // noteBoxWait runs the clock emptyBoxHoldBound reads: since when an agent
