@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nmelo/initech/internal/config"
 )
@@ -250,5 +251,44 @@ func BenchmarkPaneTexts_FortyQuietPanes(b *testing.B) {
 	a, _ := tu.paneTextsSince("")
 	for b.Loop() {
 		tu.paneTextsSince(a.Mark)
+	}
+}
+
+// lead2: an agent that stopped reading its input can hold its pane's screen
+// for minutes. The question answers for the others all the same, tells the
+// stuck pane's strip, keeps the text last read of it, and reads its box once
+// it can.
+func TestPaneTexts_AStuckPaneSilencesNoOther(t *testing.T) {
+	stuck, other := textPane(t, "eng1", EngineCodex, "codex-0177-standard-120-idle"), testPane("eng2")
+	tu := newTestTUI(stuck, other)
+	_, mark := askTexts(t, tu, "")
+	repaint(t, stuck, "codex-0177-standard-120-idle-draft")
+	stuck.setStrip([]string{"set while stuck"})
+	other.setStrip([]string{"x"})
+
+	stuck.emu.Lock()
+	type reply struct {
+		got  map[string]PaneText
+		mark string
+	}
+	answered := make(chan reply, 1)
+	go func() {
+		got, next := askTexts(t, tu, mark)
+		answered <- reply{got, next}
+	}()
+	var r reply
+	select {
+	case r = <-answered:
+	case <-time.After(5 * time.Second): // only a question that waits for the pane comes here
+		stuck.emu.Unlock()
+		t.Fatal("no answer while one pane is stuck")
+	}
+	stuck.emu.Unlock()
+	if names(r.got) != "eng1 eng2" || !reflect.DeepEqual(r.got["eng1"].Strip, &[]string{"set while stuck"}) || r.got["eng1"].Draft == nil || *r.got["eng1"].Draft != "" {
+		t.Errorf("while stuck: %+v, want both strips and the text last read", r.got)
+	}
+	got, _ := askTexts(t, tu, r.mark)
+	if d := got["eng1"].Draft; d == nil || *d == "" {
+		t.Errorf("free again, with nothing drawn since: %+v, want the text now in its box", got)
 	}
 }

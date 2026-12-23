@@ -66,8 +66,8 @@ type paneSeen struct {
 	strip *[]string
 }
 
-// paneTextsSince answers the question. It runs on the IPC goroutine: reading a
-// box can wait for the pane. ok is false when the TUI is shutting down.
+// paneTextsSince answers the question, on the IPC goroutine. It waits for no
+// pane longer than a moment. ok is false when the TUI is shutting down.
 func (t *TUI) paneTextsSince(mark string) (answer PaneTextAnswer, ok bool) {
 	var seen []paneSeen
 	if !t.runOnMain(func() {
@@ -104,7 +104,11 @@ func (c *paneTexts) since(mark string, seen []paneSeen) PaneTextAnswer {
 		now.Name, now.Strip = s.name, s.strip
 		if p, ok := s.view.(*Pane); ok && p != nil {
 			if d := drawnNow(p); d != was.drawn {
-				now.drawn, now.Draft = d, unsentText(p, d)
+				// A pane that cannot be read now keeps the text last read of it,
+				// and is tried again at the next question.
+				if draft, ok := unsentText(p, d); ok {
+					now.drawn, now.Draft = d, draft
+				}
 			}
 		} else {
 			now.drawn, now.Draft = paneDrawn{}, nil
@@ -125,18 +129,21 @@ func (c *paneTexts) since(mark string, seen []paneSeen) PaneTextAnswer {
 // read counts as drawn after it, and is read next time.
 func drawnNow(p *Pane) paneDrawn {
 	d := paneDrawn{pane: p, writes: p.writes.Load(), alive: p.IsAlive(), suspended: p.IsSuspended(), latched: p.dialogLatched(), version: p.ClaudeCodeVersion()}
-	if emu := p.Emulator(); emu != nil {
-		d.cols, d.rows = emu.Width(), emu.Height()
-	}
+	d.cols, d.rows = p.emuSize()
 	return d
 }
 
-// unsentText is the text in p's box, as the pane list with detail gives it.
-func unsentText(p *Pane, d paneDrawn) *string {
-	emu := p.Emulator()
-	if !d.alive || emu == nil {
-		return nil
+// unsentText is the text in p's box, as the pane list with detail gives it. ok
+// is false when the screen could not be read: an agent that stopped reading its
+// input can hold it for minutes, and the other panes must not wait for it.
+func unsentText(p *Pane, d paneDrawn) (draft *string, ok bool) {
+	if !d.alive || p.Emulator() == nil {
+		return nil, true
 	}
-	_, draft := paneBannerAndDraft(p, emuRowsBlocking(emu), emu.Width(), d.latched)
-	return draft
+	rows, ok := tryScreenRows(p)
+	if !ok {
+		return nil, false
+	}
+	_, draft = paneBannerAndDraft(p, rows, d.cols, d.latched)
+	return draft, true
 }
