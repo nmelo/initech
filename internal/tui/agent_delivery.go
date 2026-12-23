@@ -23,6 +23,9 @@ func (p *Pane) agentFrameFrom(rows []string) agentFrame {
 	r := p.agentReader()
 	f := r.read(rows)
 	if r == codexReader {
+		if (f.dialogName == codexApproval || f.dialogName == codexHooksReview) && p.codexBoxPainted() {
+			f = readCodexLiveBox(rows) // the menu's key row is part of a text in the box
+		}
 		if f.box {
 			p.codexBoxSeen.Store(true)
 		}

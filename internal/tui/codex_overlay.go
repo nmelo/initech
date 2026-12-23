@@ -44,6 +44,8 @@ var codexQuestions = map[string]string{"Resume paused goal?": "resume goal"}
 type codexOverlayState struct {
 	kind        codexOverlay
 	unmarked    bool      // known only by the hidden cursor
+	menu        bool      // a menu stands in place of the box (readCodexPrompt)
+	box         bool      // the box is there, by its paint
 	name        string    // "" for a question not in codexQuestions
 	hiddenSince time.Time // when an unmarked shape was first read with the cursor hidden
 }
@@ -58,11 +60,12 @@ func (p *Pane) watchCursor() {
 // read that copies the rows as text, so that both are of one frame.
 func (p *Pane) noteCodexOverlay(e *vt.Emulator) {
 	shape, marked, name := readCodexOverlay(e)
+	menu, box := readCodexPrompt(e)
 	hidden := p.cursorHidden.Load()
 	now := time.Now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := codexOverlayState{name: name}
+	s := codexOverlayState{name: name, menu: menu, box: box}
 	switch {
 	case marked:
 		s.kind = overlayQuestion
@@ -133,6 +136,53 @@ func readCodexOverlay(e *vt.Emulator) (shape, marked bool, name string) {
 	return shape, false, ""
 }
 
+// readCodexPrompt says what the lowest row that starts with "› " is: the option
+// under the cursor of a menu drawn in place of the input box, or the box. As text
+// the first is a box with a draft. MEASURED on Codex 0.177.3 at 120, 80 and 40
+// columns, the hooks question, a command approval and the folder trust: the
+// option is a block, and the rows of the menu above and under it are painted
+// otherwise. A box and a user's turn have one fill from edge to edge. Neither is
+// said where nothing is painted, or a row that would tell is off the screen.
+func readCodexPrompt(e *vt.Emulator) (menu, box bool) {
+	height := e.Height()
+	at := func(x, y int) string {
+		if c := e.CellAt(x, y); c != nil && c.Content != "" {
+			return c.Content
+		}
+		return " "
+	}
+	y := height - 1
+	for y >= 0 && (at(0, y) != "›" || at(1, y) != " ") {
+		y--
+	}
+	if y < 0 {
+		return false, false
+	}
+	mark := blockOf(e.CellAt(0, y))
+	if mark == (cellBlock{}) {
+		return false, false
+	}
+	if mark.reversed {
+		return true, false // Codex draws no colours; a box is not reversed
+	}
+	under := y + 1
+	for under < height && blockOf(e.CellAt(0, under)) == mark {
+		under++ // the rest of a wrapped option, or of the box
+	}
+	otherwise := func(row int) bool {
+		b := blockOf(e.CellAt(0, row))
+		return b != (cellBlock{}) && b != mark
+	}
+	above, below := y > 0 && otherwise(y-1), under < height && otherwise(under)
+	switch {
+	case above && below:
+		return true, false
+	case above && under == height, below && y == 0:
+		return isDigit(at(2, y)) && at(3, y) == ".", false
+	}
+	return false, !above && !below
+}
+
 // overlayRows bounds the rows of a question above and below its cursor.
 const overlayRows = 20
 
@@ -161,13 +211,24 @@ func blockOf(c *uv.Cell) cellBlock {
 // or the shape of one that is not settled yet.
 func (p *Pane) codexQuestionOpen() bool { return p.readAgentFrame().overlay }
 
+// codexBoxPainted reports a live input box in the last read of the screen.
+func (p *Pane) codexBoxPainted() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.overlay.box
+}
+
 // overCodexQuestion puts the question over the frame read from the rows.
 func (p *Pane) overCodexQuestion(f agentFrame) agentFrame {
 	p.mu.Lock()
 	o := p.overlay
 	p.mu.Unlock()
 	switch {
-	case f.dialog || o.kind == overlayNone:
+	case f.dialog:
+		return f
+	case o.menu:
+		return agentFrame{dialog: true, overlay: true}
+	case o.kind == overlayNone:
 		return f
 	case o.unmarked && f.busy:
 		// A working Codex draws its questions in place of the box, and shows

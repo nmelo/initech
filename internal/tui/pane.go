@@ -309,6 +309,7 @@ type Pane struct {
 	outputPending         atomic.Bool       // PTY bytes read but not yet applied to the emulator.
 	cursorHidden          atomic.Bool       // The child hid the terminal cursor (watchCursor).
 	overlay               codexOverlayState // A Codex question over its input box, as last read. Guarded by mu.
+	codexUnreadSince      time.Time         // Since when a Codex screen reads as neither dialog nor box (codexDialogNow). Guarded by mu.
 	closingOnce           sync.Once         // Makes closingCh.
 	closedOnce            sync.Once         // Closes closingCh once.
 	closingCh             chan struct{}     // Closed when the pane starts closing; use closingC.

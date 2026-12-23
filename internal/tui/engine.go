@@ -52,7 +52,7 @@ func agentBanner(f agentFrame) string {
 	switch {
 	case !f.dialog:
 		return ""
-	case f.dialogName == agentFolderTrust:
+	case f.dialogName == agentFolderTrust, f.dialogName == codexHooksReview:
 		return bannerTrust
 	case f.dialogName == codexApproval, f.dialogName == codexToolApproval:
 		return bannerPermission

@@ -105,7 +105,17 @@ func (p *Pane) refreshTier2WaitingState() {
 		p.noteScreenSkipped(time.Now(), "attention")
 		return
 	}
-	if screenHasTier2Dialog(rows) {
+	dialog := screenHasTier2Dialog(rows)
+	if p.agentReader() == codexReader {
+		known, open := p.codexDialogNow(rows, paneClock())
+		switch {
+		case known:
+			dialog = open
+		case !open:
+			return // not settled: the state stays as it is
+		}
+	}
+	if dialog {
 		// Silent tier, explicitly. Passing WaitingTierListOnly rather than
 		// relying on the zero value keeps the intent legible at the call site.
 		p.SetWaitingInputTier(tier2PreviewText, WaitingTierListOnly)
@@ -119,6 +129,30 @@ func (p *Pane) refreshTier2WaitingState() {
 	if waiting, _, _ := p.WaitingInput(); waiting {
 		p.ClearWaitingInput()
 	}
+}
+
+// codexUnreadAfter is how long a Codex screen must read as neither a dialog nor
+// the input box before its words decide.
+const codexUnreadAfter = 2 * time.Second
+
+// codexDialogNow asks the reader of Codex's screen whether a dialog that waits
+// for the operator is open. A quoted question has the words of a real one, and
+// agents here quote such screens; the reader tells them apart by how Codex paints
+// them. When it cannot, known is false, and open says that the words may decide:
+// not in a frame that is only half drawn or cut by a narrow pane, and not before
+// the screen was unreadable for codexUnreadAfter.
+func (p *Pane) codexDialogNow(rows []string, now time.Time) (known, open bool) {
+	f := p.agentFrameFrom(rows)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if f.dialog || f.box || f.codexCut || f.overlay {
+		p.codexUnreadSince = time.Time{}
+		return f.dialog || f.box, f.dialog && f.dialogName != codexShortcuts
+	}
+	if p.codexUnreadSince.IsZero() {
+		p.codexUnreadSince = now
+	}
+	return false, now.Sub(p.codexUnreadSince) >= codexUnreadAfter
 }
 
 // screenHasTier2Dialog tests a screen's bottom rows, already copied by
