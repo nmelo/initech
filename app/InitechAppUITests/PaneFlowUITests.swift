@@ -611,6 +611,8 @@ final class PaneFlowUITests: XCTestCase {
         app.activate()
         XCTAssertTrue(field.waitForExistence(timeout: 15), "coming back did not open the pane he was in")
         XCTAssertEqual(field.value as? String, "move it to bay", "the half-typed message is gone")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertLessThan(field.frame.height, 40, "one line of text stands in a field several lines tall")
         XCTAssertTrue(element(before.label).waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(topEntry()?.label, before.label, "he is not where he was reading")

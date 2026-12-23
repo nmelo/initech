@@ -40,8 +40,6 @@ struct PaneView: View {
     @State private var hiddenMark: Int?
     /// height is the room this screen has, which the keyboard takes from.
     @State private var height: CGFloat = 0
-    /// refilled says his half-typed message is back in the line.
-    @State private var refilled = false
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.scenePhase) private var phase
     /// end is the id of the conversation's true end.
@@ -234,15 +232,11 @@ struct PaneView: View {
                 Task { await model.send(text) }
             }
         }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-            height = size.height
-            guard !refilled, size.width > 0, size.height > 0 else { return }
-            // His half-typed message goes in once the screen has its width: a field
-            // filled before that measures its text for a narrow one and stays tall.
-            refilled = true
-            Task { if draft.isEmpty { draft = place.draft(for: model.ref) } }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .onAppear {
+            draft = place.draft(for: model.ref)
+            returning = place.reading
         }
-        .onAppear { returning = place.reading }
         .onChange(of: draft) { place.keep(draft, for: model.ref) }
         .background(Theme.bg.ignoresSafeArea())
         // The pane draws its own header, in the list's style, so the system's bar
@@ -667,6 +661,10 @@ struct InputBar: View {
     /// line keeps the box empty after Send, against a late correction or dictation; watch ends it.
     @State private var line = SentLine()
     @State private var watch: Task<Void, Never>?
+    /// fresh numbers the field: a field he is not typing in keeps the height it
+    /// was first measured at, also when its width changes under it (the pane is
+    /// a narrow strip for a moment as it comes back). A new one is measured anew.
+    @State private var fresh = 0
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -682,6 +680,7 @@ struct InputBar: View {
                 // The lowercase prompt is what the field showed as its name; it is "Message" to VoiceOver and the tests.
                 .accessibilityLabel("Message")
                 .accessibilityIdentifier("Message")
+                .id(fresh)
                 #if DEBUG
                 // -initech-debug-focus: the keyboard comes up by itself, so that state can be looked at from the Mac.
                 .onAppear { if UITestHooks.focus { DispatchQueue.main.async { typing = true } } }
@@ -714,5 +713,8 @@ struct InputBar: View {
         .background(Theme.bar.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
         .onChange(of: draft) { old, now in if let left = line.left(in: now, from: old) { draft = left } }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { old, now in
+            if old != now, !typing, !draft.isEmpty { fresh += 1 }
+        }
     }
 }
