@@ -516,7 +516,7 @@ final class PaneFlowUITests: XCTestCase {
     /// in the pane's own box can be hidden, and nothing is sent for it.
     func testAMessageThatDidNotGoIn_IsSentAgainOrRemoved() throws {
         try XCTSkipIf(server == nil, "fixture only")
-        server?.setSendVerdict(rig: "initech", pane: paneA, SendResult(verdict: "not_delivered", words: "\(paneA) is not running"))
+        server?.setSendVerdict(rig: "initech", pane: paneA, SendResult(verdict: "refused", words: "\(paneA) is not running"))
         try openPaneA()
         let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
         func say(_ text: String) {
@@ -535,7 +535,13 @@ final class PaneFlowUITests: XCTestCase {
         app.buttons["send again"].tap()
         XCTAssertTrue(app.staticTexts["Delivered"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["send again"].exists)
-        XCTAssertEqual(server?.requests.filter { $0.method == "POST" }.count, 3)
+        // Typed and not seen taken: his text may stand in the pane's box, and the key says what a second send is.
+        server?.setSendVerdict(rig: "initech", pane: paneA, SendResult(verdict: "not_delivered", words: "not submitted: your text is in \(paneA)'s box"))
+        say("third")
+        XCTAssertTrue(app.buttons["send anyway"].waitForExistence(timeout: 10))
+        XCTAssertTrue(element("your text is in \(paneA)'s box").exists, "the Mac's own words are gone")
+        XCTAssertFalse(app.buttons["send again"].exists)
+        XCTAssertEqual(server?.requests.filter { $0.method == "POST" }.count, 4)
     }
 
     /// Asking for older messages keeps him on the message he was on; the older

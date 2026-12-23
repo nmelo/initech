@@ -37,7 +37,7 @@ final class PlaceTests: XCTestCase {
         for (i, s) in states.enumerated() { box.set(s, box.add("text \(i)", to: one, after: "m1", at: at).id, in: one) }
         box.locked()
         XCTAssertEqual(box.texts[one]?.map(\.text), ["text 0", "text 2", "text 3"])
-        XCTAssertEqual(box.texts[one]?.map(\.state), [.notIn("not running"), .lost, .lost], "a lost answer is judged again after the unlock")
+        XCTAssertEqual(box.texts[one]?.map(\.state), [.notIn("not running"), .going, .lost], "a send on its way ends with its own answer; a lost one is judged again after the unlock")
     }
 
     /// The lock takes MainView off the screen; the place outlives it.

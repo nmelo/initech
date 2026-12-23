@@ -51,11 +51,13 @@ struct MainView: View {
             // Back where he was, unless a push he tapped says where to go.
             if inbox.tapped == nil, let kept = place.pane { home.open(kept) }
             await home.reload()
+            // Locked meanwhile: this view is gone, and with it the right to a feed or to a tapped push.
+            guard !Task.isCancelled else { return }
             home.startFeed()
             opened = true
             if let route = inbox.tapped {
                 await open(route)
-            } else if let kept = home.selection, home.rigsLoaded, home.problem == nil, !home.hasPane(kept) {
+            } else if let kept = home.selection, home.rigsLoaded, home.problem == nil, !home.mayRun(kept) {
                 // Its half-typed message stays in place, for when the pane is back.
                 home.selection = nil
                 inbox.notice = Place.notRunning(kept)
@@ -87,7 +89,7 @@ extension MainView {
     func open(_ route: PushRoute) async {
         inbox.tapped = nil
         if case .pane(let ref) = route, !home.hasPane(ref) { await home.reload() }
-        let notice = place.go(to: route, running: home.hasPane, stacked: stacked)
+        let notice = place.go(to: route, running: home.mayRun, stacked: stacked)
         home.selection = place.pane
         inbox.notice = notice
     }

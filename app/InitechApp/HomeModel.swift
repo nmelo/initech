@@ -21,7 +21,7 @@ struct PaneRow: Identifiable, Equatable, Sendable {
     var strip: [String] = []
     /// draft is the text left unsent in the pane's input box, whole, when the service sends it.
     var draft: String?
-    /// gone is true when the rig is not running or no longer has this pane.
+    /// gone is true when the rig is not running or no longer has this pane; a rig that could not be read says neither.
     var gone: Bool
 
     var id: PaneRef { ref }
@@ -96,7 +96,7 @@ final class HomeModel: ObservableObject {
         pins.sorted { $0.order < $1.order }.map { pin in
             let ref = PaneRef(rig: pin.rig, pane: pin.pane)
             guard let a = agent(ref) else {
-                return PaneRow(ref: ref, name: pin.name, gone: true)
+                return PaneRow(ref: ref, name: pin.name, gone: !unread(ref.rig))
             }
             return row(ref, name: pin.name, a)
         }
@@ -130,6 +130,10 @@ final class HomeModel: ObservableObject {
     /// unread says the service could not read this rig at its last try.
     func unread(_ rig: String) -> Bool { rigs.first { $0.rig == rig }?.unread ?? false }
 
+    /// mayRun is false only when a read said the pane is not there. A rig that
+    /// could not be read, or a status that never came, says nothing of its panes.
+    func mayRun(_ ref: PaneRef) -> Bool { !rigsLoaded || hasPane(ref) || unread(ref.rig) }
+
     /// open shows a pane, pinned or not.
     func open(_ ref: PaneRef) { selection = ref }
 
@@ -145,7 +149,7 @@ final class HomeModel: ObservableObject {
 
     func row(for ref: PaneRef) -> PaneRow? {
         if let pin = pins.first(where: { $0.rig == ref.rig && $0.pane == ref.pane }) {
-            return rows.first { $0.ref == ref } ?? PaneRow(ref: ref, name: pin.name, gone: true)
+            return rows.first { $0.ref == ref } ?? PaneRow(ref: ref, name: pin.name, gone: !unread(ref.rig))
         }
         return agent(ref).map { row(ref, name: ref.pane, $0) }
     }

@@ -41,11 +41,22 @@ final class PaneModel: ObservableObject {
         self.now = now
         // What did not go in before a lock is still his, below what is read.
         messages = (outbox.texts[ref] ?? []).filter(\.waits).map(Self.shown)
-        outbox.changed[ref] = { [weak self] in self?.objectWillChange.send() }
+        outbox.changed[ref] = { [weak self] in self?.outboxChanged() }
     }
 
     /// sent is what is known of a message he sent from here, nil for any other entry.
     func sent(_ id: String) -> SentText? { outbox.texts[ref]?.first { $0.id == id } }
+
+    /// outboxChanged draws again, without the rows of messages the outbox no
+    /// longer holds: another model of this pane, whose send outlived it behind a
+    /// lock or a way back, may have seen the entry first and taken them out.
+    private func outboxChanged() {
+        objectWillChange.send()
+        let held = Set((outbox.texts[ref] ?? []).map(\.id))
+        if messages.contains(where: { $0.id.hasPrefix("local-") && !held.contains($0.id) }) {
+            messages.removeAll { $0.id.hasPrefix("local-") && !held.contains($0.id) }
+        }
+    }
 
     private static func shown(_ t: SentText) -> Message {
         Message(id: t.id, at: nil, kind: .nelson, text: t.text, footer: nil, tool: nil)
@@ -71,9 +82,9 @@ final class PaneModel: ObservableObject {
     /// Only a conversation that no longer holds it replaces it.
     func load() async { await load(afterReset: false) }
 
-    /// load(afterReset:) is load; after a feed reset with no overlap, what is
-    /// held is stale, so only what he sent and the transcript has not shown
-    /// yet stays after the page.
+    /// load(afterReset:) is load; with no overlap after a feed reset, or once a
+    /// page was read, what is held is stale, so only what he sent and the
+    /// transcript has not shown yet stays after the page.
     private func load(afterReset: Bool) async {
         if !loaded && firstReadSince == nil { firstReadSince = Date() }
         defer { firstReadSince = nil }
@@ -93,7 +104,11 @@ final class PaneModel: ObservableObject {
                 // is held is taken from there on, its older entries come with paging back.
                 messages = Array(messages[..<i]) + page.messages[j...] + messages[i...].filter { !onPage.contains($0.id) }
             } else {
-                let kept = afterReset ? messages.filter { $0.id.hasPrefix("local-") } : messages
+                // Nothing in common with a page that holds something: it is another
+                // conversation, and what was held of the old one goes. Before the first
+                // page, what is held came from the feed and is newer than the page.
+                let replaced = afterReset || loaded && !page.messages.isEmpty
+                let kept = replaced ? messages.filter { $0.id.hasPrefix("local-") } : messages
                 messages = page.messages + kept.filter { !onPage.contains($0.id) }
                 before = page.before
                 startReached = page.startReached
@@ -246,7 +261,7 @@ final class PaneModel: ObservableObject {
         let verdict = verdicts.removeValue(forKey: text.id)
         switch text.state {
         case .answered: verdicts[m.id] = verdict
-        case .lost, .unknown: verdicts[m.id] = SendResult(verdict: "delivered", words: "")
+        case .lost, .unknown, .unsure: verdicts[m.id] = SendResult(verdict: "delivered", words: "")
         case .going, .notIn: break
         }
         carried[text.id] = m.id

@@ -340,7 +340,7 @@ extension PaneView {
             Spacer(minLength: 10)
             if let pct = row?.contextPercent {
                 // At large text the blocks give their room to the name; the number stays.
-                if size < .xLarge { ContextBarView(percent: pct) }
+                if size < .xxxLarge { ContextBarView(percent: pct) }
                 Text("\(pct)%").font(Theme.mono(.caption)).foregroundStyle(Theme.soft)
                     .frame(minWidth: 36, alignment: .trailing)
             }
@@ -381,7 +381,7 @@ struct MessageView: View {
                 .font(Theme.mono(.callout, .semibold))
                 if let verdict { VerdictLabel(result: verdict).padding(.leading, 18) }
                 if let sent, let words = sent.words {
-                    let failed = sent.again == .sendAgain
+                    let failed = sent.refused
                     Label(words, systemImage: failed ? "exclamationmark.triangle" : "questionmark.circle")
                         .font(Theme.mono(.caption)).foregroundStyle(failed ? Theme.red : Theme.orange)
                         .padding(.leading, 18)

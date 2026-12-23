@@ -131,8 +131,10 @@ final class WalkTests: XCTestCase {
             app.buttons["Send"].tap()
             pause(2)
         }
-        server.setSendVerdict(rig: "rig-a", pane: "super", SendResult(verdict: "not_delivered", words: "not delivered to super: a dialog is open"))
+        server.setSendVerdict(rig: "rig-a", pane: "super", SendResult(verdict: "refused", words: "super is not running"))
         say("move it to bay three")
+        server.setSendVerdict(rig: "rig-a", pane: "super", SendResult(verdict: "not_delivered", words: "not submitted: your text is in super's box"))
+        say("yes")
         try stop("send-failed")
         server.offline = true
         say("and label it")

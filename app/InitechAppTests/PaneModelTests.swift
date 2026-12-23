@@ -57,7 +57,7 @@ final class PaneModelTests: XCTestCase {
         await pane.send("third")
         XCTAssertEqual(pane.messages.map(\.text), ["first", "second", "third"])
         XCTAssertEqual(pane.messages.map { pane.verdicts[$0.id]?.outcome }, [.delivered, .held, nil])
-        XCTAssertEqual(pane.sent(pane.messages[2].id)?.state, .notIn("eng1 is not running"))
+        XCTAssertEqual(pane.sent(pane.messages[2].id)?.state, .unsure("eng1 is not running"))
     }
 
     func testSend_WhenTheMacDoesNotAnswer_DoesNotSayItWasNotDelivered() async {

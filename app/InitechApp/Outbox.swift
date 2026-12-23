@@ -39,11 +39,12 @@ final class Outbox {
         changed[ref]?()
     }
 
-    /// locked keeps only what is still his own unsent text. An answer that was
-    /// on its way is judged again from a fresh read of the conversation.
+    /// locked keeps only what is still his own unsent text. What is not known is
+    /// judged again from a fresh read of the conversation; a send still on its
+    /// way ends with its own answer and stays as it is.
     func locked() {
         for ref in texts.keys {
-            texts[ref] = texts[ref]?.filter(\.waits).map { var t = $0; if t.state == .going || t.state == .unknown { t.state = .lost }; return t }
+            texts[ref] = texts[ref]?.filter(\.waits).map { var t = $0; if t.state == .unknown { t.state = .lost }; return t }
         }
     }
 

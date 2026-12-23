@@ -19,10 +19,48 @@ final class SendTests: XCTestCase {
         return pane
     }
 
+    /// Two models of one pane share the outbox: the one behind the lock, or left
+    /// by going back, whose send is still on its way, and the one on screen.
+    /// Whichever sees the entry first, his message shows once.
+    func testASendOnItsWay_ShowsOnce_AfterALockOrAReopen() async {
+        for locks in [true, false] { for oldFirst in [true, false] {
+            let what = "\(locks ? "lock" : "reopen"), \(oldFirst ? "old" : "new") model first"
+            let mac = StubMac(), box = Outbox()
+            mac.pages = page([entry("m1", .agent, "hi")])
+            let gate = AsyncStream<Void>.makeStream()
+            mac.answer = { for await _ in gate.stream { break }; return SendResult(verdict: "delivered", words: "") }
+            let old = await opened(mac, box)
+            let sending = Task { await old.send("carry on") }
+            for _ in 0..<2000 where mac.sentTexts.isEmpty { await Task.yield() }
+            if locks { box.locked() }
+            let new = await opened(mac, box)
+            XCTAssertEqual(new.messages.map(\.text), ["hi", "carry on"], what)
+            XCTAssertNil(new.sent(new.messages[1].id)?.again, "\(what): offered to send again while the first is on its way")
+            let came = FeedEvent.transcript(rig: "rig-a", pane: "eng1", message: entry("m2", .nelson, "carry on"))
+            for m in oldFirst ? [old, new] : [new, old] { m.apply(came) }
+            XCTAssertEqual(new.messages.map(\.id), ["m1", "m2"], "\(what): it shows twice")
+            gate.continuation.yield()
+            await sending.value
+            XCTAssertEqual(new.messages.map(\.id), ["m1", "m2"], what)
+            XCTAssertEqual(mac.sentTexts.count, 1, what)
+        } }
+    }
+
+    /// The conversation was replaced while the feed was down: what was held is of the old one.
+    func testAConversationReplacedMeanwhile_LeavesNothingOfTheOldOne() async {
+        let mac = StubMac()
+        mac.pages = page([entry("o1", .agent, "old"), entry("o2", .agent, "older talk")])
+        let pane = await opened(mac)
+        mac.pages = page([entry("n1", .agent, "new")])
+        mac.answer = { [gone] in throw gone }
+        await pane.send("yes")
+        XCTAssertEqual(pane.messages.map(\.text), ["new", "yes"], "the old conversation stands under the new one")
+    }
+
     func testAMessageThatDidNotGoIn_CanBeSentAgain_OrRemoved() async throws {
         let mac = StubMac()
         mac.pages = page([entry("m1", .agent, "hi")])
-        mac.answer = { SendResult(verdict: "not_delivered", words: "eng1 is not running") }
+        mac.answer = { SendResult(verdict: "refused", words: "eng1 is not running") }
         let pane = await opened(mac)
         await pane.send("move it")
         let first = try XCTUnwrap(pane.messages.last)
@@ -37,7 +75,7 @@ final class SendTests: XCTestCase {
         await pane.sendAgain(first.id) // a second tap on the same key
         XCTAssertEqual(mac.sentTexts.count, 2, "one tap too many sent it twice")
 
-        mac.answer = { SendResult(verdict: "not_delivered", words: "eng1 is not running") }
+        mac.answer = { SendResult(verdict: "refused", words: "eng1 is not running") }
         await pane.send("and this")
         pane.remove(try XCTUnwrap(pane.messages.last).id)
         XCTAssertEqual(pane.messages.map(\.text), ["hi", "move it"])

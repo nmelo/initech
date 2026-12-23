@@ -9,8 +9,11 @@ public struct SentText: Equatable, Sendable, Identifiable {
         case going
         /// answered: the Mac has it, with its verdict (delivered, held, not confirmed).
         case answered(SendResult)
-        /// notIn: the Mac said it did not go in, and why.
+        /// notIn: the Mac turned it away before anything was typed, and why.
         case notIn(String)
+        /// unsure: the Mac typed it and did not see it taken, in its own words:
+        /// the text may still stand in the pane's box.
+        case unsure(String)
         /// lost: no answer came, so it may have arrived; the conversation has not been read since.
         case lost
         /// unknown: no answer came, and the conversation read since does not carry it.
@@ -33,7 +36,9 @@ public struct SentText: Equatable, Sendable, Identifiable {
 
     /// judged is the state an answer gives.
     public static func judged(_ r: SendResult) -> State {
-        r.outcome == .notDelivered ? .notIn(r.words.isEmpty ? "not delivered" : r.words) : .answered(r)
+        guard r.outcome == .notDelivered else { return .answered(r) }
+        let words = r.words.isEmpty ? "not delivered" : r.words
+        return r.verdict == "refused" ? .notIn(words) : .unsure(words)
     }
 
     /// judged is the state a failed send gives. Only a Mac that said so, or a
@@ -70,13 +75,14 @@ public struct SentText: Equatable, Sendable, Identifiable {
         return page.first { (!waits || Self.time($0) != nil) && isCarried(by: $0) }
     }
 
-    /// Again is what he may do with it: send again only where it surely did not
-    /// go in; where that is not known, a second send could arrive twice and the button says so.
+    /// Again is what he may do with it: send again only where nothing was typed;
+    /// everywhere else a second send could arrive twice, and the button says so.
     public enum Again: String, Sendable { case sendAgain = "send again", sendAnyway = "send anyway" }
 
     public var again: Again? {
         switch state {
         case .notIn: .sendAgain
+        case .unsure: .sendAnyway
         case .unknown: .sendAnyway
         case .going, .answered, .lost: nil
         }
@@ -86,9 +92,17 @@ public struct SentText: Equatable, Sendable, Identifiable {
     public var words: String? {
         switch state {
         case .going, .answered: nil
-        case .notIn(let why): why
+        case .notIn(let why), .unsure(let why): why
         case .lost: "No answer from the Mac yet."
         case .unknown: "It is not known if this arrived. Look at the pane first."
+        }
+    }
+
+    /// refused says the Mac answered that it is not in: shown as a failure, not as a question.
+    public var refused: Bool {
+        switch state {
+        case .notIn, .unsure: true
+        case .going, .answered, .lost, .unknown: false
         }
     }
 
@@ -97,47 +111,51 @@ public struct SentText: Equatable, Sendable, Identifiable {
 }
 
 /// SentLine keeps the message line empty after Send. The keyboard and dictation
-/// write into the line on their own: a pending correction just after it was
-/// emptied, a dictated text once more when the dictation ends. Then the text he
-/// sent is back. That text is taken out again; what he types or says next stays.
+/// write into the line on their own, and the text he just sent is back. Only
+/// that text is ever taken out: come back whole, or corrected in the moment of
+/// Send. His next text always wins, however much it looks like the one before:
+/// a leftover word is a glitch, a lost one is his.
 public struct SentLine: Equatable, Sendable {
-    private var sent: [String]?
-    /// emptied says the line has been seen empty since Send.
-    private var emptied = false
+    private var sent: String?
+    /// moment is Send itself: the line has not changed since, so what is written now is no hand's.
+    private var moment = false
 
     public init() {}
 
-    public mutating func sending(_ text: String) { (sent, emptied) = (Self.words(text), false) }
+    public mutating func sending(_ text: String) { (sent, moment) = (Self.plain(text), true) }
     /// settled ends the watch: from here on the same words are his.
     public mutating func settled() { sent = nil }
 
     /// left is what the line should hold after it changed from old to new, nil
-    /// when new is his and stays. A person types a character at a time; the
-    /// sent text comes back whole, in one change.
+    /// when new is his and stays.
     public mutating func left(in new: String, from old: String) -> String? {
-        if new.isEmpty { emptied = true }
+        let first = moment
+        moment = false
         guard let sent, !sent.isEmpty, !new.isEmpty else { return nil }
-        guard new.count >= old.count + 2 || !emptied else { return nil }
-        let now = Self.words(new)
-        if now == sent { return "" }
-        // The whole text again and more of it: he sent while still speaking. The rest is his.
-        if now.starts(with: sent) {
-            return new.split(whereSeparator: \.isWhitespace).filter { !Self.words(String($0)).isEmpty }
-                .dropFirst(sent.count).joined(separator: " ")
-        }
-        // The last word corrected.
-        if now.count == sent.count, now.dropLast() == sent.dropLast(), Self.near(now[now.count - 1], sent[sent.count - 1]) { return "" }
-        return nil
+        // He types a character at a time; the sent text comes back in one change.
+        guard first || new.count >= old.count + 2 else { return nil }
+        let now = Self.plain(new)
+        return now == sent || first && Self.corrected(now, from: sent) ? "" : nil
     }
 
-    /// words is the text as it is compared: no case, no punctuation.
-    private static func words(_ text: String) -> [String] {
-        text.lowercased().split(whereSeparator: \.isWhitespace)
-            .map { String($0.unicodeScalars.filter(CharacterSet.alphanumerics.contains)) }.filter { !$0.isEmpty }
+    /// plain is the text without what dictation adds as it ends: a capital at the start, a full stop, a space.
+    private static func plain(_ text: String) -> String {
+        var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.hasSuffix(".") { t.removeLast() }
+        return t.prefix(1).lowercased() + t.dropFirst()
     }
 
-    /// near says b can be a's correction: the same letters but for two.
-    private static func near(_ a: String, _ b: String) -> Bool {
-        abs(a.count - b.count) <= 2 && a.first == b.first && Array(a).difference(from: Array(b)).count <= 4
+    /// corrected says a is b with its last word put right by the keyboard: the
+    /// same letters in another order, or one letter more, less or other. A
+    /// number is never a correction.
+    private static func corrected(_ a: String, from b: String) -> Bool {
+        let (new, old) = (a.split(separator: " "), b.split(separator: " "))
+        guard new.count == old.count, new.dropLast() == old.dropLast(), let x = new.last?.lowercased(), let y = old.last?.lowercased(),
+              !(x + y).contains(where: \.isNumber) else { return false }
+        if x.sorted() == y.sorted() { return true }
+        let (long, short) = x.count >= y.count ? (Array(x), Array(y)) : (Array(y), Array(x))
+        guard long.count - short.count <= 1 else { return false }
+        let same = zip(long, short).prefix { $0 == $1 }.count
+        return long.dropFirst(same + 1).elementsEqual(short.dropFirst(long.count == short.count ? same + 1 : same))
     }
 }

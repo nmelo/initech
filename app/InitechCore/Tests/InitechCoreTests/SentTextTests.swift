@@ -10,10 +10,22 @@ final class SentTextTests: XCTestCase {
         SentText(id: "local-1", text: "yes", at: now, after: after, state: state)
     }
 
-    func testOnlyAMacThatSaidSo_MeansItDidNotGoIn() {
-        XCTAssertEqual(SentText.judged(SendResult(verdict: "not_delivered", words: "eng1 is not running")), .notIn("eng1 is not running"))
-        XCTAssertEqual(SentText.judged(ServiceError.status(404, "no running rig rig-z")), .notIn("no running rig rig-z"))
-        XCTAssertEqual(SentText.judged(ServiceError.unauthorized), .notIn("not delivered: it refused this device's token"))
+    /// "not delivered" on the Mac is "still in the box, or never written": the
+    /// text may stand there, so a second send could put it in twice. Only a
+    /// request turned away before anything was typed surely did not go in.
+    func testOnlyARefusalMeansNothingWasTyped() {
+        for words in ["not submitted: your text is in eng1's box",
+                      "not submitted: too short to prove it is ours; your text is in eng1's box, peek eng1",
+                      "Enter not taken twice; the text is still in the composer"] {
+            let t = sent(SentText.judged(SendResult(verdict: "not_delivered", words: words)))
+            XCTAssertEqual(t.words, words, "the Mac's own words are gone")
+            XCTAssertEqual(t.again, .sendAnyway, words)
+            XCTAssertTrue(t.waits)
+        }
+        XCTAssertEqual(sent(SentText.judged(SendResult(verdict: "refused", words: "no such pane"))).again, .sendAgain)
+        XCTAssertEqual(sent(SentText.judged(ServiceError.status(404, "no running rig rig-z"))).again, .sendAgain)
+        XCTAssertEqual(sent(SentText.judged(ServiceError.status(404, "no running rig rig-z"))).words, "no running rig rig-z")
+        XCTAssertEqual(sent(SentText.judged(ServiceError.unauthorized)).again, .sendAgain)
         for lost: Error in [ServiceError.unreachable("it did not answer in time"), ServiceError.status(502, nil), CancellationError(),
                             DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: ""))] {
             XCTAssertEqual(SentText.judged(lost), .lost, "\(lost)")
@@ -51,46 +63,58 @@ final class SentTextTests: XCTestCase {
     }
 
     func testOnlyWhatIsStillHisOwnText_IsKept() {
-        for s: SentText.State in [.going, .notIn("x"), .lost, .unknown] { XCTAssertTrue(sent(s).waits) }
+        for s: SentText.State in [.going, .notIn("x"), .unsure("x"), .lost, .unknown] { XCTAssertTrue(sent(s).waits) }
         XCTAssertFalse(sent(.answered(SendResult(verdict: "delivered", words: ""))).waits)
     }
 
     // MARK: the line after Send
 
-    private func line(_ sent: String) -> SentLine { var l = SentLine(); l.sending(sent); return l }
+    /// after is a line that was sent from and has been seen empty since.
+    private func after(_ sent: String) -> SentLine {
+        var l = SentLine()
+        l.sending(sent)
+        _ = l.left(in: "", from: sent)
+        return l
+    }
 
-    func testTheTextTheKeyboardOrDictationPutsBack_IsTakenOut() {
-        for (sent, back) in [("move it to teh", "move it to teh"), ("move it to teh", "move it to the"), ("move it to teh", "Move it to the. "),
-                             ("teh", "the"), ("and label it", "And label it.")] {
-            var l = line(sent)
-            _ = l.left(in: "", from: sent)
+    func testTheSentTextComeBackWhole_IsTakenOut() {
+        for (sent, back) in [("move it to bay", "move it to bay"), ("move it to bay", "Move it to bay. "), ("and label it", "And label it.")] {
+            var l = after(sent)
             XCTAssertEqual(l.left(in: back, from: ""), "", back)
         }
-        // The correction lands before the line was drawn empty: from the sent text to its correction.
-        var l = line("move it to teh")
-        XCTAssertEqual(l.left(in: "move it to the", from: "move it to teh"), "")
     }
 
-    func testWhatHeSaysAfterSend_IsKeptWithoutTheSentText() {
-        var l = line("move it")
-        _ = l.left(in: "", from: "move it")
-        XCTAssertEqual(l.left(in: "Move it to bay three", from: ""), "to bay three")
+    /// The keyboard's correction written in the moment of Send, before the line was ever empty: no hand is that quick.
+    func testACorrectionInTheMomentOfSend_IsTakenOut() {
+        for (sent, back) in [("move it to teh", "move it to the"), ("adn", "and"), ("look at tomorow", "look at tomorrow")] {
+            var l = SentLine()
+            l.sending(sent)
+            XCTAssertEqual(l.left(in: back, from: sent), "", back)
+        }
+        var l = SentLine()
+        l.sending("restart eng4")
+        XCTAssertNil(l.left(in: "restart eng5", from: "restart eng4"), "a number is never a correction")
     }
 
-    func testWhatHeTypesNext_Stays() {
+    /// His next text wins, always: spoken, pasted or a suggested word, however
+    /// much it looks like the one before. A leftover word is a glitch; a lost one is his.
+    func testHisNextText_IsNeverCutOrErased() {
+        for (sent, next) in [("restart eng4", "restart eng5"), ("open 12", "open 13"), ("no", "no wait stop"), ("yes", "yes and restart eng4"),
+                             ("1.5", "15"), ("ready", "ready?"), ("stop it now", "stop it not"), ("open file", "open files"), ("go on", "go no"),
+                             ("restart the eng4 pane", "restart the eng4 pane\nand then eng5"), ("teh", "the"), ("yes", "yep do it")] {
+            var l = after(sent)
+            XCTAssertNil(l.left(in: next, from: ""), "sent \"\(sent)\", then \"\(next)\"")
+        }
         for sent in ["move it to teh", "yes", "no", "no and", "go on"] {
-            var old = "", l = line(sent)
-            _ = l.left(in: "", from: sent)
+            var old = "", l = after(sent)
             for c in "no, and one more thing for bay two" {
                 let new = old + String(c)
                 XCTAssertNil(l.left(in: new, from: old), "\(sent) then \(new)")
                 old = new
             }
         }
-        var l = line("yes")
-        XCTAssertNil(l.left(in: "yep do it", from: ""), "pasted or spoken, another text")
-        l.sending("move it to teh")
+        var l = after("move it to bay")
         l.settled()
-        XCTAssertNil(l.left(in: "move it to the", from: ""), "later, the same words are his")
+        XCTAssertNil(l.left(in: "move it to bay", from: ""), "later, the same words are his")
     }
 }

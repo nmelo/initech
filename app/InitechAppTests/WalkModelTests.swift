@@ -38,7 +38,8 @@ final class StubMac: Service, BlockersSource, ProgressSource, @unchecked Sendabl
     private(set) var sentTexts: [String] = []
     func send(rig: String, pane: String, text: String) async throws -> SendResult { sentTexts.append(text); return try await answer() }
     func key(rig: String, pane: String, key: PaneKey) async throws -> SendResult { SendResult(verdict: "delivered", words: "") }
-    func feed() -> AsyncStream<FeedEvent> { events.stream }
+    private(set) var feeds = 0
+    func feed() -> AsyncStream<FeedEvent> { feeds += 1; return events.stream }
     func blockers() async throws -> [RigBlockers] { blockerReads += 1; try up(); return waitingNow }
     func progress() async throws -> [ProgressReport] { try up(); return [] }
 }
@@ -220,6 +221,24 @@ final class WalkModelTests: XCTestCase {
     }
 
     /// The answer on its way was read before the event: it must not put the old state back.
+    /// A rig the service could not read at the first look after an unlock says
+    /// nothing about its panes: the kept one is not "no longer running".
+    func testARigThatCouldNotBeRead_DoesNotSayItsPaneStopped() async {
+        let mac = StubMac()
+        mac.rigsNow = [rig("rig-a", [], error: "initech status: context deadline exceeded"), rig("rig-b", [agent("eng1")])]
+        mac.held = [pin("eng1", 0), Pin(rig: "rig-b", pane: "eng2", name: "eng2", order: 1)]
+        let home = HomeModel(service: mac)
+        let kept = PaneRef(rig: "rig-a", pane: "eng1")
+        XCTAssertTrue(home.mayRun(kept), "nothing is known yet")
+        await home.reload()
+        XCTAssertTrue(home.mayRun(kept))
+        XCTAssertEqual(home.rows.map(\.gone), [false, true], "only the pane that was looked for and not found is not running")
+        XCTAssertEqual(home.row(for: kept)?.stateLabel, "unknown")
+        XCTAssertTrue(home.mayRun(PaneRef(rig: "rig-b", pane: "eng1")))
+        XCTAssertFalse(home.mayRun(PaneRef(rig: "rig-b", pane: "eng3")), "read, and not there")
+        XCTAssertFalse(home.mayRun(PaneRef(rig: "rig-z", pane: "eng1")), "no such rig runs")
+    }
+
     /// N5: the feed has no event for the list strip, so what the agent set while
     /// it worked is read when the open pane speaks, and once more after the
     /// service's own five seconds.
