@@ -22,6 +22,7 @@ import (
 // only when the entry says so.
 var sendMuTakers = map[string]string{
 	"Pane.drainAgentQueue":          "off-main held-mail drain goroutine",
+	"Pane.joinTyped":                "a new send: the IPC, control stream and schedule goroutines",
 	"Pane.tendBoxText":              "its own goroutine (startBoxTend), with TryLock",
 	"Pane.deliverClean":             "the send path: IPC, forward and drain goroutines",
 	"Pane.closeOffMain":             "inside the teardown goroutine",

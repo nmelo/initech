@@ -60,6 +60,10 @@ type sendOrigin struct {
 	// Receipt: a message re-sent from a queue keeps the receipt it was held
 	// with; a hold mints one only when this is empty (ini-yjcy).
 	Receipt string
+	// Verify walks from the caller's connection to its process and reports
+	// whether that is From. nil for a sender nobody can check: another
+	// machine, another window, a schedule.
+	Verify *senderCheck
 }
 
 // dndRuling is how do-not-disturb rules on one sender.

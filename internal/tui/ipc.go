@@ -419,7 +419,7 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 	// and resumePane; the normal path uses PaneView.SendText.
 	var pv PaneView
 	var concretePane *Pane
-	var queued bool
+	var queued, joined bool
 	var queueRefused string // the cap's refusal for a suspended pane (ini-pt3j)
 	var wakeVerdict SendVerdict
 	var queuedAhead int
@@ -460,7 +460,15 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 		}
 		if lp, ok := pv.(*Pane); ok && lp.suspended {
 			concretePane = lp
-			wakeVerdict = lp.queueForWake(req.Text, req.Enter, req.origin())
+			clean, _ := cleanMessage(req.Text)
+			o := req.origin()
+			if wakeVerdict, joined = lp.joinWaiting(clean, &o); joined {
+				return // its first copy already wakes the agent
+			}
+			wakeVerdict = lp.queueForWake(req.Text, req.Enter, o)
+			if req.Enter && o.From != "" {
+				lp.noteSent(clean, o.From, wakeVerdict)
+			}
 			if wakeVerdict.Outcome == DeliveryNotDelivered {
 				queueRefused = wakeVerdict.Reason
 			} else {
@@ -498,6 +506,10 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 		writeIPCResponse(conn, verdictIPCResponse(req.Target, SendVerdict{Outcome: DeliveryNotDelivered, Reason: queueRefused}, ""))
 		return
 	}
+	if joined {
+		writeIPCResponse(conn, verdictIPCResponse(req.Target, wakeVerdict, ""))
+		return
+	}
 	if queued {
 		// Trigger resume-on-message: respawn the agent and wait until it is
 		// up; the queue then drains on its own goroutine (ini-pt3j), so the
@@ -533,7 +545,15 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 	// send is HELD until it is ready (ini-krly): a receipt, the held line,
 	// exit 0, and nothing written until the startup gate opens.
 	if lp, ok := pv.(*Pane); ok && lp.startingNow(time.Now()) {
-		v := lp.holdWhileStarting(req.Text, req.Enter, req.origin())
+		clean, _ := cleanMessage(req.Text)
+		o := req.origin()
+		v, again := lp.joinWaiting(clean, &o)
+		if !again {
+			v = lp.holdWhileStarting(req.Text, req.Enter, o)
+			if req.Enter && o.From != "" {
+				lp.noteSent(clean, o.From, v)
+			}
+		}
 		writeIPCResponse(conn, verdictIPCResponse(req.Target, v, ""))
 		return
 	}
@@ -568,7 +588,7 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 	// kind answers what it can: nothing checked.
 	verdict := SendVerdict{Outcome: DeliveryUnchecked, Reason: uncheckedVerdictReason}
 	if lp, ok := pv.(*Pane); ok {
-		verdict = lp.SendTextVerdictFrom(req.Text, req.Enter, req.origin())
+		verdict = lp.SendTextVerdictFrom(req.Text, req.Enter, t.checkedOrigin(conn, req))
 	} else {
 		pv.SendText(req.Text, req.Enter)
 	}

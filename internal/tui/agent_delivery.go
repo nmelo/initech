@@ -585,14 +585,10 @@ func (p *Pane) drainAgentQueue() {
 			}
 		}
 		event := AgentEvent{Type: EventMessageSent, Pane: p.name, Detail: line, From: m.From, ToSender: line, Time: time.Now()}
-		if v.Outcome == DeliveryNotDelivered || v.Outcome == DeliveryUnconfirmed {
-			event.End = endFailed
+		if v.Outcome == DeliveryNotDelivered || v.Outcome == DeliveryUnconfirmed || len(m.WatchIDs) > 0 && v.Outcome == DeliveryUnchecked {
+			event = m.lateEvent(p.name, line, false)
 		}
-		if len(m.WatchIDs) > 0 && (v.Outcome == DeliveryUnconfirmed || v.Outcome == DeliveryUnchecked) {
-			// The notification has its own receipt. A sender report to
-			// "initech" would send an extra alert to super.
-			event.ToSender, event.End = "", notLate
-		}
+		p.noteTold(m.From, m.Receipt)
 		p.reportEvent(event)
 		if v.Outcome != DeliveryDelivered || p.QueueLen() == 0 {
 			return

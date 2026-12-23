@@ -255,7 +255,10 @@ func (p *Pane) endEmptyBoxHolds(now time.Time) int {
 		LogInfo("inject", "held message NOT DELIVERED", "pane", p.name, "reason", why,
 			"waited", now.Sub(m.Time).Round(time.Second), "has_sender", m.From != "")
 		if m.From != "" {
-			p.reportEvent(AgentEvent{Type: EventMessageSent, Pane: p.name, Detail: line, From: m.From, ToSender: line, Time: now, End: endFailed})
+			ev := m.lateEvent(p.name, line, false)
+			ev.Time = now
+			p.noteTold(m.From, m.Receipt)
+			p.reportEvent(ev)
 		}
 	}
 	return len(msgs)

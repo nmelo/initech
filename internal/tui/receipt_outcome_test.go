@@ -280,7 +280,12 @@ func TestReceiptAgentNotification(t *testing.T) {
 			_, id := p.enqueueReceipt(m, sendAgainWhenTurnEnds)
 			p.drainAgentQueue()
 			synctest.Wait()
-			if got := p.book().state(p.name, id); got.State != ReceiptUnconfirmed || got.Why == "" {
+			// Never seen in the box: it is looked for until the wait is over.
+			for range int(emptyBoxHoldBound/time.Second) + 60 {
+				time.Sleep(time.Second)
+				p.tendBoxText()
+			}
+			if got := p.book().state(p.name, id); got.State != ReceiptDropped || got.Why == "" {
 				t.Fatalf("no echo, receipt %+v", got)
 			}
 			for len(events) > 0 {
@@ -291,7 +296,7 @@ func TestReceiptAgentNotification(t *testing.T) {
 				t.Errorf("notification alarmed super: %q", lines.all())
 			}
 		}
-		if got := lines.all(); len(got) != 1 || !strings.HasPrefix(got[0], "super|") || !strings.Contains(got[0], "may or may not have arrived") {
+		if got := lines.all(); len(got) != 1 || !strings.HasPrefix(got[0], "super|") || !strings.Contains(got[0], "never showed in eng2's box") {
 			t.Errorf("only the ordinary sender should hear: %q", got)
 		}
 	})

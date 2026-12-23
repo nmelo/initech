@@ -178,6 +178,11 @@ func (p *Pane) keepBoxText(b *boxText) SendVerdict {
 	p.boxText = b
 	p.boxStands.Store(true)
 	p.noteReceipt(b.msg, ReceiptHeld)
+	return p.heldBoxVerdict(b)
+}
+
+// heldBoxVerdict is what a sender hears while initech goes on with his text.
+func (p *Pane) heldBoxVerdict(b *boxText) SendVerdict {
 	if b.seen {
 		return SendVerdict{Outcome: DeliveryHeld, Receipt: b.msg.Receipt, Reason: fmt.Sprintf("held: your text is in %s's box, not submitted yet; initech submits it and tells you; do not send it again (receipt %s)", p.name, b.msg.Receipt)}
 	}
@@ -214,18 +219,13 @@ func (p *Pane) tellBoxSender(b *boxText, v SendVerdict) {
 		return
 	}
 	b.told = true
-	end, what := endFailed, v.Reason
-	switch {
-	case v.Outcome == DeliveryDelivered:
-		end = endGood
+	what := v.Reason
+	if v.Outcome == DeliveryDelivered {
 		what = "went in at " + time.Now().Format("15:04")
-	case b.msg.From == initechSender && lineAboutAnEnd.MatchString(b.msg.Text):
-		end = endQuiet
 	}
+	p.noteTold(b.msg.From, b.msg.Receipt)
 	line := fmt.Sprintf("your message to %s%s: %s", p.name, receiptLine(b.msg.Receipt), what)
-	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), AgentEvent{
-		Type: EventMessageSent, Pane: p.name, From: b.msg.From, ToSender: line, Detail: line, End: end,
-	})
+	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), b.msg.lateEvent(p.name, line, v.Outcome == DeliveryDelivered))
 }
 
 // endClosedBoxText ends the record with its pane: a stop, a restart, a
@@ -433,4 +433,21 @@ func (p *Pane) mailBehindBox() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.ContainsFunc(p.messageQueue, func(m QueuedMessage) bool { return m.behindBox })
+}
+
+// lateEvent is the event that tells m's late end in line. Every late end is
+// made here, so that who hears of it is decided once: a watch's line is told
+// by the watch itself, from its receipt, and a line that is itself about an
+// end makes no other.
+func (m QueuedMessage) lateEvent(pane, line string, good bool) AgentEvent {
+	ev := AgentEvent{Type: EventMessageSent, Pane: pane, Detail: line, From: m.From, ToSender: line, Time: time.Now(), End: endFailed}
+	switch {
+	case len(m.WatchIDs) > 0:
+		ev.ToSender, ev.End = "", notLate
+	case good:
+		ev.End = endGood
+	case m.From == initechSender && lineAboutAnEnd.MatchString(m.Text):
+		ev.End = endQuiet
+	}
+	return ev
 }

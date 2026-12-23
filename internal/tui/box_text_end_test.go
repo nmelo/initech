@@ -232,3 +232,39 @@ func TestBoxText_AKeyDuringTheSendIsAnsweredOnly(t *testing.T) {
 		}
 	})
 }
+
+// A line about an end can also wait as held mail and be given up there.
+func TestHeldMail_AGivenUpLineAboutAnEndMakesNoOther(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		s := newBoxSeat(t, "codex")
+		s.set(func() { s.box = "a person's words" })
+		s.p.SendTextVerdictFrom("[from initech] your message to eng1 (receipt R1): went in at 09:41", true, sendOrigin{From: initechSender})
+		now := time.Now()
+		s.p.mu.Lock()
+		s.p.boxWaitSince = now
+		s.p.mu.Unlock()
+		s.p.endEmptyBoxHolds(now.Add(emptyBoxHoldBound))
+		if got := s.told(); len(got) != 1 || got[0].End != endQuiet {
+			t.Fatalf("events %+v, want one that makes no line", got)
+		}
+	})
+}
+
+// The watch tells of its own line from the receipt. The box says nothing more.
+func TestBoxText_AFailedWatchLineIsLeftToTheWatch(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.ignores = 99
+		s.p.receipts = newReceiptBook()
+		s.p.mu.Lock()
+		s.p.messageQueue = []QueuedMessage{{Text: "[from initech, watch w1] FIRED: look", Enter: true, From: initechSender, Receipt: "R1", WatchIDs: []string{"w1"}, Time: time.Now()}}
+		s.p.mu.Unlock()
+		s.p.drainAgentQueue()
+		s.ticks(2 * time.Minute)
+		if got := s.told(); len(got) != 0 {
+			t.Fatalf("told beside the watch: %+v", got)
+		}
+		if r := s.p.book().state("", "R1"); r.State != ReceiptDropped {
+			t.Fatalf("the watch reads %+v from the receipt", r)
+		}
+	})
+}
