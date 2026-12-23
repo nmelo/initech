@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -54,6 +55,13 @@ type heldEntry struct {
 	// a line held before a stop is adopted, never sent twice. Optional:
 	// the file stays version 1.
 	WatchIDs []string `yaml:"watch_ids,omitempty"`
+	// Two more optional fields on an entry in state typing. An initech that
+	// does not know them types nothing and says "may or may not have arrived".
+	// WentIn is when a message went in whose sender was only told "held": the
+	// same words from him within alreadyInFor are that message.
+	WentIn *time.Time `yaml:"went_in,omitempty"`
+	// SeenUnsent: the text was seen in the agent's box and no Enter was pressed.
+	SeenUnsent bool `yaml:"seen_unsent,omitempty"`
 }
 
 type heldFileBody struct {
@@ -84,8 +92,9 @@ func heldEntryOf(pane string, m QueuedMessage, state string) heldEntry {
 }
 
 // heldSnapshot is this pane's held mail, oldest first: a message being typed
-// (the drain's in-flight one, or the resume loop's), the rest a loop has in
-// hand, then the queue.
+// (the drain's in-flight one, or the resume loop's), the text in the agent's
+// box, the rest a loop has in hand, then the queue, and last what went in and
+// nobody knows of yet.
 func (p *Pane) heldSnapshot() []heldEntry {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -96,13 +105,98 @@ func (p *Pane) heldSnapshot() []heldEntry {
 	if p.heldTyping != nil {
 		out = append(out, heldEntryOf(p.name, *p.heldTyping, heldStateTyping))
 	}
+	if e := p.heldBox; e != nil && !slices.ContainsFunc(out, func(o heldEntry) bool { return o.Receipt == e.Receipt }) {
+		out = append(out, *e)
+	}
 	for _, m := range p.heldInHand {
 		out = append(out, heldEntryOf(p.name, m, heldStateHeld))
 	}
 	for _, m := range p.messageQueue {
 		out = append(out, heldEntryOf(p.name, m, heldStateHeld))
 	}
+	in := p.wentInEntries(time.Now())
+	// A drain still names the message it has just typed. That it went in counts.
+	out = slices.DeleteFunc(out, func(o heldEntry) bool {
+		return slices.ContainsFunc(in, func(e heldEntry) bool { return e.Receipt == o.Receipt })
+	})
+	return append(out, in...)
+}
+
+// wentInEntries are the messages that went in within alreadyInFor and whose
+// senders do not know it. Only the pane the agent has now writes them.
+func (p *Pane) wentInEntries(now time.Time) []heldEntry {
+	mail := p.newest.Load()
+	if mail == nil || mail.owner.Load() != p {
+		return nil
+	}
+	mail.mu.Lock()
+	defer mail.mu.Unlock()
+	var out []heldEntry
+	for from, m := range mail.by {
+		if from == "" || from == initechSender || len(m.WatchIDs) > 0 || m.running ||
+			m.went.IsZero() || !m.told.IsZero() || now.Sub(m.went) >= alreadyInFor {
+			continue
+		}
+		e, at := heldEntryOf(p.name, waitingFrom(m, m.Arrived), heldStateTyping), m.went
+		e.WentIn = &at
+		out = append(out, e)
+	}
 	return out
+}
+
+// noteWentIn records that a message went in after its send was answered "held",
+// and keeps that for a restart.
+func (p *Pane) noteWentIn(m *Message) {
+	mail := p.mailbox()
+	mail.mu.Lock()
+	mine := m.From != "" && mail.by[m.From] == m
+	if mine {
+		m.went = time.Now()
+		mail.stale = m.went.Add(alreadyInFor)
+	}
+	mail.mu.Unlock()
+	if mine {
+		p.heldChanged()
+	}
+}
+
+// expireWentIn rewrites the file once an entry about a message that went in has
+// served its time. The maintenance tick calls it.
+func (p *Pane) expireWentIn(now time.Time) {
+	mail := p.newest.Load()
+	if mail == nil {
+		return
+	}
+	mail.mu.Lock()
+	due := !mail.stale.IsZero() && !now.Before(mail.stale)
+	if due {
+		mail.stale = time.Time{}
+	}
+	mail.mu.Unlock()
+	if due {
+		p.heldChanged()
+	}
+}
+
+// noteBoxHeld keeps the text in the box in the held file, as typing. unsent
+// says that it was seen there and no Enter was pressed. The file has to stop
+// saying that BEFORE the first Enter goes out: else a stop in between would ask
+// the sender for a second copy. The caller holds sendMu.
+func (p *Pane) noteBoxHeld(b *boxText, unsent bool) {
+	var e *heldEntry
+	if b != nil && b.kept && !b.left && b.msg.Message != nil {
+		x := heldEntryOf(p.name, b.msg, heldStateTyping)
+		x.SeenUnsent = unsent
+		e = &x
+	}
+	p.mu.Lock()
+	old := p.heldBox
+	same := old == nil && e == nil || old != nil && e != nil && old.Receipt == e.Receipt && old.SeenUnsent == e.SeenUnsent
+	p.heldBox = e
+	p.mu.Unlock()
+	if !same {
+		p.heldChanged()
+	}
 }
 
 // heldChanged tells the pane's owner its held mail changed, so the file is
@@ -312,7 +406,9 @@ func (w *heldWriter) unkept() []string {
 	byName := map[string][]heldEntry{}
 	for _, es := range w.panes {
 		for _, e := range es {
-			byName[e.Pane] = append(byName[e.Pane], e)
+			if e.WentIn == nil { // that one is not held any more
+				byName[e.Pane] = append(byName[e.Pane], e)
+			}
 		}
 	}
 	var lines []string
@@ -382,7 +478,9 @@ type heldLine struct{ to, text string }
 // Do-not-disturb does not survive a restart, so dnd mail goes back released,
 // as by dnd off; dialog mail waits for a dialog with its deadline counted from
 // now; suspended mail stays queued. An entry marked typing is never typed
-// again: its sender is told it may or may not have arrived. A pane that is
+// again: its sender is told it may or may not have arrived, or that it was not
+// submitted when it was seen in the box with no Enter, and nothing when it went
+// in. What the agent may have is remembered (joinTyped). A pane that is
 // gone, or a queue already full, is said to the sender.
 func requeueHeld(entries []heldEntry, panes func(string) *Pane, now time.Time) []heldLine {
 	var lines []heldLine
@@ -390,7 +488,26 @@ func requeueHeld(entries []heldEntry, panes func(string) *Pane, now time.Time) [
 	var order []string
 	for _, e := range entries {
 		since := e.Time.Format("15:04")
+		if e.State == heldStateTyping && e.WentIn != nil {
+			restoredReceipt(e, ReceiptTyped, "")
+			if p := panes(e.Pane); p != nil && now.Sub(*e.WentIn) < alreadyInFor && !wakesAnew(p.cfg.Command, false) {
+				p.remember(e, func(m *Message) { m.went = *e.WentIn })
+			}
+			continue
+		}
+		if e.State == heldStateTyping && e.SeenUnsent {
+			next := "send it again"
+			if p := panes(e.Pane); p != nil && p.typesClaudeStyle() {
+				next = "peek before you send it again" // the resumed session can bring it back
+			}
+			restoredReceipt(e, ReceiptDropped, "not submitted: initech restarted with the text in the box")
+			lines = append(lines, heldLine{e.From, fmt.Sprintf("the message to %s held since %s was not submitted: initech restarted while it stood in the box; %s", e.Pane, since, next)})
+			continue
+		}
 		if e.State == heldStateTyping {
+			if p := panes(e.Pane); p != nil {
+				p.remember(e, func(m *Message) { m.unknown = true })
+			}
 			// Neither held nor typed after the restart: unknown (ini-yjcy).
 			restoredReceipt(e, ReceiptUnknown, "")
 			lines = append(lines, heldLine{e.From, fmt.Sprintf("the message to %s held since %s may or may not have arrived (initech restarted while typing it)", e.Pane, since)})
@@ -406,7 +523,7 @@ func requeueHeld(entries []heldEntry, panes func(string) *Pane, now time.Time) [
 			// withdrawn and watched (ini-yjcy). held.yaml stays version 1.
 			LogInfo("held", "restored hold had no receipt; minted one", "pane", e.Pane, "kind", e.Kind)
 		}
-		m := waitingFrom(restoredMessage(e), e.Time)
+		m := waitingFrom(panes(e.Pane).remember(e, func(*Message) {}), e.Time)
 		switch e.Kind {
 		case heldKindDND:
 			m.DND, m.Released = true, now
@@ -460,6 +577,24 @@ func requeueHeld(entries []heldEntry, panes func(string) *Pane, now time.Time) [
 		}
 	}
 	return lines
+}
+
+// remember makes the message of a held entry again and enters it as its sender's
+// newest. The entries come oldest first, so the last one stays.
+func (p *Pane) remember(e heldEntry, end func(*Message)) *Message {
+	m := restoredMessage(e)
+	end(m)
+	if e.From == "" || e.From == initechSender || len(e.WatchIDs) > 0 {
+		return m
+	}
+	mail := p.mailbox()
+	mail.mu.Lock()
+	defer mail.mu.Unlock()
+	mail.by[e.From] = m
+	if !m.went.IsZero() {
+		mail.stale = m.went.Add(alreadyInFor)
+	}
+	return m
 }
 
 // restoredReceipt records the receipt of a held entry that does not go back

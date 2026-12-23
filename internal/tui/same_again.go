@@ -193,6 +193,7 @@ func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
 			break // so late it is meant
 		}
 		m.told = time.Now()
+		mail.stale = m.told // the next tick takes it out of the held file
 		return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("already submitted at %s; send it once more if you mean it twice (receipt %s)", m.went.Format("15:04"), m.Receipt)}, true
 	}
 	return SendVerdict{}, false
@@ -211,6 +212,7 @@ func (p *Pane) sendersEnter(b *boxText, o sendOrigin) SendVerdict {
 	b.enters = max(b.enters, boxEnters) // no automatic one follows
 	b.left, b.told, b.kept, b.waitSince = false, false, true, time.Now()
 	p.boxWaits.Store(true)
+	p.noteBoxHeld(b, false)
 	mail := p.mailbox()
 	mail.mu.Lock()
 	b.msg.told = time.Time{}

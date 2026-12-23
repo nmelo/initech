@@ -493,6 +493,7 @@ type Pane struct {
 	readyWaiters map[string]func()
 	sendWaited   bool // a caller waits on the verdict of the send being typed (setSendWaited)
 	heldTyping   *QueuedMessage
+	heldBox      *heldEntry  // the text in the box, as the held file has it
 	codexBoxSeen atomic.Bool // A restart creates a new pane with no observed composer.
 	// boxWaitSince is when an agent pane's input box began to read neither
 	// empty, busy, nor at a dialog; zero while it does (emptyBoxHoldBound).

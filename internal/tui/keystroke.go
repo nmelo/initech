@@ -298,6 +298,9 @@ func keystrokeLocked(p *Pane, keys []string, o keyOrigin, stillCaller func() boo
 					time.Since(p.LastOutputTime()) >= keystrokeSettle
 			}
 		}
+		if ownEnter && p.boxText != nil {
+			p.noteBoxHeld(p.boxText, false) // before the key, never after it
+		}
 		result, err := p.writeInputItemWait(&inputItem{data: []byte(keystrokeKeys[key]), current: current})
 		if err != nil {
 			return refuse(i, fmt.Sprintf("%s: %v", p.name, err))

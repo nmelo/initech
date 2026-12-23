@@ -275,4 +275,9 @@ func (p *Pane) endRemovedBoxText() {
 	if b := p.boxText; b != nil {
 		p.endBoxText(b, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: fmt.Sprintf("not submitted so far, and %s was removed: it may or may not have arrived", p.name)})
 	}
+	mail := p.mailbox()
+	mail.mu.Lock()
+	clear(mail.by)
+	mail.mu.Unlock()
+	p.heldChanged()
 }

@@ -26,7 +26,16 @@ func (t *TUI) replacePane(i int, np PaneView) {
 			nl.inheritMemory(old) // done before Start already where the mail moves
 		}
 		nl, _ := np.(*Pane)
-		go old.moveBoxText(nl)
+		if nl != nil {
+			nl.mailbox().owner.Store(nl)
+		}
+		go func() {
+			old.moveBoxText(nl)
+			old.heldChanged() // what it knew is the new pane's to write
+			if nl != nil {
+				nl.heldChanged()
+			}
+		}()
 	}
 	t.panes[i] = np
 	if lp, ok := np.(*Pane); ok {

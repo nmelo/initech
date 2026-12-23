@@ -248,6 +248,9 @@ func (p *Pane) settleReceipt(m QueuedMessage, v SendVerdict) {
 		p.dropReceipt(m, v.Reason)
 	case DeliveryDelivered, DeliverySteered, DeliveryQueued:
 		p.noteReceipt(m, ReceiptTyped)
+		if m.Message != nil {
+			p.noteWentIn(m.Message)
+		}
 		if m.startsConversation() {
 			p.forgetWentIn()
 		}

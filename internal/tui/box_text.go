@@ -180,6 +180,7 @@ func (p *Pane) enterBoxText(b *boxText, f agentFrame) enterResult {
 	if b.claude != nil {
 		press = p.pressClaudeEnter
 	}
+	p.noteBoxHeld(b, false) // before the key, never after it
 	result := press(f, b.keys)
 	if result == enterPressed || result == enterMaybe {
 		b.enters++
@@ -212,6 +213,7 @@ func (p *Pane) setBoxText(b *boxText) {
 	p.boxText = b
 	p.boxStands.Store(b != nil)
 	p.boxWaits.Store(b != nil && !b.left && !b.blind)
+	p.noteBoxHeld(b, b != nil && b.seen && b.enters == 0)
 }
 
 // heldBoxVerdict is what a sender hears while initech goes on with his text.
@@ -373,6 +375,7 @@ func (p *Pane) tendBoxTextLocked() {
 	case b.holdsExactly(p, f):
 		b.seen, b.moved, b.gone = true, false, time.Time{}
 		b.emptyReads = 0
+		p.noteBoxHeld(b, b.enters == 0)
 		if b.left || now.Sub(b.lastEnter) < boxEnterGap || r == grokReader && f.busy {
 			b.oursReads = 0
 			break
@@ -495,6 +498,7 @@ func (p *Pane) leaveBoxText(b *boxText, why string) {
 	p.tellBoxSender(b, v)
 	b.left = true
 	p.boxWaits.Store(false)
+	p.noteBoxHeld(b, false)
 	LogInfo("inject", "text left in the box", "pane", p.name, "receipt", b.msg.Receipt, "enters", b.enters, "reason", why)
 }
 

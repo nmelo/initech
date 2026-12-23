@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -71,8 +72,11 @@ func (m *Message) toldBefore(at time.Time) bool {
 // successor gets the same one (replacePane), so a wake or a restart loses
 // nothing, and a message handed over is still under its one lock.
 type newestMail struct {
-	mu sync.Mutex
-	by map[string]*Message
+	mu    sync.Mutex
+	by    map[string]*Message
+	stale time.Time // when the held file next has to drop a message that went in
+	// owner is the pane the agent has now, the one that writes them there.
+	owner atomic.Pointer[Pane]
 }
 
 // mailbox is the pane's newestMail, made at its first use.
@@ -80,7 +84,9 @@ func (p *Pane) mailbox() *newestMail {
 	if m := p.newest.Load(); m != nil {
 		return m
 	}
-	p.newest.CompareAndSwap(nil, &newestMail{by: map[string]*Message{}})
+	mail := &newestMail{by: map[string]*Message{}}
+	mail.owner.Store(p)
+	p.newest.CompareAndSwap(nil, mail)
 	return p.newest.Load()
 }
 
@@ -101,6 +107,7 @@ func (p *Pane) forgetWentIn() {
 		mail.mu.Lock()
 		if mail.by[from] == m && !m.running && (typed || !m.went.IsZero()) {
 			delete(mail.by, from)
+			mail.stale = time.Now() // the next tick takes it out of the held file
 		}
 		mail.mu.Unlock()
 	}
