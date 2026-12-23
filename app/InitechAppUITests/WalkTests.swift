@@ -1,3 +1,5 @@
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 
 /// WalkTests walks the real app through every screen under the conditions a
@@ -70,6 +72,77 @@ final class WalkTests: XCTestCase {
         try stop("pinned-empty")
     }
 
+    // MARK: films: what no still shows
+
+    /// He reads higher up in a long reply while a reply, his own line from the
+    /// Mac and the keyboard come in; then he goes down himself.
+    func testFilm_ReadingWhileThingsComeIn() throws {
+        launch()
+        element("Rig A").tap()
+        see("Say cut or move")
+        conversation.swipeDown(velocity: .slow)
+        let film = Film("film-reading")
+        film.roll(1)
+        func come(_ id: String, _ kind: String, _ text: String) {
+            server.emit("transcript", #"{"rig":"rig-a","pane":"super","message":{"id":"\#(id)","kind":"\#(kind)","text":"\#(text)"}}"#)
+        }
+        come("f1", "agent", "The brackets came. All four are in bay two.")
+        film.roll(2)
+        come("f2", "nelson", "good, close it (typed on the Mac)")
+        film.roll(2)
+        let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
+        field.tap()
+        film.roll(2)
+        if element("new below").exists { element("new below").tap() }
+        film.roll(2)
+        try film.save()
+    }
+
+    /// He reads in a pane with a half-typed message, leaves the app, and comes back.
+    func testFilm_LeavingAndComingBack() throws {
+        launch()
+        app.buttons["Rigs"].tap()
+        app.buttons["rig-a, 6 panes"].tap()
+        pause(1)
+        element("super · rig-a").tap()
+        see("Say cut or move")
+        let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
+        field.tap()
+        field.typeText("move it to bay")
+        conversation.swipeDown(velocity: .slow)
+        let film = Film("film-back")
+        film.roll(2)
+        XCUIDevice.shared.press(.home)
+        film.roll(2)
+        app.activate()
+        film.roll(4)
+        try film.save()
+    }
+
+    /// Sending: one goes in, one does not and has its two keys.
+    func testSending() throws {
+        launch()
+        element("Rig A").tap()
+        see("Say cut or move")
+        let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
+        func say(_ text: String) {
+            field.tap()
+            field.typeText(text)
+            app.buttons["Send"].tap()
+            pause(2)
+        }
+        server.setSendVerdict(rig: "rig-a", pane: "super", SendResult(verdict: "refused", words: "super is not running"))
+        say("move it to bay three")
+        server.setSendVerdict(rig: "rig-a", pane: "super", SendResult(verdict: "not_delivered", words: "not submitted: your text is in super's box"))
+        say("yes")
+        try stop("send-failed")
+        server.offline = true
+        say("and label it")
+        server.offline = false
+        pause(22) // the feed's own retry, which then reads the conversation
+        try stop("send-unknown")
+    }
+
     // MARK: Rigs
 
     func testRigs() throws {
@@ -86,7 +159,7 @@ final class WalkTests: XCTestCase {
         try stop("rigs-open")
         slide(element("eng1 · rig-a"))
         try stop("rigs-key")
-        app.buttons["rig-d, 0 panes"].tap()
+        app.buttons["rig-d, could not be read"].tap()
         pause(1)
         try stop("rigs-unread")
     }
@@ -183,6 +256,17 @@ final class WalkTests: XCTestCase {
         element("qa1").tap()
         see("unsent in its input box")
         try stop("pane-unsent")
+        back()
+        // A long text left in the box, with a list strip under it.
+        var full = WalkFixtures.status
+        for r in full.rigs.indices { for a in full.rigs[r].agents.indices where full.rigs[r].agents[a].role == "qa1" {
+            full.rigs[r].agents[a].strip = ["#1 Keep the old label printer? Recommended: no.", "#2 Order two spare brackets with the next van? Recommended: yes, they are on every site."]
+        } }
+        server.status = full
+        launch()
+        element("qa1").tap()
+        see("unsent in its input box")
+        try stop("pane-bands")
         back()
         element("the old workshop").tap()
         see("Could not read")
@@ -376,6 +460,11 @@ final class WalkTests: XCTestCase {
         element("Integration and release").tap()
         pause(2)
         try stop("large-pane")
+        // The step before, where the header still has its context blocks.
+        launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXL"])
+        element("Integration and release").tap()
+        pause(2)
+        try stop("header-xxl")
     }
 
     // MARK: light mode, and an iPad on its side
@@ -391,6 +480,34 @@ final class WalkTests: XCTestCase {
         try stop("light-lock")
         unpaired()
         try stop("light-pairing")
+    }
+
+    /// An iPad on its side with the keyboard up, in the panes a person mostly has
+    /// open: none of the bands, one of them, a short conversation and a long one.
+    func testSidewaysOrdinaryPanes() throws {
+        try XCTSkipIf(!pad, "iPad only")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        func with(_ role: String, _ change: (inout AgentStatus) -> Void) {
+            var all = WalkFixtures.status
+            for r in all.rigs.indices { for a in all.rigs[r].agents.indices where all.rigs[r].rig == "rig-a" && all.rigs[r].agents[a].role == role { change(&all.rigs[r].agents[a]) } }
+            server.status = all
+        }
+        func keys(_ row: String, _ name: String) throws {
+            launch()
+            element(row).tap()
+            pause(3)
+            let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
+            field.tap()
+            pause(2)
+            try stop(name)
+        }
+        try keys("Rig A", "side-plain-keys")                         // short, no band
+        try keys("Integration and release", "side-long-keys")        // long, no band
+        try keys("qa1", "side-unsent-keys")                          // short, the unsent band
+        with("eng2") { $0.strip = [] }
+        try keys("the release", "side-dialog-keys")                  // short, the dialog alone
+        with("super") { $0.strip = ["#1 Release 2.4.0 tonight? Two fixes, both tested. Recommended: yes.", "#2 Order the brackets? Recommended: yes."] }
+        try keys("Rig A", "side-list-keys")                          // short, the list alone
     }
 
     func testAnIPadOnItsSide() throws {
@@ -492,5 +609,39 @@ final class WalkTests: XCTestCase {
             if Date() > deadline { XCTFail("no screenshot taken of \(name) in 60 s"); return }
             Thread.sleep(forTimeInterval: 0.2)
         }
+    }
+}
+
+/// Film is a short recording made of screenshots, saved as one moving PNG
+/// where the run collects its pictures.
+final class Film {
+    private let name: String
+    private var frames: [(image: CGImage, at: Date)] = []
+
+    init(_ name: String) { self.name = name }
+
+    /// roll records for so many seconds, as fast as the simulator gives pictures.
+    func roll(_ seconds: TimeInterval) {
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            let shot = XCUIScreen.main.screenshot().image
+            let size = CGSize(width: 420, height: 420 * shot.size.height / shot.size.width)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in shot.draw(in: CGRect(origin: .zero, size: size)) }
+            if let image = small.cgImage { frames.append((image, Date())) }
+        } while Date() < end
+    }
+
+    func save() throws {
+        let dir = try XCTUnwrap(ProcessInfo.processInfo.environment["SHOT_DIR"])
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("\(name).png")
+        let out = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, frames.count, nil))
+        CGImageDestinationSetProperties(out, [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGLoopCount: 1]] as CFDictionary)
+        for (i, f) in frames.enumerated() {
+            let next = i + 1 < frames.count ? frames[i + 1].at : f.at.addingTimeInterval(1)
+            CGImageDestinationAddImage(out, f.image, [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: next.timeIntervalSince(f.at)]] as CFDictionary)
+        }
+        XCTAssertTrue(CGImageDestinationFinalize(out), "the film \(name) was not written")
     }
 }
