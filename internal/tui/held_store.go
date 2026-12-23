@@ -139,6 +139,10 @@ func (p *Pane) wentInEntries(now time.Time) []heldEntry {
 		}
 		e, at := heldEntryOf(p.name, waitingFrom(m, m.Arrived), heldStateTyping), m.went
 		e.WentIn = &at
+		m.onDisk = true
+		if mail.stale.IsZero() {
+			mail.stale = m.went.Add(alreadyInFor)
+		}
 		out = append(out, e)
 	}
 	return out
@@ -173,8 +177,12 @@ func (p *Pane) expireWentIn(now time.Time) {
 		mail.stale = time.Time{}
 	}
 	mail.mu.Unlock()
-	if due {
-		p.heldChanged()
+	switch {
+	case !due:
+	case p.safeGo != nil:
+		p.safeGo(p.heldChanged) // a write to disk may not hold up the main loop
+	default:
+		go p.heldChanged()
 	}
 }
 

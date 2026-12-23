@@ -159,8 +159,8 @@ func (p *Pane) surfaceHeldMail(msgs []QueuedMessage, why string, now time.Time) 
 // for a dialog longer than heldMessageDeadline is surfaced. Returns how many
 // messages were surfaced.
 func (p *Pane) resolveHeldMail(now time.Time) int {
-	if p.QueuedMessageCount() == 0 {
-		return 0
+	if p.QueuedMessageCount() == 0 || p.initechQuits() {
+		return 0 // at the way out the held file keeps it
 	}
 	if !p.IsAlive() && !p.IsSuspended() {
 		msgs := p.takeQueued(func(QueuedMessage) bool { return true })

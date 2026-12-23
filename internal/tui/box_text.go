@@ -272,8 +272,23 @@ func (p *Pane) tellBoxSender(b *boxText, v SendVerdict) {
 // suspend, a clear. Nobody looks at that pane again. A Claude text goes on: its
 // successor may show it again (moveBoxText). The caller holds sendMu.
 func (p *Pane) endClosedBoxText() {
+	if p.initechQuits() {
+		return // nobody hears a line now: the held file is the last word
+	}
 	if b := p.boxText; b != nil && b.claude == nil {
 		p.endBoxText(b, boxClosedVerdict(p, b))
+	}
+}
+
+// initechQuits reports that initech itself is on its way out, and with it every
+// pane. No record ends then: the held file keeps the text, and the next start
+// tells its sender (requeueHeld).
+func (p *Pane) initechQuits() bool {
+	select {
+	case <-p.eventQuit:
+		return true
+	default:
+		return false // also a pane with no owner to quit
 	}
 }
 
@@ -314,7 +329,7 @@ func (p *Pane) tendBoxText() {
 // presses at most one Enter and never waits for its effect.
 func (p *Pane) tendBoxTextLocked() {
 	b := p.boxText
-	if b == nil {
+	if b == nil || p.initechQuits() {
 		return
 	}
 	now := time.Now()

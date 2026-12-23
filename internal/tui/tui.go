@@ -1593,32 +1593,7 @@ func Run(cfg Config) error {
 
 	// Now that panes exist, compute the full render plan.
 	t.applyLayout()
-	defer func() {
-		// Close all panes with a hard deadline. RemotePane.Close has its own
-		// 2s timeout per pane, but we cap the entire cleanup to 3s in case
-		// many panes are stuck on dead yamux sessions simultaneously.
-		done := make(chan struct{})
-		go func() {
-			// PARALLEL closes (ini-ap3i): with the busy-only SIGTERM grace in
-			// Pane.Close, serial closes would pay one grace PER busy agent;
-			// parallel closes pay max one grace total.
-			var cwg sync.WaitGroup
-			for _, p := range t.panes {
-				cwg.Add(1)
-				go func(pv PaneView) {
-					defer cwg.Done()
-					pv.Close()
-				}(p)
-			}
-			cwg.Wait()
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-time.After(4 * time.Second):
-			LogWarn("tui", "pane cleanup timed out after 4s, forcing exit")
-		}
-	}()
+	defer t.closePanes()
 
 	// Guard the hallway, not the doors: whatever path exits the event loop
 	// (IPC quit, keyboard :quit, eviction, a future return, a panic), quitCh
@@ -1892,6 +1867,34 @@ func (t *TUI) deliverForwardedSend(target, text string, enter bool, o sendOrigin
 	}
 	pv.SendText(text, enter)
 	return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: relayedVerdictReason}, nil
+}
+
+// closePanes ends every agent at the way out, after requestQuit.
+func (t *TUI) closePanes() {
+	// Close all panes with a hard deadline. RemotePane.Close has its own
+	// 2s timeout per pane, but we cap the entire cleanup to 3s in case
+	// many panes are stuck on dead yamux sessions simultaneously.
+	done := make(chan struct{})
+	go func() {
+		// PARALLEL closes (ini-ap3i): with the busy-only SIGTERM grace in
+		// Pane.Close, serial closes would pay one grace PER busy agent;
+		// parallel closes pay max one grace total.
+		var cwg sync.WaitGroup
+		for _, p := range t.panes {
+			cwg.Add(1)
+			go func(pv PaneView) {
+				defer cwg.Done()
+				pv.Close()
+			}(p)
+		}
+		cwg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(4 * time.Second):
+		LogWarn("tui", "pane cleanup timed out after 4s, forcing exit")
+	}
 }
 
 // requestQuit closes quitCh exactly once, from any goroutine.

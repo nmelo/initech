@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -25,6 +26,12 @@ func (s *boxSeat) onDisk(t *testing.T) func() []heldEntry {
 		}
 		return entries
 	}
+}
+
+// expire is the maintenance tick, and its write beside it.
+func (s *boxSeat) expire() {
+	s.p.expireWentIn(time.Now())
+	synctest.Wait()
 }
 
 // The file follows the text: not seen, seen with no Enter, an Enter out, gone.
@@ -55,12 +62,12 @@ func TestHeldFile_FollowsTheTextInTheBox(t *testing.T) {
 		if e := disk(); atEnter != 1 || len(e) != 1 || e[0].WentIn == nil || e[0].State != heldStateTyping || e[0].Receipt != id {
 			t.Fatalf("gone in after %d Enters: %+v", atEnter, e)
 		}
-		s.p.expireWentIn(time.Now())
+		s.expire()
 		if len(disk()) != 1 {
 			t.Fatal("dropped before its ten minutes were over")
 		}
 		time.Sleep(alreadyInFor)
-		s.p.expireWentIn(time.Now())
+		s.expire()
 		if e := disk(); len(e) != 0 {
 			t.Fatalf("after ten minutes: %+v", e)
 		}
@@ -82,8 +89,8 @@ func TestHeldFile_AnAnsweredSendIsNotKept(t *testing.T) {
 // Told "already submitted", or the agent removed: the entry goes at once.
 func TestHeldFile_AToldOrRemovedMessageLeavesIt(t *testing.T) {
 	for name, end := range map[string]func(s *boxSeat){
-		"told":    func(s *boxSeat) { s.resend(boxNote, "eng1", true, false); s.p.expireWentIn(time.Now()) },
-		"cleared": func(s *boxSeat) { s.p.forgetWentIn(); s.p.expireWentIn(time.Now()) },
+		"told":    func(s *boxSeat) { s.resend(boxNote, "eng1", true, false); s.expire() },
+		"cleared": func(s *boxSeat) { s.p.forgetWentIn(); s.expire() },
 		"removed": func(s *boxSeat) { s.p.endRemovedBoxText() },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -216,6 +223,83 @@ func TestHeldFile_AnOlderInitechTypesNothingOfIt(t *testing.T) {
 		}
 		if !strings.Contains(string(mustRead(t, path)), "went_in:") {
 			t.Fatal("the text never went in: the last state was not covered")
+		}
+	})
+}
+
+// An orderly quit closes every pane, and nobody hears a line any more. The file
+// keeps the text, and the next start tells its sender.
+func TestHeldFile_AnOrderlyQuitKeepsTheText(t *testing.T) {
+	for name, quit := range map[string]func(s *boxSeat) func(){
+		"the window": func(s *boxSeat) func() {
+			app := newTestTUI(s.p)
+			s.p.eventQuit = app.quitCh
+			return func() { app.requestQuit(); app.closePanes() }
+		},
+		"the daemon": func(s *boxSeat) func() {
+			d := &Daemon{panes: []*Pane{s.p}, reportQ: make(chan AgentEvent, 8)}
+			d.adoptReports(s.p)
+			return d.closePanes
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+				disk, leave := s.onDisk(t), quit(s)
+				s.late = 3 * time.Second
+				id := receiptOf(s.send(boxNote).Reason)
+				time.Sleep(3 * time.Second)
+				s.p.tendBoxText() // seen, no Enter
+				leave()
+				s.p.tendBoxText() // a look at that very moment ends nothing
+				e := disk()
+				if len(e) != 1 || e[0].Receipt != id || !e[0].SeenUnsent {
+					t.Fatalf("after the quit the file has %+v", e)
+				}
+				n := newBoxSeat(t, s.family)
+				lines := requeueHeld(e, func(string) *Pane { return n.p }, time.Now())
+				if len(lines) != 1 || lines[0].to != "owner" || !strings.Contains(lines[0].text, "was not submitted") {
+					t.Fatalf("the next start says %+v", lines)
+				}
+			})
+		})
+	}
+}
+
+// The twin: one agent is stopped and initech goes on. Its sender hears at once.
+func TestHeldFile_AStoppedAgentsTextIsToldAtOnce(t *testing.T) {
+	eachWaitingEngine(t, func(t *testing.T, s *boxSeat) {
+		disk := s.onDisk(t)
+		s.p.eventQuit = make(chan struct{})
+		s.late = 3 * time.Second
+		v := s.send(boxNote)
+		s.p.Close()
+		oneLine(t, s, v, "may or may not have arrived")
+		if e := disk(); len(e) != 0 {
+			t.Fatalf("kept %+v", e)
+		}
+	})
+}
+
+// An entry that was written between the end of a send and its answer goes with
+// the next tick, and the tick itself never writes.
+func TestHeldFile_AnEntryWrittenBeforeTheAnswerIsTakenBack(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		disk := s.onDisk(t)
+		s.unheard(boxNote, "eng1", true, false)
+		s.p.heldChanged()
+		if e := disk(); len(e) != 1 || e[0].WentIn == nil {
+			t.Fatalf("not told yet: %+v", e)
+		}
+		s.p.noteAnswered("eng1", boxNote)
+		var beside []func()
+		s.p.safeGo = func(f func()) { beside = append(beside, f) }
+		s.p.expireWentIn(time.Now())
+		if len(beside) != 1 || len(disk()) != 1 {
+			t.Fatalf("%d writes handed over, the file has %d", len(beside), len(disk()))
+		}
+		beside[0]()
+		if e := disk(); len(e) != 0 {
+			t.Fatalf("kept %+v", e)
 		}
 	})
 }

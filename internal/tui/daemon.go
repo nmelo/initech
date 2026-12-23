@@ -51,6 +51,8 @@ type DaemonConfig struct {
 
 // Daemon manages headless agent panes and streams them to a yamux client.
 type Daemon struct {
+	quitMake, quitOnce sync.Once
+	quitCh             chan struct{} // see quitC
 	// held writes the daemon's own held file (.initech/held-serve.yaml), so
 	// mail held for its agents survives its restart (ini-8rkg).
 	held   *heldWriter
@@ -514,11 +516,7 @@ func RunDaemon(cfg DaemonConfig) error {
 	}
 	d.loadHeldMail(time.Now())
 	d.sendWindowCopyNotice(windowCopyNotice(cfg.WindowCopyErr))
-	defer func() {
-		for _, p := range d.snapshotPanes() {
-			p.Close()
-		}
-	}()
+	defer d.closePanes()
 
 	// Bind TCP listener.
 	ln, err := net.Listen("tcp", cfg.Project.Listen)
@@ -654,6 +652,21 @@ func (d *Daemon) maintain(now time.Time) {
 		d.lastSessionBeads = now
 		d.sessionBeads.reconcile(localPaneWork(views), now)
 	}
+}
+
+// closePanes ends every hosted agent at the daemon's way out, said before to
+// each pane (Pane.initechQuits).
+func (d *Daemon) closePanes() {
+	d.quitOnce.Do(func() { close(d.quitC()) })
+	for _, p := range d.snapshotPanes() {
+		p.Close()
+	}
+}
+
+// quitC is closed when the daemon quits.
+func (d *Daemon) quitC() chan struct{} {
+	d.quitMake.Do(func() { d.quitCh = make(chan struct{}) })
+	return d.quitCh
 }
 
 // gracefulShutdown notifies all connected clients and closes sessions.

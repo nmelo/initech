@@ -39,6 +39,7 @@ type Message struct {
 	told    time.Time // since when the sender knows that it went in
 	unknown bool      // it ended "may have arrived"
 	refused bool      // a resend was already told that it may have arrived
+	onDisk  bool      // the held file has it as one that went in
 }
 
 // newMessage makes the object for a message that arrives, and its receipt.

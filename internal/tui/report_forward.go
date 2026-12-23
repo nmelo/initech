@@ -93,6 +93,7 @@ func (d *Daemon) adoptReports(p *Pane) {
 	}
 	sink := reportSinkFn(d.queueReport)
 	p.reportSink.Store(&sink)
+	p.eventQuit = d.quitC() // the daemon's way out is not the end of a text in a box
 }
 
 // queueReport hands a report to the forwarder without blocking: the hold

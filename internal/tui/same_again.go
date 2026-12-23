@@ -83,6 +83,9 @@ func (p *Pane) noteAnswered(from, text string) {
 	defer mail.mu.Unlock()
 	if m := mail.by[from]; m != nil && !m.running && m.Text == text && !m.went.IsZero() {
 		m.told = time.Now()
+		if m.onDisk { // written between the end and this answer
+			mail.stale = m.told
+		}
 	}
 }
 
