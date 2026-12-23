@@ -67,3 +67,23 @@ func TestUpdateActivity_AnotherEnginesStateDoesNotNeedAClaudeFolder(t *testing.T
 		}
 	}
 }
+
+// Each dialog a Codex or Antigravity reader finds has a banner, so the app and
+// super hear of it: an approval, of a command or of a server's tool, is a
+// permission prompt; a dialog with no name of its own is still a question.
+func TestAgentBanner_EveryDialogIsNamed(t *testing.T) {
+	for name, want := range map[string]string{
+		"command approval": bannerPermission,
+		"tool approval":    bannerPermission,
+		agentFolderTrust:   bannerTrust,
+		"update picker":    bannerPicker,
+		"":                 bannerPicker,
+	} {
+		if got := agentBanner(agentFrame{dialog: true, dialogName: name}); got != want {
+			t.Errorf("dialog %q: banner %q, want %q", name, got, want)
+		}
+	}
+	if got := agentBanner(agentFrame{box: true}); got != "" {
+		t.Errorf("no dialog: banner %q, want none", got)
+	}
+}
