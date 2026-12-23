@@ -29,6 +29,10 @@ func oneLine(t *testing.T, s *boxSeat, v SendVerdict, want string) {
 	if len(got) != 1 || got[0].From != "owner" || !strings.Contains(got[0].ToSender, want) || !strings.Contains(got[0].ToSender, id) {
 		t.Fatalf("the sender is told %+v, want one line with %q and receipt %s", got, want, id)
 	}
+	// A correction goes wherever the failure went, to super for the app.
+	if strings.HasPrefix(want, "did go in") != (got[0].End == endCorrected) {
+		t.Fatalf("%q is told as end %d", got[0].ToSender, got[0].End)
+	}
 }
 
 // "Held ... tells you" is a promise: the end reaches the sender, once.
@@ -125,7 +129,7 @@ func TestAgentEvent_WhoHearsOfALateEnd(t *testing.T) {
 		{"the app to super", operatorSender, "super", "", ""},
 		{"super to super", "super", "super", "", ""},
 	} {
-		for end, want := range map[lateEnd]string{endFailed: tc.failed, endGood: tc.good} {
+		for end, want := range map[lateEnd]string{endFailed: tc.failed, endCorrected: tc.failed, endGood: tc.good} {
 			t.Run(fmt.Sprintf("%s/%d", tc.name, end), func(t *testing.T) {
 				r := recordInitechLines(t)
 				tui := newTestTUI(testPane("eng1"), testPane("eng2"), testPane("super"))
@@ -141,7 +145,7 @@ func TestAgentEvent_WhoHearsOfALateEnd(t *testing.T) {
 					t.Fatalf("lines %q, want %q", got, want)
 				}
 				// Super's own pane failed: the operator's notice is what is left.
-				if notice := len(tui.notifications) > 0; notice != (end == endFailed && tc.failed == "") {
+				if notice := len(tui.notifications) > 0; notice != (end != endGood && tc.failed == "") {
 					t.Fatalf("notice %v", notice)
 				}
 			})
@@ -198,8 +202,8 @@ func TestHeldMail_AGivenUpMessageFromTheAppReachesSuper(t *testing.T) {
 }
 
 // Told "not submitted", the sender presses the key himself: the text goes in,
-// and he is not sent a second line about it.
-func TestBoxText_ItsOwnKeyAfterTheEndSaysNothingMore(t *testing.T) {
+// and one line takes the first one back.
+func TestBoxText_ItsOwnKeyAfterTheEndIsCorrectedOnce(t *testing.T) {
 	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
 		s.ignores = 3
 		v := s.send(boxNote)
@@ -210,8 +214,9 @@ func TestBoxText_ItsOwnKeyAfterTheEndSaysNothingMore(t *testing.T) {
 			t.Fatalf("the sender's key: %+v", r)
 		}
 		s.ticks(time.Minute)
-		if got := s.told(); len(got) != 0 || s.got(boxNote) != 1 || s.p.boxText != nil {
-			t.Fatalf("told %+v, got it %d times, record %v", got, s.got(boxNote), s.p.boxText)
+		oneLine(t, s, v, "did go in, at ")
+		if s.got(boxNote) != 1 || s.p.boxText != nil {
+			t.Fatalf("got it %d times, record %v", s.got(boxNote), s.p.boxText)
 		}
 	})
 }
@@ -263,7 +268,7 @@ func TestBoxText_AFailedWatchLineIsLeftToTheWatch(t *testing.T) {
 		if got := s.told(); len(got) != 0 {
 			t.Fatalf("told beside the watch: %+v", got)
 		}
-		if r := s.p.book().state("", "R1"); r.State != ReceiptDropped {
+		if r := s.p.book().state("", "R1"); r.State != ReceiptUnconfirmed {
 			t.Fatalf("the watch reads %+v from the receipt", r)
 		}
 	})

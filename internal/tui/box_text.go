@@ -23,6 +23,9 @@ const (
 	// the send's own second is over. The first can have brought up a dialog
 	// that is not drawn yet.
 	boxEnterGap = 10 * time.Second
+	// boxSilentWait is how long an agent may draw nothing after an Enter
+	// before its sender is told that the text still stands there.
+	boxSilentWait = time.Minute
 	// boxTendGap spaces the looks at a pane that prints all the time, and
 	// with that the two reads in a row that every decision needs.
 	boxTendGap = 100 * time.Millisecond
@@ -199,10 +202,15 @@ func (p *Pane) endBoxText(b *boxText, v SendVerdict) SendVerdict {
 		p.boxText = nil
 		p.boxStands.Store(false)
 	}
-	if b.msg.Receipt != "" && !b.left {
-		p.settleReceipt(b.msg, v)
+	switch {
+	case b.left && v.Outcome == DeliveryDelivered:
+		p.correctBoxSender(b, v)
+	case !b.left:
+		if b.msg.Receipt != "" {
+			p.settleReceipt(b.msg, v)
+		}
+		p.tellBoxSender(b, v)
 	}
-	p.tellBoxSender(b, v)
 	LogInfo("inject", "text in the box ended", "pane", p.name, "receipt", b.msg.Receipt, "outcome", v.Outcome,
 		"reason", v.Reason, "enters", b.enters, "seen", b.seen, "waited", time.Since(b.msg.Time).Round(time.Second))
 	return v
@@ -336,6 +344,15 @@ func (p *Pane) tendBoxTextLocked() {
 		if b.oursReads < 2 {
 			break
 		}
+		if b.enters > 0 && !p.drewSince(b.lastEnter) {
+			// A frozen agent takes a key and reads it when it wakes. It must
+			// not find a second one behind it, which could answer whatever
+			// the first brought up.
+			if now.Sub(b.lastEnter) >= boxSilentWait {
+				p.leaveBoxText(b, fmt.Sprintf("not submitted so far: your text is still in %[1]s's box and %[1]s has drawn nothing since Enter was pressed. Do not send it again; press Enter: initech keystroke %[1]s enter", p.name))
+			}
+			return
+		}
 		if b.enters >= boxEnters {
 			p.giveUpBoxText(b)
 			return
@@ -387,13 +404,7 @@ func boxClosedVerdict(p *Pane, b *boxText) SendVerdict {
 // can press the key by hand. "Send it again" is said only of a box that was
 // read empty: anything in it may be the text, and somebody may submit it.
 func (p *Pane) giveUpBoxText(b *boxText) {
-	leave := func(why string) {
-		v := SendVerdict{Outcome: DeliveryNotDelivered, Reason: "not submitted: " + why}
-		p.settleReceipt(b.msg, v)
-		p.tellBoxSender(b, v)
-		LogInfo("inject", "text left in the box", "pane", p.name, "receipt", b.msg.Receipt, "enters", b.enters, "reason", why)
-		b.left = true
-	}
+	leave := func(why string) { p.leaveBoxText(b, "not submitted: "+why) }
 	f := p.readAgentFrame()
 	blocked := f.dialog || p.dialogLatched() || p.inputWedged()
 	switch {
@@ -410,6 +421,49 @@ func (p *Pane) giveUpBoxText(b *boxText) {
 	default:
 		p.endBoxText(b, SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: %s's box holds text initech cannot prove is yours; peek before you send it again", p.name)})
 	}
+}
+
+// leaveBoxText ends every automatic Enter with the text in the box, and tells
+// the sender. The record stays: he can press the key, and if an Enter is out,
+// the agent may still take it. The receipt then says "not known", not "no".
+func (p *Pane) leaveBoxText(b *boxText, why string) {
+	v := SendVerdict{Outcome: DeliveryNotDelivered, Reason: why}
+	if b.enters > 0 {
+		v.Outcome = DeliveryUnconfirmed
+	}
+	p.settleReceipt(b.msg, v)
+	p.tellBoxSender(b, v)
+	b.left = true
+	LogInfo("inject", "text left in the box", "pane", p.name, "receipt", b.msg.Receipt, "enters", b.enters, "reason", why)
+}
+
+// correctBoxSender follows a "not submitted" with the one line that takes it
+// back: an Enter that was out, or the sender's own, went in after all. It goes
+// where the first line went.
+func (p *Pane) correctBoxSender(b *boxText, v SendVerdict) {
+	p.settleReceipt(b.msg, v)
+	p.mu.Lock()
+	if m := p.lastSent[b.msg.From]; m != nil && m.receipt == b.msg.Receipt {
+		m.told = false // the same words again are "already submitted" once
+	}
+	p.mu.Unlock()
+	line := fmt.Sprintf("your message to %s%s did go in, at %s", p.name, receiptLine(b.msg.Receipt), time.Now().Format("15:04"))
+	ev := b.msg.lateEvent(p.name, line, true)
+	if ev.End == endGood {
+		ev.End = endCorrected
+	}
+	if b.msg.From == initechSender && lineAboutAnEnd.MatchString(b.msg.Text) {
+		return
+	}
+	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), ev)
+}
+
+// drewSince reports whether the agent has printed anything that was read
+// after at. What it says does not matter: it is alive.
+func (p *Pane) drewSince(at time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lastOutputTime.After(at)
 }
 
 // interruptedLocked records an interrupt written to the pane: what the box and

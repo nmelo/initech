@@ -28,6 +28,9 @@ type boxSeat struct {
 	extra   string        // stands in the box behind the paste
 	ignores int           // Enters the agent ignores, from the first
 	working bool          // a turn runs
+	silent  bool          // draws nothing of its own, like an idle Grok
+	frozen  bool          // takes bytes and acts on none until it wakes
+	pending int           // Enters a frozen agent has taken
 	over    []string      // a Codex question over the box
 	inFold  string        // what the label stands for
 	read    int           // how much of the input take has used
@@ -64,6 +67,10 @@ func newBoxSeat(t *testing.T, family string) *boxSeat {
 	s.f.takes = func(n int) bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if s.frozen {
+			s.pending++
+			return false
+		}
 		if n <= s.ignores || s.box == "" || len(s.over) > 0 {
 			return false
 		}
@@ -129,7 +136,19 @@ func (s *boxSeat) screen() string {
 	return s.render()
 }
 
+// wake lets a frozen agent act on what it took meanwhile.
+func (s *boxSeat) wake() {
+	s.set(func() {
+		if s.frozen = false; s.pending > 0 && s.box != "" {
+			s.turns, s.box = append(s.turns, s.box), ""
+		}
+	})
+}
+
 func (s *boxSeat) draw() {
+	s.p.mu.Lock()
+	s.p.lastOutputTime = time.Now()
+	s.p.mu.Unlock()
 	s.f.paint(s.screen())
 	s.p.writes.Add(1)
 }
@@ -190,10 +209,17 @@ func (s *boxSeat) send(text string) SendVerdict {
 	return s.p.SendTextVerdictFrom(text, true, sendOrigin{From: "owner"})
 }
 
-// ticks runs initech's look at the pane once a second.
+// ticks runs initech's look at the pane once a second. The agent moves its
+// screen now and then, as Codex and agy do, unless it is silent or frozen.
 func (s *boxSeat) ticks(d time.Duration) {
 	for end := time.Now().Add(d); time.Now().Before(end); {
 		time.Sleep(time.Second)
+		s.mu.Lock()
+		still := s.silent || s.frozen
+		s.mu.Unlock()
+		if !still {
+			s.draw()
+		}
 		s.p.tendBoxText()
 	}
 }
@@ -866,4 +892,85 @@ func TestBoxText_ALaterMessageDoesNotOvertakeOneBehindIt(t *testing.T) {
 			})
 		})
 	}
+}
+
+const silentWords = "not submitted so far: your text is still in eng2's box and eng2 has drawn nothing since Enter was pressed. Do not send it again; press Enter: initech keystroke eng2 enter"
+
+// A frozen agent takes our bytes and acts on them when it wakes. It must find
+// one Enter, not three: the second could answer what the first brought up.
+func TestBoxText_AFrozenAgentGetsOneEnter(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.frozen = true
+		v := s.send(boxNote)
+		first := s.f.enters.Load()
+		s.ticks(70 * time.Second)
+		if n := s.f.enters.Load(); n != first {
+			t.Fatalf("%d more Enters into an agent that draws nothing", n-first)
+		}
+		oneLine(t, s, v, silentWords)
+		s.ticks(10 * time.Minute)
+		s.wake()
+		s.ticks(10 * time.Second)
+		oneLine(t, s, v, "did go in, at ")
+		if state, _ := s.end(v); state != ReceiptTyped || s.got(boxNote) != 1 || s.f.enters.Load() != first {
+			t.Fatalf("receipt %s, got it %d times, %d Enters", state, s.got(boxNote), s.f.enters.Load())
+		}
+		s.ticks(time.Minute)
+		if got := s.told(); len(got) != 0 {
+			t.Fatalf("corrected twice: %+v", got)
+		}
+	})
+}
+
+// An idle Grok draws nothing. The sender hears it after a minute, and the key
+// is his; it needs no draw.
+func TestBoxText_ASilentAgentLeavesTheKeyToTheSender(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.silent = true
+		s.ignores = 2 // Codex gets its retry inside the send
+		v := s.send(boxNote)
+		s.ticks(70 * time.Second)
+		oneLine(t, s, v, silentWords)
+		app := &TUI{panes: []PaneView{s.p}, keystrokeIdentify: keyCaller("owner")}
+		for range 3 {
+			if s.got(boxNote) == 0 {
+				keyCall(t, app, IPCRequest{Target: s.p.name, Keys: []string{"enter"}})
+				s.ticks(5 * time.Second)
+			}
+		}
+		if s.got(boxNote) != 1 {
+			t.Fatalf("the sender's key: the agent has it %d times", s.got(boxNote))
+		}
+	})
+}
+
+// Output that began before the Enter says nothing about it.
+func TestBoxText_AnOldDrawIsNoSignOfLife(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.silent, s.ignores = true, 99
+		s.send(boxNote)
+		first := s.f.enters.Load()
+		s.p.mu.Lock()
+		s.p.lastOutputTime = s.p.boxText.lastEnter.Add(-time.Millisecond)
+		s.p.mu.Unlock()
+		s.p.writes.Add(1) // drawn after the Enter, read from the pane before it
+		s.ticks(50 * time.Second)
+		if n := s.f.enters.Load(); n != first {
+			t.Fatalf("%d more Enters", n-first)
+		}
+	})
+}
+
+// After the correcting line the same words again are already submitted.
+func TestSameAgain_AfterTheCorrectionItIsAlreadySubmitted(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.frozen = true
+		s.resend(boxNote, "eng1", true, false)
+		s.ticks(70 * time.Second)
+		s.wake()
+		s.ticks(10 * time.Second)
+		if v := s.resend(boxNote, "eng1", true, false); !strings.Contains(v.Reason, "already submitted at ") || s.got(boxNote) != 1 {
+			t.Fatalf("answer %+v, the agent has it %d times", v, s.got(boxNote))
+		}
+	})
 }

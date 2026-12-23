@@ -292,57 +292,55 @@ type Pane struct {
 	// activitySince is when the activity last changed (ini-9dv): while the
 	// pane is idle, the start of its idle spell. Zero until the first change.
 	activitySince         time.Time
-	idleWithBeadThreshold time.Duration        // Silence duration before idle-with-bead fires. 0 = disabled.
-	idleBeadNotified      bool                 // True after idle-with-bead fires. Reset when output resumes.
-	beadAssignedAt        time.Time            // When the current bead was assigned. Grace period starts here.
-	waitingSince          time.Time            // When the currently-open blocking dialog was first seen. Zero = not waiting.
-	waitingPreview        string               // What to show for this agent in the needs-input list. Empty is allowed.
-	waitingTier           WaitingTier          // Confidence in the current wait. Zero value is the SILENT tier, deliberately.
-	waitingModalSeen      bool                 // The screen has confirmed this wait's dialog, so the screen may also retire it.
-	attn                  *attentionSignal     // Mailbox the OSC 777 handler writes into. Leaf-locked; see attention_detect.go.
-	stashModeLogged       atomic.Bool          // The pane logged once that its terminal mode could not be read (stash_mode.go).
-	input                 paneInput            // Every write to the child goes through this queue (pane_input.go).
-	opHold                operatorHold         // Operator input held while a send types (operator_hold.go).
-	keyRate               keystrokeRate        // Recent agent keys per sender (keystroke_judge.go). Guarded by mu.
-	boxText               *boxText             // The message typed and not yet seen to leave the box. Guarded by sendMu.
-	lastSent              map[string]*sentMail // Each sender's newest message (same_again.go). Guarded by mu.
-	lastTold              string               // The receipt whose end was told last. Guarded by mu.
-	boxStands             atomic.Bool          // boxText is set: read without sendMu.
-	boxTending            atomic.Bool          // One look at boxText at a time.
-	untakenText           string               // Exact message left unsubmitted on this pane. Guarded by sendMu.
-	untakenOperatorKey    uint64               // Last operator input at the start of that send. Guarded by sendMu.
-	outputPending         atomic.Bool          // PTY bytes read but not yet applied to the emulator.
-	cursorHidden          atomic.Bool          // The child hid the terminal cursor (watchCursor).
-	overlay               codexOverlayState    // A Codex question over its input box, as last read. Guarded by mu.
-	closingOnce           sync.Once            // Makes closingCh.
-	closedOnce            sync.Once            // Closes closingCh once.
-	closingCh             chan struct{}        // Closed when the pane starts closing; use closingC.
-	ptyMu                 sync.Mutex           // Guards the ptmx field against teardown clearing it (ptyHandle).
-	stopOnce              sync.Once            // Runs stopChild once.
-	releaseOnce           sync.Once            // Runs releaseTerminal once.
-	teardown              chan struct{}        // Closed when closeOffMain has finished. Guarded by mu.
-	journal               []JournalEntry       // Ring buffer of recent JSONL entries (cap journalRingSize).
-	jsonlDir              string               // Directory to search for session JSONL files.
-	jsonlRealDir          string               // The same for the pane folder's real path, when a symlink makes it differ; "" otherwise.
-	sessUse               sessionUsage         // The transcript's last context reading (ini-484).
-	claudeCodeVersion     string               // The Claude Code version the pane's own transcript last named; "" before one does (ini-xl9).
-	ctxWarned             map[string]bool      // Models whose footer and transcript context disagreement was logged.
-	ctxFigure             *int                 // Context used as the maintenance tick last read it; nil unknown (ini-sf5.2).
-	attnScreen            bool                 // The tick's snapshot showed a dialog or banner (ini-7w4).
-	promptNotice          promptNoticeState    // The open blocking prompt and whether super was told (ini-6if).
-	eventCh               chan<- AgentEvent    // Emits detected semantic events to the TUI. May be nil.
-	eventQuit             <-chan struct{}      // Ends a sender report waiting for room in the TUI.
-	safeGo                func(func())         // Launches a goroutine with panic recovery. Set by TUI after creation.
-	goWg                  sync.WaitGroup       // Tracks goroutines launched by Start(). Wait in Close().
-	turn                  claudeTurn           // Latest main turn published by the journal worker, under mu.
-	emptySince            time.Time            // A steady empty composer before the first turn, under mu.
-	jobDisagreement       jobDisagreement      // A status warning only. Guarded by mu.
-	modelWatch            modelWatch           // The model and effort this process runs. Guarded by mu.
-	evidenceMissingSince  time.Time            // First consecutive uncertain activity tick, under mu.
-	claudeFrame           claudeFrameCache     // Maintenance goroutine only.
-	sessionDesc           string               // Session description extracted from cursor row.
-	beadIDs               []string             // The OVERRIDE's bead IDs (initech bead, assign, deliver); non-empty means an override is in force. First is primary.
-	beadTitle             string               // The override's bead title.
+	idleWithBeadThreshold time.Duration     // Silence duration before idle-with-bead fires. 0 = disabled.
+	idleBeadNotified      bool              // True after idle-with-bead fires. Reset when output resumes.
+	beadAssignedAt        time.Time         // When the current bead was assigned. Grace period starts here.
+	waitingSince          time.Time         // When the currently-open blocking dialog was first seen. Zero = not waiting.
+	waitingPreview        string            // What to show for this agent in the needs-input list. Empty is allowed.
+	waitingTier           WaitingTier       // Confidence in the current wait. Zero value is the SILENT tier, deliberately.
+	waitingModalSeen      bool              // The screen has confirmed this wait's dialog, so the screen may also retire it.
+	attn                  *attentionSignal  // Mailbox the OSC 777 handler writes into. Leaf-locked; see attention_detect.go.
+	stashModeLogged       atomic.Bool       // The pane logged once that its terminal mode could not be read (stash_mode.go).
+	input                 paneInput         // Every write to the child goes through this queue (pane_input.go).
+	opHold                operatorHold      // Operator input held while a send types (operator_hold.go).
+	keyRate               keystrokeRate     // Recent agent keys per sender (keystroke_judge.go). Guarded by mu.
+	boxText               *boxText          // The message typed and not yet seen to leave the box. Guarded by sendMu.
+	boxStands             atomic.Bool       // boxText is set: read without sendMu.
+	boxTending            atomic.Bool       // One look at boxText at a time.
+	untakenText           string            // Exact message left unsubmitted on this pane. Guarded by sendMu.
+	untakenOperatorKey    uint64            // Last operator input at the start of that send. Guarded by sendMu.
+	outputPending         atomic.Bool       // PTY bytes read but not yet applied to the emulator.
+	cursorHidden          atomic.Bool       // The child hid the terminal cursor (watchCursor).
+	overlay               codexOverlayState // A Codex question over its input box, as last read. Guarded by mu.
+	closingOnce           sync.Once         // Makes closingCh.
+	closedOnce            sync.Once         // Closes closingCh once.
+	closingCh             chan struct{}     // Closed when the pane starts closing; use closingC.
+	ptyMu                 sync.Mutex        // Guards the ptmx field against teardown clearing it (ptyHandle).
+	stopOnce              sync.Once         // Runs stopChild once.
+	releaseOnce           sync.Once         // Runs releaseTerminal once.
+	teardown              chan struct{}     // Closed when closeOffMain has finished. Guarded by mu.
+	journal               []JournalEntry    // Ring buffer of recent JSONL entries (cap journalRingSize).
+	jsonlDir              string            // Directory to search for session JSONL files.
+	jsonlRealDir          string            // The same for the pane folder's real path, when a symlink makes it differ; "" otherwise.
+	sessUse               sessionUsage      // The transcript's last context reading (ini-484).
+	claudeCodeVersion     string            // The Claude Code version the pane's own transcript last named; "" before one does (ini-xl9).
+	ctxWarned             map[string]bool   // Models whose footer and transcript context disagreement was logged.
+	ctxFigure             *int              // Context used as the maintenance tick last read it; nil unknown (ini-sf5.2).
+	attnScreen            bool              // The tick's snapshot showed a dialog or banner (ini-7w4).
+	promptNotice          promptNoticeState // The open blocking prompt and whether super was told (ini-6if).
+	eventCh               chan<- AgentEvent // Emits detected semantic events to the TUI. May be nil.
+	eventQuit             <-chan struct{}   // Ends a sender report waiting for room in the TUI.
+	safeGo                func(func())      // Launches a goroutine with panic recovery. Set by TUI after creation.
+	goWg                  sync.WaitGroup    // Tracks goroutines launched by Start(). Wait in Close().
+	turn                  claudeTurn        // Latest main turn published by the journal worker, under mu.
+	emptySince            time.Time         // A steady empty composer before the first turn, under mu.
+	jobDisagreement       jobDisagreement   // A status warning only. Guarded by mu.
+	modelWatch            modelWatch        // The model and effort this process runs. Guarded by mu.
+	evidenceMissingSince  time.Time         // First consecutive uncertain activity tick, under mu.
+	claudeFrame           claudeFrameCache  // Maintenance goroutine only.
+	sessionDesc           string            // Session description extracted from cursor row.
+	beadIDs               []string          // The OVERRIDE's bead IDs (initech bead, assign, deliver); non-empty means an override is in force. First is primary.
+	beadTitle             string            // The override's bead title.
 	// The bead comes from bd (ini-wra.1): the derived fields hold what bd
 	// says the role is on; an override set by initech bead wins until it is
 	// cleared (beadIDs or the no-bead marker set: overrideLocked).
@@ -519,6 +517,11 @@ type Pane struct {
 	hold            holdLine
 	heldCount       atomic.Int32
 	holdClk         holdClock
+
+	// Each sender's newest message, and the receipt whose end was told last
+	// (same_again.go). Guarded by mu.
+	lastSent map[string]*sentMail
+	lastTold string
 }
 
 // Region defines a rectangular area on screen (outer bounds including border).

@@ -372,10 +372,11 @@ func (t *TUI) pruneNotifications() {
 type lateEnd uint8
 
 const (
-	notLate   lateEnd = iota
-	endGood           // it went in
-	endFailed         // it did not, or that is not known
-	endQuiet          // it failed, and is itself a line about an end: no line about it
+	notLate      lateEnd = iota
+	endGood              // it went in
+	endFailed            // it did not, or that is not known
+	endCorrected         // it was said to have failed, and went in after all
+	endQuiet             // it failed, and is itself a line about an end: no line about it
 )
 
 // tellLateEnd tells one recipient of a late end, once. A good end is news for
@@ -389,7 +390,7 @@ func (t *TUI) tellLateEnd(ev AgentEvent) {
 	case ev.End != endQuiet && here:
 		t.sendInitechLineTo(ev.From, ev.ToSender)
 	case ev.End == endGood:
-	case ev.End == endFailed && ev.Pane != superPaneName && t.hasLocalPane(superPaneName):
+	case (ev.End == endFailed || ev.End == endCorrected) && ev.Pane != superPaneName && t.hasLocalPane(superPaneName):
 		who := ev.From
 		switch who {
 		case operatorSender:
