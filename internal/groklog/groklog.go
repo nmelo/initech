@@ -48,12 +48,20 @@ func SessionsDir() string {
 	return filepath.Join(home, ".grok", "sessions")
 }
 
-// Within reports whether path lies in Grok's folder, whatever it is: such a
-// file is read by this package's rule or not at all.
+// Within reports whether path lies in Grok's folder, by its spelling or by where
+// its links lead, whatever it is and whether it is there: such a file is read by
+// this package's rule or not at all.
 func Within(path string) bool {
-	_, ok := below(filepath.Dir(SessionsDir()), path)
+	root := filepath.Dir(SessionsDir())
+	if rel, err := filepath.Rel(root, path); err == nil && inside(filepath.ToSlash(rel)) {
+		return true
+	}
+	_, ok := below(root, path)
 	return ok
 }
+
+// inside reports a relative path that does not lead out of where it starts.
+func inside(rel string) bool { return rel != ".." && !strings.HasPrefix(rel, "../") }
 
 // Held is the conversation whose events file a running Grok holds open at
 // path, and whether it is written yet: a new seat's is not until it is begun.
@@ -89,7 +97,7 @@ func below(root, path string) (rel string, ok bool) {
 	}
 	rel, err = filepath.Rel(root, path)
 	rel = filepath.ToSlash(rel)
-	return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+	return rel, err == nil && inside(rel)
 }
 
 // resolve is path without links and the id of its conversation, both "" unless

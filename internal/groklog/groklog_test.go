@@ -116,10 +116,30 @@ func TestWithin_AllOfGroksFolderAndNothingElse(t *testing.T) {
 		put(t, filepath.Join(h, ".grok", "auth.json"), "x"):                                    true,
 		put(t, filepath.Join(h, ".grok-notes", idA, "updates.jsonl"), "x"):                     false,
 		put(t, filepath.Join(h, ".claude", "projects", "sessions", idA, "updates.jsonl"), "x"): false,
-		filepath.Join(h, ".grok", "missing"):                                                   false,
+		filepath.Join(h, ".grok", "missing"):                                                   true,
+		filepath.Join(h, ".claude", "..", ".grok", "auth.json"):                                true,
+		filepath.Join(h, ".grok", "..", "missing"):                                             false,
+		"": false,
 	} {
 		if got := Within(path); got != want {
 			t.Errorf("%s: %v", path, got)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	outside := put(t, filepath.Join(h, "outside.jsonl"), "x")
+	out, in := filepath.Join(h, ".grok", "leads-out.jsonl"), filepath.Join(h, "leads-in.jsonl")
+	for link, to := range map[string]string{out: outside, in: filepath.Join(h, ".grok", "auth.json")} {
+		if err := os.Symlink(to, link); err != nil {
+			t.Fatal(err)
+		}
+		if !Within(link) {
+			t.Errorf("a link at %s is not Grok's", link)
+		}
+		if f, err := Open(link); err == nil {
+			f.Close()
+			t.Errorf("a link at %s was opened", link)
 		}
 	}
 }
