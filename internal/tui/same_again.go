@@ -206,8 +206,16 @@ func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
 // its sender sent the same words again.
 func (p *Pane) sendersEnter(b *boxText, o sendOrigin) SendVerdict {
 	f := b.frame(p)
-	if (p.InDND() && o.From != superPaneName) || f.dialog || p.dialogLatched() || !b.holdsByHand(p, f) {
+	if f.dialog || p.dialogLatched() || !b.holdsByHand(p, f) {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text is still in %s's box, and it cannot be submitted now; peek %s", p.name, p.name)}
+	}
+	// The one rule of a send and a keystroke, asked last: breaking
+	// do-not-disturb is logged, and only a key that goes out breaks it.
+	switch r, v := p.dndOrigin(o, new(bool)); r {
+	case dndOriginRefused:
+		return v
+	case dndOriginWaits:
+		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text is still in %[1]s's box, and %[1]s is in do-not-disturb; send it again when that ends", p.name)}
 	}
 	if r := p.enterBoxText(b, f); r != enterPressed && r != enterMaybe {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text is still in %s's box, and it cannot be submitted now; peek %s", p.name, p.name)}

@@ -450,3 +450,51 @@ func TestSameAgain_AlreadySubmittedHoldsForTenMinutes(t *testing.T) {
 		})
 	}
 }
+
+// The sender's own Enter on a text that was left follows the rule every send
+// and key follows in do-not-disturb, and a break of it is logged.
+func TestSameAgain_LeftInTheBoxDoNotDisturbDecides(t *testing.T) {
+	for name, tc := range map[string]struct {
+		from   string
+		urgent bool
+		enters bool
+		words  string
+		broke  bool
+	}{
+		"an agent":           {"eng1", false, false, "is in do-not-disturb; send it again when that ends", false},
+		"an agent, urgent":   {"eng1", true, false, dndOnlySuperReason, false},
+		"super":              {superPaneName, false, false, "is in do-not-disturb; send it again when that ends", false},
+		"super, urgent":      {superPaneName, true, true, "Enter is pressed on it now", true},
+		"the operator (app)": {operatorSender, false, true, "Enter is pressed on it now", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+				s.ignores = 3
+				s.resend(boxNote, tc.from, true, false)
+				s.ticks(time.Minute)
+				for len(s.events) > 0 {
+					<-s.events
+				}
+				s.p.mu.Lock()
+				s.p.dnd, s.p.dndSince = true, time.Now()
+				s.p.mu.Unlock()
+				v := s.resend(boxNote, tc.from, true, tc.urgent)
+				want := int32(3)
+				if tc.enters {
+					want = 4
+				}
+				if n := s.f.enters.Load(); n != want || !strings.Contains(v.Reason, tc.words) {
+					t.Fatalf("%d Enters, want %d; answer %+v", n, want, v)
+				}
+				broke := false
+				for len(s.events) > 0 {
+					ev := <-s.events
+					broke = broke || strings.Contains(ev.Detail, "broke do-not-disturb")
+				}
+				if broke != tc.broke {
+					t.Fatalf("the break is in the event log: %v, want %v", broke, tc.broke)
+				}
+			})
+		})
+	}
+}
