@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 
 	"github.com/charmbracelet/x/vt"
+	"github.com/mattn/go-runewidth"
 )
 
 // titledBox is Claude's input box with a long session title, in the shapes
@@ -103,33 +104,39 @@ func TestLongTitle_WhatIsNoBox(t *testing.T) {
 	}
 }
 
-// A wide character takes two columns, and its second one reads as a space from
-// the pane's screen. Claude cuts the title by columns.
-func TestLongTitle_WithWideCharacters(t *testing.T) {
+// A wide character takes two columns. Its second one is a space in the rows of
+// the status read and left out in the rows of a message; Claude cuts the title
+// by columns. The machine's language changes nothing.
+func TestLongTitle_WithWideCharactersInEveryLocale(t *testing.T) {
+	old := runewidth.DefaultCondition.EastAsianWidth
+	t.Cleanup(func() { runewidth.DefaultCondition.EastAsianWidth = old })
 	for name, title := range map[string]string{
+		"English":  longTitle,
 		"Japanese": strings.Repeat("日本の庭 fence ", 20),
 		"an emoji": "🙂 " + longTitle,
 	} {
-		for _, cols := range []int{51, 80} {
-			for _, input := range []string{"", "Paint it green"} {
-				cut := title
-				for displayWidth(cut) > cols-4 {
-					r := []rune(cut)
-					cut = string(r[:len(r)-1])
-				}
-				if displayWidth(cut) < cols-4 { // a wide one did not fit
-					cut += "x"
-				}
-				screen := strings.Split(titledBox(cols, longTitle, input), "\n")
-				screen[0] = " " + cut + "… ─"
-				emu := vt.NewSafeEmulator(cols, 12)
-				emu.Write([]byte("⏺ Done.\r\n\r\n" + strings.Join(screen, "\r\n")))
-				rows := emuRowsBlocking(emu)
-				if displayWidth(rows[2]) == cols {
-					t.Fatalf("%s at %d: this row does not show the second cells: %q", name, cols, rows[2])
-				}
-				if top, bottom, ok := composerFrame(rows, cols); !ok || top != 2 || bottom != 4 {
-					t.Errorf("%s at %d, input %q: top %d bottom %d found %v in %q", name, cols, input, top, bottom, ok, rows[2])
+		for _, cols := range []int{34, 51, 80} {
+			runewidth.DefaultCondition.EastAsianWidth = false
+			cut := title
+			for displayWidth(cut) > cols-4 {
+				r := []rune(cut)
+				cut = string(r[:len(r)-1])
+			}
+			if displayWidth(cut) < cols-4 { // a wide one did not fit
+				cut += "x"
+			}
+			screen := strings.Split(titledBox(cols, longTitle, "Paint it green"), "\n")
+			screen[0] = " " + cut + "… ─"
+			emu := vt.NewEmulator(cols, 12)
+			emu.Write([]byte("⏺ Done.\r\n\r\n" + strings.Join(screen, "\r\n")))
+			for _, eastAsian := range []bool{false, true} {
+				runewidth.DefaultCondition.EastAsianWidth = eastAsian
+				for _, message := range []bool{false, true} {
+					rows := copyScreenRows(emu, message)
+					if top, bottom, ok := composerFrame(rows, cols); !ok || top != 2 || bottom != 4 {
+						t.Errorf("%s at %d, message rows %v, East Asian locale %v: top %d bottom %d found %v in %q",
+							name, cols, message, eastAsian, top, bottom, ok, rows[2])
+					}
 				}
 			}
 		}

@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/clipperhouse/uax29/v2/graphemes"
+	"github.com/mattn/go-runewidth"
 )
 
 // modalScanWholePane makes the modal scan cover EVERY rendered row of the pane
@@ -374,15 +375,20 @@ func isLongTitleTop(rows []string, i, bottom int) bool {
 
 // spansColumns reports a row that is cols columns wide. A row read from a
 // pane's screen has one character cluster for every column: the second cell of
-// a wide character reads as a space (copyScreenRows). In a row that was not
-// read cell by cell a wide character stands for its two columns.
+// a wide character reads as a space (copyScreenRows). In a row read as a
+// message that space is left out, and a wide character stands for two columns.
 func spansColumns(row string, cols int) bool {
 	n := 0
 	for g := graphemes.FromString(row); g.Next(); {
 		n++
 	}
-	return n == cols || displayWidth(row) == cols
+	return n == cols || anyLocaleWidth.StringWidth(row) == cols
 }
+
+// anyLocaleWidth counts columns the same on every machine. displayWidth asks
+// the locale, and in a Japanese, Chinese or Korean one it counts two columns
+// for "\u2500" and "\u2026", which an agent draws in one.
+var anyLocaleWidth = &runewidth.Condition{}
 
 // answerRowJustAbove reports whether the last non-blank row above row index
 // frameTop offers an answer: the shape of a dialog drawn above the input box.
