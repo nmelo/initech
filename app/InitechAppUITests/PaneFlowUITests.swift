@@ -545,6 +545,36 @@ final class PaneFlowUITests: XCTestCase {
         XCTAssertEqual(after.y, before.y, accuracy: 2)
     }
 
+    /// The same for a short conversation with one tall reply in it, in a plain
+    /// pane and under a dialog and a list: its last line stands above the keyboard.
+    func testAnIPadOnItsSide_AShortConversationStandsAtItsEnd() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "the iPhone app is upright only")
+        try XCTSkipIf(server == nil, "fixture only")
+        let tall = (1...14).map { "- shelf \($0) is in place and carries its label" }.joined(separator: "\n")
+        server?.setTranscript(rig: "initech", pane: paneA, [
+            Message(id: "s1", at: nil, kind: .nelson, text: "how did it go?", footer: nil, tool: nil),
+            Message(id: "s2", at: nil, kind: .agent, text: tall, footer: ["▶ #1 Cut the rack? Recommended: yes"], tool: nil),
+            Message(id: "s3", at: nil, kind: .message, text: "bay two is measured again\n\n- same as before", footer: nil, tool: nil),
+            Message(id: "s4", at: nil, kind: .agent, text: "Noted. Nothing else changed.", footer: nil, tool: nil)], pageSize: 50)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for crowded in [false, true] {
+            var s = status(a: crowded ? "waiting" : "idle", banner: crowded ? "permission_prompt" : "none", screen: crowded ? (1...8).map { "line \($0)" } + Self.promptLines : nil)
+            if crowded { s.rigs[0].agents[0].strip = (1...6).map { "#\($0) Renew the signing certificate? It runs out in nine days. Recommend yes" } }
+            server?.status = s
+            server?.pins = [Pin(rig: "initech", pane: paneA, name: paneA, order: 0)]
+            launch()
+            XCTAssertTrue(row(paneA).waitForExistence(timeout: 10))
+            row(paneA).tap()
+            let last = app.staticTexts["Noted. Nothing else changed."]
+            XCTAssertTrue(last.waitForExistence(timeout: 10))
+            let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
+            field.tap()
+            Thread.sleep(forTimeInterval: 2)
+            XCTAssertTrue(last.exists && last.isHittable, "\(crowded ? "crowded" : "plain") pane: the last line is out of sight above the keyboard")
+        }
+    }
+
     /// openOther opens the other pinned pane, which puts the keyboard away.
     private func openOther() {
         row(paneB).tap()
