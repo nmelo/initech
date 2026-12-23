@@ -352,9 +352,9 @@ func TestDraftLogsAnUnknownBoxOnce(t *testing.T) {
 	t.Cleanup(func() { paneClock = orig })
 	paneClock = func() time.Time { return at }
 	logs := captureLogs(t)
-	n := 0
+	n, height := 0, 24
 	lines := func(rows []string, version string, change func(*Pane)) int {
-		p := newEmuPane("one", 48, 24)
+		p := newEmuPane("one", 48, height)
 		defer p.emu.Close()
 		p.noteSessionUsage([]JournalEntry{{Version: version}})
 		p.activity, p.activitySince = StateIdle, at.Add(-unframedAfter)
@@ -403,6 +403,19 @@ func TestDraftLogsAnUnknownBoxOnce(t *testing.T) {
 			t.Errorf("read %d of a new version: %d lines, want %d", i+1, got, want)
 		}
 	}
+	// In a tile this low Claude Code draws its upper rule, the text or nothing
+	// (ini-w6kr). It must not use up the version's one line.
+	for height = 1; height < shortPaneRows; height++ {
+		for _, row := range []string{rule, "SECRET", ""} {
+			if got := lines([]string{row}, "t-low", nil); got != 0 {
+				t.Errorf("a tile of %d rows: %d lines, want none", height, got)
+			}
+		}
+	}
+	if height = shortPaneRows; lines(unknown, "t-low", nil) != 1 {
+		t.Error("after low tiles the version's unknown box is not logged")
+	}
+	height = 24
 	if got := lines([]string{"", "┌ SECRET ┐", "❯ SECRET", "└──┘"}, "t-prompt", nil); got != 1 {
 		t.Errorf("a prompt in a box of another shape: %d lines, want 1", got)
 	}

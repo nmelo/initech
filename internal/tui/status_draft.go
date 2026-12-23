@@ -162,7 +162,9 @@ func (p *Pane) noteUnframedBox(f paneFrame) {
 	atRest := p.activity == StateIdle && paneClock().Sub(p.activitySince) >= unframedAfter
 	version := p.claudeCodeVersion
 	p.mu.Unlock()
-	if !atRest || version == "" { // the next conversation entry names it
+	// Without a version there is nothing to name: the next entry of the
+	// conversation brings it. A tile this low has no room for a box.
+	if !atRest || version == "" || len(f.message) < shortPaneRows {
 		return
 	}
 	for i, row := range f.message {
