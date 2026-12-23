@@ -130,6 +130,9 @@ struct RigsAccordion: View {
                         PaneRowView(row: pane.row)
                         if pane.pinned {
                             Text("pinned").font(Theme.mono(.caption2, .semibold)).foregroundStyle(Theme.red)
+                                .lineLimit(1).fixedSize()
+                                // A mark, not something to read: at the largest text it took the pane's name its room.
+                                .dynamicTypeSize(...Theme.largestInBar)
                                 .accessibilityHidden(true)
                         }
                     }

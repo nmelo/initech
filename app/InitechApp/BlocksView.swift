@@ -9,7 +9,7 @@ struct BlocksView: View {
     let text: String
     var color = Theme.text
     /// column is one character of a table's type, so columns line up at any text size.
-    @ScaledMetric(relativeTo: .caption) private var column: CGFloat = 7.4
+    @ScaledMetric(relativeTo: .caption) private var column: CGFloat = 7.8
     /// widest is how many characters a table's cell takes before it wraps.
     private static let widest = 28
 

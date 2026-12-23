@@ -40,6 +40,8 @@ struct PaneView: View {
     @State private var hiddenMark: Int?
     /// height is the room this screen has, which the keyboard takes from.
     @State private var height: CGFloat = 0
+    /// refilled says his half-typed message is back in the line.
+    @State private var refilled = false
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.scenePhase) private var phase
     /// end is the id of the conversation's true end.
@@ -232,11 +234,15 @@ struct PaneView: View {
                 Task { await model.send(text) }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-        .onAppear {
-            draft = place.draft(for: model.ref)
-            returning = place.reading
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            height = size.height
+            guard !refilled, size.width > 0, size.height > 0 else { return }
+            // His half-typed message goes in once the screen has its width: a field
+            // filled before that measures its text for a narrow one and stays tall.
+            refilled = true
+            Task { if draft.isEmpty { draft = place.draft(for: model.ref) } }
         }
+        .onAppear { returning = place.reading }
         .onChange(of: draft) { place.keep(draft, for: model.ref) }
         .background(Theme.bg.ignoresSafeArea())
         // The pane draws its own header, in the list's style, so the system's bar
