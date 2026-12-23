@@ -167,6 +167,9 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 		info.Account = &PaneAccount{User: user, Model: model}
 	}
 	info.Banner = bannerKind(rows, info.ModalLatched)
+	if p != nil && info.Banner == bannerNone && p.agentReader() == codexReader && p.codexQuestionOpen() {
+		info.Banner = bannerPicker
+	}
 	if p != nil && info.Banner == bannerNone {
 		info.Draft = p.statusDraft(rows, width)
 	}

@@ -172,7 +172,13 @@ func tryRows(p *Pane, message bool) ([]string, bool) {
 		return nil, true
 	}
 	var rows []string
-	ok := p.withScreen(func(e *vt.Emulator) { rows = copyScreenRows(e, message) })
+	codex := p.agentReader() == codexReader
+	ok := p.withScreen(func(e *vt.Emulator) {
+		rows = copyScreenRows(e, message)
+		if codex {
+			p.noteCodexOverlay(e)
+		}
+	})
 	return rows, ok
 }
 

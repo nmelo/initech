@@ -484,7 +484,7 @@ func (p *Pane) heldBackCount() int {
 		return n
 	}
 	if rows, ok := tryScreenRows(p); ok {
-		p.nativeQueued.Store(int32(r.read(rows).native))
+		p.nativeQueued.Store(int32(p.agentFrameFrom(rows).native))
 	}
 	return n + int(p.nativeQueued.Load())
 }

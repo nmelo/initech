@@ -22,15 +22,20 @@ const (
 func (p *Pane) agentFrameFrom(rows []string) agentFrame {
 	r := p.agentReader()
 	f := r.read(rows)
-	if r == codexReader && f.box {
-		p.codexBoxSeen.Store(true)
+	if r == codexReader {
+		if f.box {
+			p.codexBoxSeen.Store(true)
+		}
+		f = p.overCodexQuestion(f)
 	}
 	return f
 }
 
 func (p *Pane) readAgentFrame() agentFrame {
+	writes := p.writes.Load() // before the read: a later write makes it stale
 	rows, _ := tryMessageRows(p)
 	frame := p.agentFrameFrom(rows)
+	frame.writes = writes
 	if !frame.box && screenShowsModal(rows) {
 		frame.dialog = true
 	}
@@ -82,11 +87,11 @@ func (p *Pane) holdAgentMessage(m QueuedMessage, f agentFrame, reason string) Se
 	// Publish the hold before a drain or withdrawal can take the message.
 	p.noteReceipt(m, ReceiptHeld)
 	if m.HeldForDialog {
-		name := f.dialogName
-		if name == "" {
-			name = "modal open"
+		name := ""
+		if f.dialogName != "" {
+			name = " (" + f.dialogName + ")"
 		}
-		return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("held: %s is at a dialog (%s), %d ahead (receipt %s)", p.name, name, ahead, m.Receipt)}
+		return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("held: %s is at a dialog%s, nothing typed; it goes in when that closes, %d ahead (receipt %s)", p.name, name, ahead, m.Receipt)}
 	}
 	return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("held for %s: %s, %d ahead (receipt %s)", p.name, reason, ahead, m.Receipt)}
 }
@@ -294,7 +299,20 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 			beforeEnter = frame
 			seenQueued = seenQueued || proofText.queueIndex(r, frame.queued) != -1
 			seenAbove = seenAbove || seenQueued || proofText.userTurn(r, frame.transcript)
-			break
+			if !enter {
+				return SendVerdict{Outcome: DeliveryDelivered}
+			}
+			pressed := p.pressEnterOn(frame, keys)
+			if pressed == enterPressed {
+				break
+			}
+			if pressed == enterFailed {
+				if r == grokReader && keys != p.operatorKeys.Load() {
+					return notSubmitted()
+				}
+				return p.unknownAgentSend(start)
+			}
+			// The screen moved between the read and the key: read again.
 		}
 		if r == agyReader && frame.dialogName == agySlashMenu && frame.menuFilter == want && !before.busy && !p.dialogLatched() && !p.isClosing() {
 			return p.leaveAgyMenu(text, want, start)
@@ -313,22 +331,6 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 			return p.unknownAgentSend(start)
 		}
 		time.Sleep(composerEchoPoll)
-	}
-	if !enter {
-		return SendVerdict{Outcome: DeliveryDelivered}
-	}
-	if r == grokReader && keys != p.operatorKeys.Load() {
-		return notSubmitted()
-	}
-	pressEnter := func() bool {
-		if r == codexReader && keys != p.operatorKeys.Load() {
-			return false
-		}
-		wrote, _ := p.writeInputWait([]byte("\r"))
-		return wrote == childWritten
-	}
-	if !pressEnter() {
-		return p.unknownAgentSend(start)
 	}
 	entered := time.Now()
 	retried := false
@@ -411,7 +413,11 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 						p.untakenText = text
 						return notSubmitted()
 					}
-					if !pressEnter() {
+					switch pressed := p.pressEnterOn(f, keys); {
+					case pressed == enterStale && time.Since(deadline) < submitConfirmWindow:
+						time.Sleep(composerEchoPoll)
+						continue
+					case pressed != enterPressed:
 						return p.unknownAgentSend(start)
 					}
 					retried = true
@@ -429,6 +435,42 @@ func (p *Pane) typeAgentMessage(text string, enter bool, before agentFrame) Send
 		}
 		time.Sleep(composerEchoPoll)
 	}
+}
+
+// enterResult is what became of an Enter meant for one frame.
+type enterResult uint8
+
+const (
+	enterPressed enterResult = iota
+	enterStale               // not pressed: the screen is no longer the one judged
+	enterFailed              // not pressed, or not known: a person's key, a dialog, a closed or stuck pane
+)
+
+// pressEnterOn presses Enter for the draft read in f, and only while f is
+// still what the screen shows: a question that comes up in between must never
+// get it. The check runs where the byte is written, after anything queued.
+// Codex moves its idle screen all the time, so a stale frame is normal.
+func (p *Pane) pressEnterOn(f agentFrame, keys uint64) enterResult {
+	free := func() bool {
+		return p.operatorKeys.Load() == keys && !p.dialogLatched() && !p.isClosing()
+	}
+	if !free() {
+		return enterFailed
+	}
+	stale := false
+	wrote, _ := p.writeInputItemWait(&inputItem{data: []byte("\r"), current: func() bool {
+		// An Enter right behind replayed letters is taken as part of them
+		// (replayCodexEnterGap): that also asks for another look, later.
+		stale = p.outputPending.Load() || p.writes.Load() != f.writes || time.Now().Before(p.input.enterAfter)
+		return !stale && free()
+	}})
+	switch {
+	case wrote == childWritten:
+		return enterPressed
+	case wrote == childNotReached && stale && free():
+		return enterStale
+	}
+	return enterFailed
 }
 
 // agyMenuNotDelivered is the reason a send that opened agy's slash menu

@@ -58,6 +58,8 @@ type agentFrame struct {
 	nextTool      bool // Codex will submit these items at its next tool call.
 	busy, dialog  bool
 	dialogName    string
+	overlay       bool   // the dialog is drawn over a live input box
+	writes        uint64 // the screen writes this frame was read at (readAgentFrame)
 	// menuFilter is the text in agy's input box above its open slash menu,
 	// the text the menu filters on ("" when no menu is open).
 	menuFilter string

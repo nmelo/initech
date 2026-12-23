@@ -21,7 +21,7 @@ func (p *Pane) statusDraft(rows []string, width int) *string {
 	}
 
 	reader := p.agentReader()
-	f := reader.read(rows)
+	f := p.agentFrameFrom(rows)
 	if !f.box || f.codexScrolled || f.draftHidden > 0 {
 		return nil
 	}

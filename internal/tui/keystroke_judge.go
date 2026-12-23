@@ -129,7 +129,7 @@ func keystrokeClassifyRows(p *Pane, rows []string) keystrokeScreenRead {
 		if openCode {
 			f = readOpenCodeFrame(rows)
 		} else {
-			f = r.read(rows)
+			f = p.agentFrameFrom(rows)
 		}
 		switch {
 		case f.dialog && f.dialogName == agentFolderTrust:
