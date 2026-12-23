@@ -656,19 +656,57 @@ struct SmallKey: View {
     }
 }
 
+/// SendBox is what Send does to the message line. Its number names the field on
+/// the screen: a new number is a new, empty field. Dictation keeps its text in
+/// the field it writes to, whatever the app's value says, so after Send the
+/// line gets another field, and what is still written goes to one that is gone.
+@MainActor
+final class SendBox: ObservableObject {
+    @Published private(set) var fresh = 0
+    /// line takes the sent text out if the keyboard writes it into the new field.
+    var line = SentLine()
+    private var watch: Task<Void, Never>?
+    private var keyboard = false
+
+    /// press sends the line's text and empties it; the keyboard stays if it was up.
+    func press(_ draft: Binding<String>, typing: Bool = true, send: (String) -> Void) {
+        let text = draft.wrappedValue
+        line.sending(text)
+        draft.wrappedValue = ""
+        send(text)
+        keyboard = typing
+        fresh += 1
+        watch?.cancel()
+        watch = Task {
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            line.settled()
+        }
+    }
+
+    /// renew gives a new field for the same text: one he is not typing in keeps
+    /// the height it was first measured at, also when its width changes under it
+    /// (the pane is a narrow strip for a moment as it comes back).
+    func renew() { fresh += 1 }
+
+    /// takeKeyboard says, once, that the new field takes the keyboard over.
+    func takeKeyboard() -> Bool { defer { keyboard = false }; return keyboard }
+}
+
 /// InputBar is the box he types a message into.
 struct InputBar: View {
     @Binding var draft: String
+    /// box is what Send does to the line; a test gives its own to press it.
+    @StateObject private var box: SendBox
     let send: (String) -> Void
+
+    init(draft: Binding<String>, box: @autoclosure @escaping () -> SendBox = SendBox(), send: @escaping (String) -> Void) {
+        _draft = draft
+        _box = StateObject(wrappedValue: box())
+        self.send = send
+    }
+
     private var empty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @FocusState private var typing: Bool
-    /// line keeps the box empty after Send, against a late correction or dictation; watch ends it.
-    @State private var line = SentLine()
-    @State private var watch: Task<Void, Never>?
-    /// fresh numbers the field: a field he is not typing in keeps the height it
-    /// was first measured at, also when its width changes under it (the pane is
-    /// a narrow strip for a moment as it comes back). A new one is measured anew.
-    @State private var fresh = 0
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -684,22 +722,14 @@ struct InputBar: View {
                 // The lowercase prompt is what the field showed as its name; it is "Message" to VoiceOver and the tests.
                 .accessibilityLabel("Message")
                 .accessibilityIdentifier("Message")
-                .id(fresh)
+                .onAppear { if box.takeKeyboard() { typing = true } }
+                .id(box.fresh)
                 #if DEBUG
                 // -initech-debug-focus: the keyboard comes up by itself, so that state can be looked at from the Mac.
                 .onAppear { if UITestHooks.focus { DispatchQueue.main.async { typing = true } } }
                 #endif
             Button {
-                let text = draft
-                line.sending(text)
-                draft = ""
-                send(text)
-                // Dictation can end some seconds after Send, and writes its text again.
-                watch?.cancel()
-                watch = Task {
-                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
-                    line.settled()
-                }
+                box.press($draft, typing: typing, send: send)
             } label: {
                 Text("send").font(Theme.mono(.footnote, .bold)).lineLimit(1).fixedSize()
                     .dynamicTypeSize(...Theme.largestInHeader)
@@ -716,9 +746,9 @@ struct InputBar: View {
         .frame(minHeight: Theme.barHeight)
         .background(Theme.bar.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
-        .onChange(of: draft) { old, now in if let left = line.left(in: now, from: old) { draft = left } }
+        .onChange(of: draft) { old, now in if let left = box.line.left(in: now, from: old) { draft = left } }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { old, now in
-            if old != now, !typing, !draft.isEmpty { fresh += 1 }
+            if old != now, !typing, !draft.isEmpty { box.renew() }
         }
     }
 }
