@@ -135,13 +135,11 @@ func TestLabelledBox_ASendIntoTheNamedPaneIsDelivered(t *testing.T) {
 }
 
 // AC3: the text stays in the box through the resend: not delivered.
-func TestLabelledBox_LeftInTheBoxIsNotDelivered(t *testing.T) {
+func TestLabelledBox_LeftInTheBoxIsHeld(t *testing.T) {
 	nma5Window(t, 300*time.Millisecond)
 	f := cnpFake(t, cnpName("long", 32), cnpLong, func(int) bool { return false })
 	p, _ := pkinSendRigSized(t, f, 32, 30)
-	if v := pkinSend(p, cnpLong); v.Outcome != DeliveryNotDelivered {
-		t.Fatalf("our text left in the box answered %q (%s), want not delivered", v.Outcome, v.Reason)
-	}
+	checkHeld(t, p, pkinSend(p, cnpLong), inTheBox)
 	if n := f.enters.Load(); n != 2 {
 		t.Errorf("%d Enters, want the send and one resend", n)
 	}

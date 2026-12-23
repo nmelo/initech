@@ -366,11 +366,10 @@ func TestAgentSendHeldReceiptAndRelease(t *testing.T) {
 				for i, msg := range []string{keep[0], "withdraw this message", keep[1]} {
 					resp := call("send_after", msg, "eng1")
 					want := fmt.Sprintf("%d ahead, nothing typed; ", i+native)
-					_, id, found := strings.Cut(resp.Data, want)
-					if !found || resp.Delivery != DeliveryHeld {
+					if !strings.Contains(resp.Data, want) || resp.Delivery != DeliveryHeld {
 						t.Fatalf("send %d: %+v; want %s", i, resp, want)
 					}
-					ids = append(ids, strings.TrimSuffix(id, ")"))
+					ids = append(ids, receiptOf(resp.Data))
 				}
 				entries, err := readHeldFile(w.path)
 				if err != nil || len(entries) != 3 || entries[1].Receipt != ids[1] {

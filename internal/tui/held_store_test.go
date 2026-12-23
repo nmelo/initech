@@ -89,9 +89,11 @@ func TestHeldFile_HeldMailAcrossAWindowOneRestart(t *testing.T) {
 				t.Fatalf("held before the restart: %d, want 2", n)
 			}
 
-			var before func(*Pane)
-			if kind == heldKindSuspended {
-				before = parkForTest
+			before := func(p *Pane) {
+				p.noBracketedPaste = true // a Claude that draws no box takes one message, and the next waits
+				if kind == heldKindSuspended {
+					parkForTest(p)
+				}
 			}
 			fresh := restartHeldWindow(t, root, before)
 			got := queueTexts(fresh.p)
