@@ -41,7 +41,7 @@ func TestDNDCount_OffTheRibbonIsUnchanged(t *testing.T) {
 	empty := dndRibbon(t, dndRibbonPane())
 	p := dndRibbonPane()
 	p.mu.Lock()
-	p.messageQueue = []QueuedMessage{{Text: "a", HeldForDialog: true}, {Text: "b", HeldForDialog: true}}
+	p.messageQueue = []QueuedMessage{{Message: made(Message{Text: "a"}), HeldForDialog: true}, {Message: made(Message{Text: "b"}), HeldForDialog: true}}
 	p.mu.Unlock()
 	if got := dndRibbon(t, p); got != empty {
 		t.Errorf("off with 2 queued: %q, want today's %q", got, empty)

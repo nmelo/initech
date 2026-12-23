@@ -420,7 +420,8 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 	var pv PaneView
 	var concretePane *Pane
 	var queued, joined bool
-	var queueRefused string // the cap's refusal for a suspended pane (ini-pt3j)
+	var wakeMessage *Message // the one queued for a suspended pane
+	var queueRefused string  // the cap's refusal for a suspended pane (ini-pt3j)
 	var wakeVerdict SendVerdict
 	var queuedAhead int
 	var notRunning error
@@ -463,6 +464,7 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 			clean, _ := cleanMessage(req.Text)
 			o := req.origin()
 			wakeVerdict, joined = lp.queueNew(clean, req.Enter, o, func(o sendOrigin) SendVerdict {
+				wakeMessage = o.Msg
 				return lp.queueForWake(req.Text, req.Enter, o)
 			})
 			if joined {
@@ -518,7 +520,7 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 				// Held, not lost (ini-49q): the message is on the pane's
 				// queue, and the gate's clearing wakes it and delivers.
 				LogInfo("ipc", "send held at the machine ceiling", "target", req.Target)
-				concretePane.noteReceiptKind(QueuedMessage{Receipt: wakeVerdict.Receipt, From: req.origin().From, Time: time.Now()}, ReceiptKindCeiling, ReceiptHeld, "")
+				concretePane.noteReceiptKind(QueuedMessage{Message: wakeMessage}, ReceiptKindCeiling, ReceiptHeld, "")
 				if wakeVerdict.Outcome == DeliveryHeld {
 					wakeVerdict.Reason = strings.TrimSuffix(wakeVerdict.Reason, receiptLine(wakeVerdict.Receipt)) + "; " + CeilingDeferral
 					writeIPCResponse(conn, verdictIPCResponse(req.Target, wakeVerdict, ""))
@@ -727,8 +729,9 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	if claudeSubmit {
 		if refusal := shortPaneRefusal(pane.Name(), text, pane); refusal != "" {
 			LogInfo("inject", "send refused: pane too short to confirm a long message", "pane", pane.Name(), "reason", refusal)
+			from := pane.beingSent(text, enter).From
 			pane.mu.Lock()
-			from, waited := pane.sendFrom, pane.sendWaited
+			waited := pane.sendWaited
 			pane.mu.Unlock()
 			// A caller waiting on the verdict tells the sender (exit 1); a
 			// send nobody waits on (held or queued mail drained later)
@@ -1400,8 +1403,8 @@ func keepUnknownSubmit(pane *Pane, ps *pendingSubmit) {
 	if kept {
 		// A drain settles this receipt as unconfirmed on return. A later
 		// proven Enter must update the same receipt and report to its owner.
-		if pane.sendReceipt != "" {
-			ps.receipt, ps.from = pane.sendReceipt, pane.sendFrom
+		if m := pane.sending; m != nil {
+			ps.receipt, ps.from = m.Receipt, m.From
 		}
 		pane.pendingSubmit = ps
 	}
@@ -1634,10 +1637,8 @@ func (t *TUI) injectText(pane *Pane, m QueuedMessage) SendVerdict {
 	defer pane.waitTypingHold()()
 	pane.sendMu.Lock()
 	defer pane.sendMu.Unlock()
-	pane.setSendFrom(m.From) // a re-hold keeps the sender (ini-8rkg)
-	defer pane.setSendFrom("")
-	pane.setSendReceipt(m.Receipt) // and its receipt (ini-yjcy)
-	defer pane.setSendReceipt("")
+	pane.setSending(m.Message) // a re-hold keeps the sender and receipt (ini-8rkg, ini-yjcy)
+	defer pane.setSending(nil)
 	return sendPaneTextLocked(pane, m.Text, m.Enter)
 }
 
@@ -1797,21 +1798,22 @@ func withholdSubmit(pane *Pane, ps *pendingSubmit, tailBefore, lastPolled string
 	ps.withheldAt = time.Now()
 	ps.deadline = ps.withheldAt.Add(withheldSubmitWindow)
 	ps.tailAtWithhold = tail
+	m := pane.beingSent("", true)
+	ps.from, ps.receipt = m.From, m.Receipt
 	pane.mu.Lock()
-	ps.from, ps.receipt = pane.sendFrom, pane.sendReceipt
 	waited := pane.sendWaited
 	pane.mu.Unlock()
 	if utf8.RuneCountInString(ps.bodyFlat) < minProvenRunes {
 		const why = "too short to prove it is ours"
+		if _, announced := pane.book().lookup(pane.name, ps.receipt); !announced {
+			ps.receipt = "" // refused with its answer: no hold ever named it
+		}
 		if waited {
 			ps.from = "" // the synchronous refusal is the sender's one report
 		}
 		pane.finishUnsubmitted(ps, why)
 		return SendVerdict{Outcome: DeliveryNotDelivered, Receipt: ps.receipt,
 			Reason: fmt.Sprintf("not submitted: %s; your text is in %s's box, peek %s", why, pane.name, pane.name)}
-	}
-	if ps.receipt == "" {
-		ps.receipt = newAgentReceipt()
 	}
 	pane.noteReceiptKind(ps.message(), "withheld", ReceiptHeld, "")
 

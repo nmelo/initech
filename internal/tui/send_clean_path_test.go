@@ -75,7 +75,7 @@ func TestCleanPath_AWindowTwoForwardTypesTheCleanBody(t *testing.T) {
 func TestCleanPath_TheWakeDrainTypesTheCleanBody(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		tui, p, f := rig47vy(t)
-		tui.injectText(p, QueuedMessage{Text: hostile47vy, Enter: true})
+		tui.injectText(p, QueuedMessage{Message: made(Message{Text: hostile47vy, Enter: true})})
 		assertCleanPaste(t, "wake drain", f)
 	})
 }

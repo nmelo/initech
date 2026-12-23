@@ -207,7 +207,7 @@ func TestDNDEnd_TheDaemonTickEndsIt(t *testing.T) {
 // applies there; nothing about it is written to the layout or fleet state.
 func TestDNDEnd_ARestartClearsItAndReleasesTheCarriedMail(t *testing.T) {
 	old, _, _ := dndPane(t, "a")
-	dialogMail := QueuedMessage{Text: "[from c] dialog", Enter: true, Time: time.Now().Add(-time.Minute), HeldForDialog: true}
+	dialogMail := QueuedMessage{Message: made(Message{Text: "[from c] dialog", Enter: true, Time: time.Now().Add(-time.Minute)}), HeldForDialog: true}
 	old.enqueue(dialogMail)
 	old.startDND()
 	old.SendTextVerdict("[from b] carried", true)
@@ -236,7 +236,7 @@ func TestDNDEnd_AResumeClearsIt(t *testing.T) {
 	parked := NewParkedPane(PaneConfig{Name: "a", Command: []string{"sh", "-c", "echo up; sleep 5"}}, 10, 40)
 	tu.panes = append(tu.panes, parked)
 	parked.startDND()
-	parked.enqueue(QueuedMessage{Text: "[from b] parked", Enter: true, Time: time.Now(), DND: true})
+	parked.enqueue(QueuedMessage{Message: made(Message{Text: "[from b] parked", Enter: true, Time: time.Now()}), DND: true})
 	if err := tu.resumePane(parked, "test"); err != nil {
 		t.Fatalf("resume: %v", err)
 	}

@@ -207,13 +207,6 @@ func (b *receiptBook) pruneLocked() {
 	b.ended = kept
 }
 
-// mintReceipt gives m a receipt when it has none.
-func mintReceipt(m *QueuedMessage) {
-	if m.Receipt == "" {
-		m.Receipt = newAgentReceipt()
-	}
-}
-
 // noteReceipt records m's receipt in state and tells the window of the
 // change. A message with no receipt is not recorded.
 func (p *Pane) noteReceipt(m QueuedMessage, state string) {

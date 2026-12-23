@@ -103,7 +103,7 @@ func TestBoxText_ClosingThePaneEndsTheRecord(t *testing.T) {
 	r, w := memPipe(t)
 	defer r.Close()
 	p := &Pane{name: "seat", agentType: "codex", ptmx: w, alive: true, eventCh: make(chan AgentEvent, 8)}
-	p.boxText = &boxText{msg: QueuedMessage{Text: "x", From: "owner", Receipt: "R1"}, kept: true}
+	p.boxText = &boxText{msg: QueuedMessage{Message: made(Message{Text: "x", From: "owner", Receipt: "R1"})}, kept: true}
 	p.releaseTerminal()
 	if p.boxText != nil || p.book().state("", "R1").State != ReceiptUnconfirmed {
 		t.Fatalf("record %v, receipt %+v", p.boxText, p.book().state("", "R1"))
@@ -261,7 +261,7 @@ func TestBoxText_AFailedWatchLineIsLeftToTheWatch(t *testing.T) {
 		s.ignores = 99
 		s.p.receipts = newReceiptBook()
 		s.p.mu.Lock()
-		s.p.messageQueue = []QueuedMessage{{Text: "[from initech, watch w1] FIRED: look", Enter: true, From: initechSender, Receipt: "R1", WatchIDs: []string{"w1"}, Time: time.Now()}}
+		s.p.messageQueue = []QueuedMessage{{Message: made(Message{Text: "[from initech, watch w1] FIRED: look", Enter: true, From: initechSender, Receipt: "R1", WatchIDs: []string{"w1"}, Time: time.Now()})}}
 		s.p.mu.Unlock()
 		s.p.drainAgentQueue()
 		s.ticks(2 * time.Minute)

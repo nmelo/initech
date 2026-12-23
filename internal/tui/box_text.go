@@ -34,6 +34,7 @@ const (
 // boxText is the record. Guarded by the pane's sendMu.
 type boxText struct {
 	msg        QueuedMessage // exact text, sender, receipt and time
+	text       string        // what was typed: the message, cleaned
 	want       string        // the text as a box shows it whole
 	proof      messageProof
 	keys       uint64     // the count of people's keys before the paste
@@ -86,7 +87,7 @@ func (r agentReader) foldLabel(draft, text string) (ours, folded bool) {
 
 // holds reports whether f's box holds exactly our text and nothing else.
 func (b *boxText) holds(p *Pane, f agentFrame) bool {
-	r, text := p.agentReader(), b.msg.Text
+	r, text := p.agentReader(), b.text
 	if !f.box || f.draft == "" || p.operatorKeys.Load() != b.keys {
 		return false
 	}
@@ -124,10 +125,10 @@ func (b *boxText) holdsExactly(p *Pane, f agentFrame) bool {
 	if !b.holds(p, f) {
 		return false
 	}
-	if _, folded := r.foldLabel(f.draft, b.msg.Text); folded || f.codexScrolled || f.draftHidden > 0 {
+	if _, folded := r.foldLabel(f.draft, b.text); folded || f.codexScrolled || f.draftHidden > 0 {
 		return true
 	}
-	return r.matchesUntakenDraft(f.paddedRows, b.msg.Text) || r.matchesUntakenDraft(f.paddedRows, b.want)
+	return r.matchesUntakenDraft(f.paddedRows, b.text) || r.matchesUntakenDraft(f.paddedRows, b.want)
 }
 
 // count adds a read to n, one of the two counters above. A send, a drain and
@@ -145,15 +146,16 @@ func (b *boxText) count(n *int, now time.Time) {
 func (p *Pane) newBoxText(text string, before agentFrame, keys uint64) *boxText {
 	r := p.agentReader()
 	want := strings.TrimSpace(text)
-	b := &boxText{want: want, proof: newMessageProof(want), keys: keys, before: before}
+	b := &boxText{text: text, want: want, proof: newMessageProof(want), keys: keys, before: before}
 	b.turnBefore = b.proof.queueIndex(r, before.queued) != -1 || b.proof.userTurn(r, before.transcript)
 	p.mu.Lock()
-	b.msg = QueuedMessage{Enter: true, From: p.sendFrom, Receipt: p.sendReceipt, Time: time.Now()}
-	if p.heldTyping != nil {
-		b.msg = *p.heldTyping // a drain is typing it
-	}
+	drained := p.heldTyping
 	p.mu.Unlock()
-	b.msg.Text = text
+	if drained != nil {
+		b.msg = *drained // a drain is typing it
+	} else {
+		b.msg = QueuedMessage{Message: p.beingSent(text, true)}
+	}
 	return b
 }
 
@@ -175,7 +177,6 @@ func (p *Pane) keepBoxText(b *boxText) SendVerdict {
 	if p.operatorKeys.Load() != b.keys {
 		return p.endBoxText(b, p.typedAfterVerdict())
 	}
-	mintReceipt(&b.msg)
 	b.waitSince = time.Now()
 	b.kept = true
 	p.boxText = b
@@ -231,7 +232,7 @@ func (p *Pane) tellBoxSender(b *boxText, v SendVerdict) {
 	if v.Outcome == DeliveryDelivered {
 		what = "went in at " + time.Now().Format("15:04")
 	}
-	p.noteTold(b.msg.From, b.msg.Receipt)
+	p.noteTold(b.msg.Message)
 	line := fmt.Sprintf("your message to %s%s: %s", p.name, receiptLine(b.msg.Receipt), what)
 	deliverReport(p.eventCh, p.eventQuit, p.reportSink.Load(), b.msg.lateEvent(p.name, line, v.Outcome == DeliveryDelivered))
 }
@@ -439,11 +440,10 @@ func (p *Pane) leaveBoxText(b *boxText, why string) {
 // where the first line went.
 func (p *Pane) correctBoxSender(b *boxText, v SendVerdict) {
 	p.settleReceipt(b.msg, v)
-	p.mu.Lock()
-	if m := p.lastSent[b.msg.From]; m != nil && m.receipt == b.msg.Receipt {
-		m.told = false // the same words again are "already submitted" once
-	}
-	p.mu.Unlock()
+	mail := p.mailbox()
+	mail.mu.Lock()
+	b.msg.told = false // the same words again are "already submitted" once
+	mail.mu.Unlock()
 	line := fmt.Sprintf("your message to %s%s did go in, at %s", p.name, receiptLine(b.msg.Receipt), time.Now().Format("15:04"))
 	ev := b.msg.lateEvent(p.name, line, true)
 	if ev.End == endGood {

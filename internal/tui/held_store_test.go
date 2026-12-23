@@ -380,8 +380,8 @@ func TestHeldFile_HeldMailGoesBackAheadOfNewMail(t *testing.T) {
 // typing, the drain's (redelivering) and the resume loop's (typingNext).
 func TestHeldFile_AMessageBeingTypedIsWrittenAsTyping(t *testing.T) {
 	p := &Pane{name: "eng1"}
-	p.beginRedelivery(QueuedMessage{Text: "DRAIN", Time: heldT0})
-	p.typeInHand([]QueuedMessage{{Text: "RESUME-A", Time: heldT0}, {Text: "RESUME-B", Time: heldT0}})
+	p.beginRedelivery(QueuedMessage{Message: made(Message{Text: "DRAIN", Time: heldT0})})
+	p.typeInHand([]QueuedMessage{{Message: made(Message{Text: "RESUME-A", Time: heldT0})}, {Message: made(Message{Text: "RESUME-B", Time: heldT0})}})
 	p.typingNext()
 	got := map[string]string{}
 	for _, e := range p.heldSnapshot() {

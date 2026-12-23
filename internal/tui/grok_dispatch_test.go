@@ -167,7 +167,7 @@ func TestGrokRejectsCommands(t *testing.T) {
 		}
 		events := make(chan AgentEvent, 8)
 		p.eventCh = events
-		p.holdAgentMessage(QueuedMessage{Text: "/help", Enter: true, From: "sender", HeldForAgent: true}, agentFrame{}, "test")
+		p.holdAgentMessage(QueuedMessage{Message: made(Message{Text: "/help", Enter: true, From: "sender"}), HeldForAgent: true}, agentFrame{}, "test")
 		p.drainAgentQueue()
 		synctest.Wait()
 		var reports []string

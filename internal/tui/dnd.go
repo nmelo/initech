@@ -57,9 +57,9 @@ type sendOrigin struct {
 	// itself (initech send), so a refusal before typing is said once, by the
 	// verdict, not also by a line (ini-w6kr).
 	Waiting bool
-	// Receipt: a message re-sent from a queue keeps the receipt it was held
-	// with; a hold mints one only when this is empty (ini-yjcy).
-	Receipt string
+	// Msg: the message itself, once it is made. A re-send from a queue brings
+	// its own, so it keeps its receipt (ini-yjcy).
+	Msg *Message
 	// Verify walks from the caller's connection to its process and reports
 	// whether that is From. nil for a sender nobody can check: another
 	// machine, another window, a schedule.
@@ -332,12 +332,11 @@ func (p *Pane) holdIfDND(text string, enter bool, o sendOrigin) (SendVerdict, bo
 		held.Reason = withReceipt(held.Reason, m.Receipt)
 		return held, true
 	}
-	m := QueuedMessage{Text: text, Enter: enter, Time: now, DND: true, From: o.From, Receipt: o.Receipt, After: o.After}
+	m := QueuedMessage{Message: o.message(text, enter), DND: true, After: o.After}
 	if limit := p.queueLimitLocked(m); limit != "" {
 		LogInfo("dnd", "SEND NOT DELIVERED: do-not-disturb queue at its limit", "pane", p.name, "queued", len(p.messageQueue), "limit", limit)
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: queueRefusal(p.name, limit, p.dndWhenLocked())}, true
 	}
-	mintReceipt(&m) // every pane, Claude too (ini-yjcy)
 	held.Receipt = m.Receipt
 	held.Reason = withReceipt(held.Reason, m.Receipt)
 	p.messageQueue = append(p.messageQueue, m)

@@ -54,26 +54,7 @@ func (p *Pane) enqueueHeldWhen(text string, enter bool, when string) string {
 // enqueueHeldReceipt is enqueueHeldWhen returning the held message's receipt
 // too (ini-yjcy): the send's own when it is a queued message re-sent.
 func (p *Pane) enqueueHeldReceipt(text string, enter bool, when string) (refusal, receipt string) {
-	p.mu.Lock()
-	from, receipt := p.sendFrom, p.sendReceipt
-	p.mu.Unlock()
-	return p.enqueueReceipt(QueuedMessage{Text: text, Enter: enter, Time: time.Now(), HeldForDialog: true, From: from, Receipt: receipt}, when)
-}
-
-// setSendFrom records whose send the send path is typing, for a hold inside
-// it (enqueueHeld). The caller holds sendMu around the send it names.
-func (p *Pane) setSendFrom(from string) {
-	p.mu.Lock()
-	p.sendFrom = from
-	p.mu.Unlock()
-}
-
-// setSendReceipt records the receipt of the queued message being re-sent,
-// for a hold inside the send (ini-yjcy). The caller holds sendMu.
-func (p *Pane) setSendReceipt(id string) {
-	p.mu.Lock()
-	p.sendReceipt = id
-	p.mu.Unlock()
+	return p.enqueueReceipt(QueuedMessage{Message: p.beingSent(text, enter), HeldForDialog: true}, when)
 }
 
 // setSendWaited records whether a caller waits on the verdict of the send
@@ -257,7 +238,7 @@ func (p *Pane) endEmptyBoxHolds(now time.Time) int {
 		if m.From != "" {
 			ev := m.lateEvent(p.name, line, false)
 			ev.Time = now
-			p.noteTold(m.From, m.Receipt)
+			p.noteTold(m.Message)
 			p.reportEvent(ev)
 		}
 	}

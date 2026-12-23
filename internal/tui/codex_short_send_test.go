@@ -278,7 +278,7 @@ func TestCodexShortSendWatch(t *testing.T) {
 			"  result before sharing the summary with the team.\n" +
 			"  (its deadline came)\n\n  main · Model · Context 22% used · weekly 63% left\n  tab to queue message"
 		child.after = status + "\n\n" + shortCodexBox
-		m := QueuedMessage{Text: body, Enter: true, From: initechSender, HeldForAgent: true, WatchIDs: []string{w.ID}}
+		m := QueuedMessage{Message: made(Message{Text: body, Enter: true, From: initechSender, WatchIDs: []string{w.ID}}), HeldForAgent: true}
 		refusal, id := p.enqueueReceipt(m, sendAgainWhenResumes)
 		if refusal != "" || id == "" {
 			t.Fatalf("watch hold: %q, receipt %q", refusal, id)

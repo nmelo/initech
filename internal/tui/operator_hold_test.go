@@ -707,7 +707,7 @@ func TestOperatorHoldPausesQueuedMail(t *testing.T) {
 				withTypingHold(t, 4*time.Second, 30*time.Second)
 				var p *Pane
 				var f *pkinFake
-				m := QueuedMessage{Text: holdBody, Enter: true}
+				m := QueuedMessage{Message: made(Message{Text: holdBody, Enter: true})}
 				if kind == "agent" {
 					idle := agentCapture(t, "local-codex-0170-idle")
 					_, p, f = agentCaptureRig(t, "codex", idle)
@@ -744,7 +744,7 @@ func TestOperatorHoldAllowsWithdrawalDuringPause(t *testing.T) {
 		withTypingHold(t, 4*time.Second, 30*time.Second)
 		_, p, f := agentCaptureRig(t, "codex", agentCapture(t, "local-codex-0170-idle"))
 		p.receipts = newReceiptBook()
-		m := QueuedMessage{Text: holdBody, Enter: true, Receipt: "waiting", From: "sender"}
+		m := QueuedMessage{Message: made(Message{Text: holdBody, Enter: true, Receipt: "waiting", From: "sender"})}
 		p.messageQueue = []QueuedMessage{m}
 		p.noteReceipt(m, ReceiptHeld)
 		p.SendKey(holdKey('k'))

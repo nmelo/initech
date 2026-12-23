@@ -18,7 +18,7 @@ func fillQueue(p *Pane, n, size int) {
 	body := strings.Repeat("x", size)
 	p.mu.Lock()
 	for i := 0; i < n; i++ {
-		p.messageQueue = append(p.messageQueue, QueuedMessage{Text: itoa(i) + body[len(itoa(i)):], Enter: true, Time: time.Now()})
+		p.messageQueue = append(p.messageQueue, QueuedMessage{Message: made(Message{Text: itoa(i) + body[len(itoa(i)):], Enter: true, Time: time.Now()})})
 	}
 	p.mu.Unlock()
 }
@@ -104,15 +104,15 @@ func TestQueueCap_TheSeventeenthSixtyFourKiBMessageIsRefusedByBytes(t *testing.T
 // exactly 1 MiB; one byte more is refused.
 func TestQueueCap_AnEmptyQueueTakesUpToOneMiB(t *testing.T) {
 	p := &Pane{name: "a"}
-	if r := p.enqueueOrRefuse(QueuedMessage{}, sendAgainWhenResumes); r != "" {
+	if r := p.enqueueOrRefuse(QueuedMessage{Message: made(Message{})}, sendAgainWhenResumes); r != "" {
 		t.Fatalf("an empty message was refused: %q", r)
 	}
 	p = &Pane{name: "a"}
-	if r := p.enqueueOrRefuse(QueuedMessage{Text: strings.Repeat("x", maxQueueBytes)}, sendAgainWhenResumes); r != "" {
+	if r := p.enqueueOrRefuse(QueuedMessage{Message: made(Message{Text: strings.Repeat("x", maxQueueBytes)})}, sendAgainWhenResumes); r != "" {
 		t.Fatalf("1 MiB on an empty queue was refused: %q", r)
 	}
 	p = &Pane{name: "a"}
-	if r := p.enqueueOrRefuse(QueuedMessage{Text: strings.Repeat("x", maxQueueBytes+1)}, sendAgainWhenResumes); r == "" || p.QueuedMessageCount() != 0 {
+	if r := p.enqueueOrRefuse(QueuedMessage{Message: made(Message{Text: strings.Repeat("x", maxQueueBytes+1)})}, sendAgainWhenResumes); r == "" || p.QueuedMessageCount() != 0 {
 		t.Fatalf("1 MiB + 1 was taken (refusal %q)", r)
 	}
 }
@@ -148,7 +148,7 @@ func TestQueueCap_ADNDRefusalNamesHowTheHoldEnds(t *testing.T) {
 func TestQueueCap_PuttingBackAHeldMessageDropsNothing(t *testing.T) {
 	p := &Pane{name: "a"}
 	fillQueue(p, maxMessageQueue, 4)
-	p.requeueFront(QueuedMessage{Text: "back", Enter: true})
+	p.requeueFront(QueuedMessage{Message: made(Message{Text: "back", Enter: true})})
 	q := queueTexts(p)
 	if len(q) != maxMessageQueue+1 || q[0] != "back" || q[len(q)-1] != itoa(maxMessageQueue-1)+"x" {
 		t.Fatalf("queue %d, first %q last %q: want all kept", len(q), q[0], q[len(q)-1])

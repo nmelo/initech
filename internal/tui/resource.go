@@ -432,13 +432,10 @@ func formatRSSHuman(kb int64) string {
 // is refused and nothing held is dropped.
 const maxMessageQueue = 500
 
-// QueuedMessage is a message waiting to be delivered to a suspended pane.
-// On resume, the queue is drained in FIFO order via injectText.
+// QueuedMessage is a message's place in a pane's queue: which message, and
+// why it waits. On resume, the queue is drained in FIFO order via injectText.
 type QueuedMessage struct {
-	Receipt string
-	Text    string
-	Enter   bool
-	Time    time.Time
+	*Message
 	// HeldForDialog marks a message deferred because a dialog was open
 	// (ini-7txh), as opposed to mail queued for a suspended pane. Only held
 	// messages are subject to heldMessageDeadline (ini-1898).
@@ -459,12 +456,6 @@ type QueuedMessage struct {
 	// waits for a dialog like held mail, its deadline counted from Released.
 	DND      bool
 	Released time.Time
-	// From is who sent it, as the send path names its origin (an agent, the
-	// operator, a peer): the held file keeps it, so a message that cannot be
-	// delivered after a restart is said to its sender (ini-8rkg).
-	From string
-	// WatchIDs: the watch endings this watch line carries (ini-kbpo).
-	WatchIDs []string
 	// watchPending holds a watch line in the queue, untyped, until its
 	// MarkHanded is on disk; drains stop at it. Never in the held file.
 	watchPending bool
@@ -531,7 +522,7 @@ func (p *Pane) EnqueueMessage(text string, enter bool) bool {
 // EnqueueMessageFrom is EnqueueMessage naming the sender, which the held
 // file keeps (ini-8rkg).
 func (p *Pane) EnqueueMessageFrom(text string, enter bool, from string) bool {
-	return p.enqueueOrRefuse(QueuedMessage{Text: text, Enter: enter, Time: time.Now(), From: from}, sendAgainWhenResumes) != ""
+	return p.enqueueOrRefuse(QueuedMessage{Message: newMessage(text, from, enter)}, sendAgainWhenResumes) != ""
 }
 
 // enqueue appends m, or refuses it at the cap; it reports whether it refused.
@@ -551,8 +542,8 @@ func (p *Pane) enqueueOrRefuse(m QueuedMessage, when string) string {
 	return refusal
 }
 
-// enqueueReceipt is enqueueOrRefuse that mints the held message's receipt
-// when it has none and returns it (ini-yjcy); a refused message gets none.
+// enqueueReceipt is enqueueOrRefuse that returns the held message's receipt
+// (ini-yjcy); a refused message gets none.
 func (p *Pane) enqueueReceipt(m QueuedMessage, when string) (refusal, receipt string) {
 	defer p.heldChanged() // the held file follows every change (ini-8rkg)
 	p.mu.Lock()
@@ -561,7 +552,6 @@ func (p *Pane) enqueueReceipt(m QueuedMessage, when string) (refusal, receipt st
 		p.mu.Unlock()
 		return queueRefusal(p.name, limit, when), ""
 	}
-	mintReceipt(&m)
 	p.messageQueue = append(p.messageQueue, m)
 	p.mu.Unlock()
 	p.noteReceipt(m, ReceiptHeld)
@@ -707,7 +697,7 @@ func (p *Pane) drainModalQueue() {
 			return
 		}
 		p.beginRedelivery(m)
-		v := p.sendText(m.Text, m.Enter, true, sendOrigin{From: m.From, Receipt: m.Receipt})
+		v := p.sendText(m.Text, m.Enter, true, sendOrigin{From: m.From, Msg: m.Message})
 		if !p.endRedelivery() {
 			return // re-held at the front: the dialog is back; wait for it.
 		}
@@ -826,7 +816,7 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 			// SendText delivers if the live pane is up, or queues and
 			// re-triggers (on its own goroutine, which waits on this same
 			// name lock) if the winner's process died and it is parked again.
-			v := current.sendText(m.Text, m.Enter, true, sendOrigin{From: m.From, Receipt: m.Receipt})
+			v := current.sendText(m.Text, m.Enter, true, sendOrigin{From: m.From, Msg: m.Message})
 			if v.Receipt == "" {
 				current.settleReceipt(m, v)
 			}

@@ -13,19 +13,6 @@ import (
 // same words from the same sender join his newest message to that agent. Only
 // the newest: A, B, A is three messages.
 
-// sentMail is a sender's newest message to a pane, entered before the send
-// waits for anything. Guarded by Pane.mu.
-type sentMail struct {
-	text    string
-	receipt string
-	running bool      // the send is still on its way: waiting, or typing
-	joined  bool      // the same words came again meanwhile, and were promised the end
-	went    time.Time // when it went in, for one that ended with its answer
-	told    bool      // the sender knows that it went in
-	unknown bool      // it ended "may have arrived"
-	refused bool      // a resend was already told that it may have arrived
-}
-
 // reachedByLine reports whether a line about an end gets to from. The app, a
 // terminal and a sender with no name are answered, but never sent a line of
 // success.
@@ -33,41 +20,39 @@ func reachedByLine(from string) bool {
 	return from != "" && from != operatorSender && from != outsideSender
 }
 
-// beginSend enters the message as from's newest one, or joins it to the same
-// words of his that are on their way at this moment. One lock covers the look
-// and the entry, so of two sends in the same instant one always joins.
-func (p *Pane) beginSend(text string, o *sendOrigin) (*sentMail, SendVerdict, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if v, ok := p.joinRunningLocked(text, o.From); ok {
-		return nil, v, true
+// beginSend enters m as its sender's newest message, before the send waits for
+// anything, or joins it to the same words of his that are on their way at this
+// moment. One lock covers the look and the entry, so of two sends in the same
+// instant one always joins.
+func (p *Pane) beginSend(m *Message) (SendVerdict, bool) {
+	mail := p.mailbox()
+	mail.mu.Lock()
+	defer mail.mu.Unlock()
+	if v, ok := p.joinRunningLocked(mail, m.Text, m.From); ok {
+		return v, true
 	}
-	if o.Receipt == "" {
-		o.Receipt = newAgentReceipt()
-	}
-	m := &sentMail{text: text, receipt: o.Receipt, running: true}
-	if p.lastSent == nil {
-		p.lastSent = map[string]*sentMail{}
-	}
-	p.lastSent[o.From] = m
-	return m, SendVerdict{}, false
+	m.running = true
+	mail.by[m.From] = m
+	return SendVerdict{}, false
 }
 
-func (p *Pane) joinRunningLocked(text, from string) (SendVerdict, bool) {
-	m := p.lastSent[from]
-	if m == nil || !m.running || m.text != text {
+// joinRunningLocked runs under mail's lock.
+func (p *Pane) joinRunningLocked(mail *newestMail, text, from string) (SendVerdict, bool) {
+	m := mail.by[from]
+	if m == nil || !m.running || m.Text != text {
 		return SendVerdict{}, false
 	}
 	m.joined = true
-	return SendVerdict{Outcome: DeliveryHeld, Receipt: m.receipt,
-		Reason: fmt.Sprintf("held: the same message is on its way to %s and goes in once; do not send it again (receipt %s)", p.name, m.receipt)}, true
+	return SendVerdict{Outcome: DeliveryHeld, Receipt: m.Receipt,
+		Reason: fmt.Sprintf("held: the same message is on its way to %s and goes in once; do not send it again (receipt %s)", p.name, m.Receipt)}, true
 }
 
 // endSend records how the send answered. A resend that joined it was promised
 // the end, so an answer that is one is also told by receipt and line.
-func (p *Pane) endSend(m *sentMail, from string, v SendVerdict) {
+func (p *Pane) endSend(m *Message, v SendVerdict) {
 	waits := v.Outcome == DeliveryHeld || v.Outcome == DeliveryDeferred || v.Receipt != ""
-	p.mu.Lock()
+	mail := p.mailbox()
+	mail.mu.Lock()
 	m.running = false
 	joined := m.joined && !waits
 	switch {
@@ -77,9 +62,9 @@ func (p *Pane) endSend(m *sentMail, from string, v SendVerdict) {
 	case v.Outcome != DeliveryNotDelivered:
 		m.went = time.Now()
 	}
-	p.mu.Unlock()
+	mail.mu.Unlock()
 	if joined {
-		b := &boxText{msg: QueuedMessage{Text: m.text, From: from, Receipt: m.receipt, Time: time.Now()}, kept: true}
+		b := &boxText{msg: QueuedMessage{Message: m}, kept: true}
 		switch v.Outcome {
 		case DeliverySteered, DeliveryQueued, DeliveryUnchecked:
 			v = SendVerdict{Outcome: DeliveryDelivered}
@@ -92,23 +77,23 @@ func (p *Pane) endSend(m *sentMail, from string, v SendVerdict) {
 // noteAnswered records that the answer to from's newest message was written to
 // him. Until then he may be gone, and "delivered" was said to nobody.
 func (p *Pane) noteAnswered(from, text string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if m := p.lastSent[from]; m != nil && !m.running && m.text == text && !m.went.IsZero() {
+	mail := p.mailbox()
+	mail.mu.Lock()
+	defer mail.mu.Unlock()
+	if m := mail.by[from]; m != nil && !m.running && m.Text == text && !m.went.IsZero() {
 		m.told = true
 	}
 }
 
-// noteTold marks a receipt whose end went to its sender in a line.
-func (p *Pane) noteTold(from, receipt string) {
-	if receipt == "" || !reachedByLine(from) {
+// noteTold marks a message whose end went to its sender in a line.
+func (p *Pane) noteTold(m *Message) {
+	if !reachedByLine(m.From) {
 		return
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if m := p.lastSent[from]; m != nil && m.receipt == receipt {
-		m.told = true
-	}
+	mail := p.mailbox()
+	mail.mu.Lock()
+	defer mail.mu.Unlock()
+	m.told = true
 }
 
 // joinWaiting answers a resend of from's newest message while that one is on
@@ -117,22 +102,22 @@ func (p *Pane) noteTold(from, receipt string) {
 // put back if the urgent one is refused. It takes no send lock, so it serves a
 // suspended pane on the main goroutine too.
 func (p *Pane) joinWaiting(text string, o *sendOrigin) (v SendVerdict, joined bool, taken *QueuedMessage) {
-	if o.From == "" || o.Receipt != "" {
-		return SendVerdict{}, false, nil
-	}
-	p.mu.Lock()
-	if v, ok := p.joinRunningLocked(text, o.From); ok {
-		p.mu.Unlock()
+	mail := p.mailbox()
+	mail.mu.Lock()
+	v, joined = p.joinRunningLocked(mail, text, o.From)
+	newest := mail.by[o.From]
+	mail.mu.Unlock()
+	if joined {
 		return v, true, nil
 	}
-	newest := p.lastSent[o.From]
+	p.mu.Lock()
 	at := -1
 	for i, m := range p.messageQueue {
 		if m.From == o.From && len(m.WatchIDs) == 0 {
 			at = i
 		}
 	}
-	if at < 0 || p.messageQueue[at].Text != text || (newest != nil && newest.text != text) {
+	if at < 0 || p.messageQueue[at].Text != text || (newest != nil && newest.Text != text) {
 		p.mu.Unlock()
 		return SendVerdict{}, false, nil
 	}
@@ -141,7 +126,7 @@ func (p *Pane) joinWaiting(text string, o *sendOrigin) (v SendVerdict, joined bo
 		p.messageQueue = append(p.messageQueue[:at:at], p.messageQueue[at+1:]...)
 		p.mu.Unlock()
 		p.heldChanged()
-		o.Receipt = m.Receipt
+		o.Msg = m.Message
 		m.place = at
 		return SendVerdict{}, false, &m
 	}
@@ -162,19 +147,20 @@ func (p *Pane) putBack(m QueuedMessage) {
 // stands in the box, was left there, or ended without from knowing. It may
 // type nothing and press one Enter, the sender's own.
 func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
-	if o.From == "" || o.Receipt != "" || p.agentReader() == noAgentReader {
+	if p.agentReader() == noAgentReader {
 		return SendVerdict{}, false
 	}
 	p.sendMu.Lock()
 	defer p.sendMu.Unlock()
 	p.tendBoxTextLocked()
-	p.mu.Lock()
-	m := p.lastSent[o.From]
-	p.mu.Unlock()
-	if m == nil || m.text != text {
+	mail := p.mailbox()
+	mail.mu.Lock()
+	m := mail.by[o.From]
+	mail.mu.Unlock()
+	if m == nil || m.Text != text {
 		return SendVerdict{}, false
 	}
-	if b := p.boxText; b != nil && m.receipt != "" && b.msg.Receipt == m.receipt {
+	if b := p.boxText; b != nil && b.msg.Message == m {
 		switch {
 		case !b.left:
 			return p.heldBoxVerdict(b), true
@@ -186,9 +172,9 @@ func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
 	if !o.checked() {
 		return SendVerdict{}, false
 	}
-	r := p.book().state(p.name, m.receipt)
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	r := p.book().state(p.name, m.Receipt)
+	mail.mu.Lock()
+	defer mail.mu.Unlock()
 	switch {
 	case !m.refused && (m.unknown || r.State == ReceiptUnconfirmed):
 		m.refused = true
@@ -198,14 +184,13 @@ func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
 		if m.went.IsZero() {
 			m.went = r.At
 		}
-		return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("already submitted at %s; send it once more if you mean it twice (receipt %s)", m.went.Format("15:04"), m.receipt)}, true
+		return SendVerdict{Outcome: DeliveryHeld, Reason: fmt.Sprintf("already submitted at %s; send it once more if you mean it twice (receipt %s)", m.went.Format("15:04"), m.Receipt)}, true
 	}
 	return SendVerdict{}, false
 }
 
 // sendersEnter presses one Enter for a text that was left in the box, because
-// its sender sent the same words again. The text gets a new receipt: the old
-// one already ended.
+// its sender sent the same words again.
 func (p *Pane) sendersEnter(b *boxText, o sendOrigin) SendVerdict {
 	f := p.readAgentFrame()
 	if (p.InDND() && o.From != superPaneName) || f.dialog || p.dialogLatched() || !b.holdsExactly(p, f) {
@@ -216,14 +201,10 @@ func (p *Pane) sendersEnter(b *boxText, o sendOrigin) SendVerdict {
 	}
 	b.enters = max(b.enters, boxEnters) // no automatic one follows
 	b.left, b.told, b.waitSince = false, false, time.Now()
-	b.msg.Receipt = ""
-	mintReceipt(&b.msg)
-	p.mu.Lock()
-	if m := p.lastSent[o.From]; m != nil {
-		m.receipt, m.told = b.msg.Receipt, false
-	}
-	p.mu.Unlock()
-	p.noteReceipt(b.msg, ReceiptHeld)
+	mail := p.mailbox()
+	mail.mu.Lock()
+	b.msg.told = false
+	mail.mu.Unlock()
 	return SendVerdict{Outcome: DeliveryHeld, Receipt: b.msg.Receipt,
 		Reason: fmt.Sprintf("held: your text stood in %s's box, Enter is pressed on it now; initech tells you how it ends; do not send it again (receipt %s)", p.name, b.msg.Receipt)}
 }
@@ -257,9 +238,10 @@ func (t *TUI) checkedOrigin(conn net.Conn, req IPCRequest) sendOrigin {
 // when it is that one again, delivered and remembered otherwise.
 func (p *Pane) sendNew(text string, enter bool, o sendOrigin) SendVerdict {
 	clean, _ := cleanMessage(text)
-	if !enter || o.From == "" || o.Receipt != "" {
+	if !enter || o.From == "" {
 		return p.sendText(text, enter, true, o)
 	}
+	o.Msg = newMessage(clean, o.From, enter)
 	v, joined, taken := p.joinWaiting(clean, &o)
 	if joined {
 		return v
@@ -269,21 +251,21 @@ func (p *Pane) sendNew(text string, enter bool, o sendOrigin) SendVerdict {
 			return v
 		}
 	}
-	m, v, joined := p.beginSend(clean, &o)
-	if joined {
+	if v, joined := p.beginSend(o.Msg); joined {
 		return v
 	}
 	v = p.sendText(text, enter, true, o)
 	if taken != nil && v.Outcome == DeliveryNotDelivered {
 		p.putBack(*taken)
 	}
-	p.endSend(m, o.From, v)
+	p.endSend(o.Msg, v)
 	return v
 }
 
 // queueNew is sendNew for a pane that cannot be typed into yet: queue puts the
 // message on its queue, unless the same words wait there already.
 func (p *Pane) queueNew(clean string, enter bool, o sendOrigin, queue func(sendOrigin) SendVerdict) (v SendVerdict, joined bool) {
+	o.Msg = o.message(clean, enter)
 	if !enter || o.From == "" {
 		return queue(o), false
 	}
@@ -291,14 +273,13 @@ func (p *Pane) queueNew(clean string, enter bool, o sendOrigin, queue func(sendO
 	if joined {
 		return v, true
 	}
-	m, v, joined := p.beginSend(clean, &o)
-	if joined {
+	if v, joined := p.beginSend(o.Msg); joined {
 		return v, true
 	}
 	v = queue(o)
 	if taken != nil && v.Outcome == DeliveryNotDelivered {
 		p.putBack(*taken)
 	}
-	p.endSend(m, o.From, v)
+	p.endSend(o.Msg, v)
 	return v, false
 }

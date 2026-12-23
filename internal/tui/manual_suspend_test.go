@@ -368,8 +368,8 @@ func TestResumeDeliversQueuedMessagesAndNamesTheCount(t *testing.T) {
 	// Two messages arrive while it is parked.
 	p.mu.Lock()
 	p.messageQueue = append(p.messageQueue,
-		QueuedMessage{Text: "first", Enter: true},
-		QueuedMessage{Text: "second", Enter: true})
+		QueuedMessage{Message: made(Message{Text: "first", Enter: true})},
+		QueuedMessage{Message: made(Message{Text: "second", Enter: true})})
 	p.mu.Unlock()
 
 	delivered, err := tui.resumeAgent("eng1")

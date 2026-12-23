@@ -82,7 +82,6 @@ func (p *Pane) holdAgentMessage(m QueuedMessage, f agentFrame, reason string) Se
 	if m.HeldForDialog {
 		LogInfo("inject", "deferred: modal open", "pane", p.name, "queued", ahead+1)
 	}
-	mintReceipt(&m) // a re-sent message keeps its own (ini-yjcy)
 	p.messageQueue = append(p.messageQueue, m)
 	// Publish the hold before a drain or withdrawal can take the message.
 	p.noteReceipt(m, ReceiptHeld)
@@ -100,7 +99,7 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 	p.tendBoxTextLocked()
 	f := p.readAgentFrame()
 	p.mu.Lock()
-	from, backlog := p.sendFrom, len(p.messageQueue) > 0 && !p.dnd
+	backlog := len(p.messageQueue) > 0 && !p.dnd
 	waited, started := p.sendWaited, p.startedAt
 	p.mu.Unlock()
 	latched := p.dialogLatched()
@@ -134,11 +133,11 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 		case backlog:
 			reason = "waiting for earlier messages"
 		}
-		return p.holdAgentMessage(QueuedMessage{Text: text, Enter: enter, From: from, Time: time.Now(), HeldForAgent: true, HeldForDialog: f.dialog || p.dialogLatched(), After: p.sendAfter, behindBox: unsent != nil || behind}, f, reason)
+		return p.holdAgentMessage(QueuedMessage{Message: p.beingSent(text, enter), HeldForAgent: true, HeldForDialog: f.dialog || p.dialogLatched(), After: p.sendAfter, behindBox: unsent != nil || behind}, f, reason)
 	}
 	v := p.typeAgentMessage(text, enter, f)
 	if v.Outcome == DeliveryDeferred {
-		return p.holdAgentMessage(QueuedMessage{Text: text, Enter: enter, Time: time.Now(), From: from, After: p.sendAfter}, f, StuckInputDeferral)
+		return p.holdAgentMessage(QueuedMessage{Message: p.beingSent(text, enter), After: p.sendAfter}, f, StuckInputDeferral)
 	}
 	return v
 }
@@ -588,7 +587,7 @@ func (p *Pane) drainAgentQueue() {
 		if v.Outcome == DeliveryNotDelivered || v.Outcome == DeliveryUnconfirmed || len(m.WatchIDs) > 0 && v.Outcome == DeliveryUnchecked {
 			event = m.lateEvent(p.name, line, false)
 		}
-		p.noteTold(m.From, m.Receipt)
+		p.noteTold(m.Message)
 		p.reportEvent(event)
 		if v.Outcome != DeliveryDelivered || p.QueueLen() == 0 {
 			return
@@ -674,7 +673,7 @@ func (p *Pane) receiptReply(id, from string) IPCResponse {
 }
 
 func (p *Pane) queueForWake(text string, enter bool, o sendOrigin) SendVerdict {
-	m := QueuedMessage{Text: text, Enter: enter, From: o.From, Time: time.Now(), Receipt: o.Receipt}
+	m := QueuedMessage{Message: o.message(text, enter)}
 	if p.agentReader() != noAgentReader {
 		if p.agentReader() == codexReader {
 			m.HeldForAgent, m.After = true, o.After

@@ -174,7 +174,7 @@ func TestReceipts_ADroppedEventKeepsTheState(t *testing.T) {
 	b, now := fakeBook(p, t0)
 	full := make(chan AgentEvent) // unbuffered, no reader: every emit drops
 	p.eventCh = full
-	m := QueuedMessage{Receipt: "R1", From: "eng1", DND: true, Time: t0}
+	m := QueuedMessage{Message: made(Message{Receipt: "R1", From: "eng1", Time: t0}), DND: true}
 	p.noteReceipt(m, ReceiptHeld)
 	p.noteReceipt(m, ReceiptTyped)
 	if st := b.state("a", "R1"); st.State != ReceiptTyped {
@@ -184,7 +184,7 @@ func TestReceipts_ADroppedEventKeepsTheState(t *testing.T) {
 		t.Fatalf("%d drop lines in a minute, want 1", n)
 	}
 	*now = t0.Add(time.Minute)
-	p.noteReceipt(QueuedMessage{Receipt: "R2", DND: true}, ReceiptHeld)
+	p.noteReceipt(QueuedMessage{Message: made(Message{Receipt: "R2"}), DND: true}, ReceiptHeld)
 	if n := countLines(logs, "receipt change event dropped"); n != 2 {
 		t.Fatalf("%d drop lines after a minute, want 2", n)
 	}
@@ -265,14 +265,10 @@ func TestReceipts_WithdrawWorksForEveryKind(t *testing.T) {
 	b, _ := fakeBook(p, time.Now())
 	p.startDND()
 	dnd, _ := p.holdIfDND("dnd", true, sendOrigin{From: "eng1"})
-	p.mu.Lock()
-	p.sendFrom = "eng1"
-	p.mu.Unlock()
+	p.setSendFrom("eng1")
 	_, dialog := p.enqueueHeldReceipt("dialog", true, sendAgainWhenDialog)
 	stuck := holdForStuckInput(p, "stuck", true)
-	p.mu.Lock()
-	p.sendFrom = ""
-	p.mu.Unlock()
+	p.setSendFrom("")
 	parked := NewParkedPane(PaneConfig{Name: "a"}, 10, 40)
 	parked.receipts = b
 	wake := parked.queueForWake("wake", true, sendOrigin{From: "eng1"})
@@ -378,22 +374,18 @@ func TestReceipts_AReSentMessageKeepsItsReceipt(t *testing.T) {
 	p, _, _ := dndPane(t, "a")
 	fakeBook(p, time.Now())
 	p.startDND()
-	if v, _ := p.holdIfDND("dnd", true, sendOrigin{From: "eng1", Receipt: "KEEP-DND"}); v.Receipt != "KEEP-DND" || dndQueue(p)[0].Receipt != "KEEP-DND" {
+	if v, _ := p.holdIfDND("dnd", true, sendOrigin{From: "eng1", Msg: made(Message{Text: "dnd", From: "eng1", Receipt: "KEEP-DND"})}); v.Receipt != "KEEP-DND" || dndQueue(p)[0].Receipt != "KEEP-DND" {
 		t.Fatalf("dnd re-hold minted %q", v.Receipt)
 	}
-	p.setSendReceipt("KEEP-DIALOG")
+	p.setSending(made(Message{Text: "dialog", From: "eng1", Receipt: "KEEP-DIALOG"}))
 	_, r := p.enqueueHeldReceipt("dialog", true, sendAgainWhenDialog)
-	p.setSendReceipt("")
+	p.setSending(nil)
 	if r != "KEEP-DIALOG" {
 		t.Fatalf("dialog re-hold minted %q", r)
 	}
 	parked := NewParkedPane(PaneConfig{Name: "w"}, 10, 40)
-	if v := parked.queueForWake("wake", true, sendOrigin{From: "eng1", Receipt: "KEEP-WAKE"}); v.Receipt != "KEEP-WAKE" {
+	if v := parked.queueForWake("wake", true, sendOrigin{From: "eng1", Msg: made(Message{Text: "wake", From: "eng1", Receipt: "KEEP-WAKE"})}); v.Receipt != "KEEP-WAKE" {
 		t.Fatalf("wake re-hold minted %q", v.Receipt)
-	}
-	m := QueuedMessage{Receipt: "KEEP"}
-	if mintReceipt(&m); m.Receipt != "KEEP" {
-		t.Fatalf("mintReceipt replaced %q", m.Receipt)
 	}
 }
 
@@ -411,7 +403,7 @@ func TestReceipts_ARefusedReSendIsDropped(t *testing.T) {
 		{SendVerdict{Outcome: DeliveryDeferred}, ReceiptHeld},
 		{SendVerdict{Outcome: DeliveryUnconfirmed}, ReceiptUnconfirmed},
 	} {
-		m := QueuedMessage{Receipt: "S-" + c.v.Outcome, From: "eng1", DND: true, Time: time.Now()}
+		m := QueuedMessage{Message: made(Message{Receipt: "S-" + c.v.Outcome, From: "eng1", Time: time.Now()}), DND: true}
 		p.noteReceipt(m, ReceiptHeld)
 		p.settleReceipt(m, c.v)
 		st := b.state("a", m.Receipt)

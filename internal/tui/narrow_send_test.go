@@ -313,7 +313,7 @@ func TestNarrowBoundLeavesAfterAndDNDMail(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		p, _, events, rows := boundRig(t, "send_after")
 		p.mu.Lock()
-		p.messageQueue = append(p.messageQueue, QueuedMessage{Text: "dnd", HeldForAgent: true, DND: true, Time: time.Now(), From: "eng9"})
+		p.messageQueue = append(p.messageQueue, QueuedMessage{Message: made(Message{Text: "dnd", Time: time.Now(), From: "eng9"}), HeldForAgent: true, DND: true})
 		p.mu.Unlock()
 		start := time.Now()
 		p.noteBoxWait(rows, start)

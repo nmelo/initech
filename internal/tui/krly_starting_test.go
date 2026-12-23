@@ -112,7 +112,7 @@ func TestStartingSend_IsTypedOnceReadyInOrder(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		bootingClock(t)
 		p, typed := startingPane(t, "a")
-		p.enqueue(QueuedMessage{Text: "[from b] earlier", Enter: true, Time: time.Now(), From: "b"})
+		p.enqueue(QueuedMessage{Message: made(Message{Text: "[from b] earlier", Enter: true, Time: time.Now(), From: "b"})})
 		v := p.holdWhileStarting("[from eng1] later", true, sendOrigin{From: "eng1"})
 		p.startModalDrain() // a drain trigger while starting takes nothing
 		settleFor(p)

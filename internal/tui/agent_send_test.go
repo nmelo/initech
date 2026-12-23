@@ -561,7 +561,7 @@ func withdrawDuringRelease(t *testing.T, takesEnter bool, want string) {
 
 func TestAgentSendDuplicateDuringWithdrawal(t *testing.T) {
 	p := &Pane{name: "seat", receipts: newReceiptBook()}
-	p.messageQueue = []QueuedMessage{{Receipt: "mine", From: "owner"}}
+	p.messageQueue = []QueuedMessage{{Message: made(Message{Receipt: "mine", From: "owner"})}}
 	// A second call can arrive while the first is saving the empty queue.
 	var duplicate IPCResponse
 	p.heldHook = func(p *Pane) { duplicate = p.receiptReply("mine", "owner") }

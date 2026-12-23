@@ -236,8 +236,8 @@ func TestDND_NoDrainRunsWhileItIsOn(t *testing.T) {
 func TestDND_ADrainMessageThatMeetsItGoesBackToTheFront(t *testing.T) {
 	p, _, typed := dndPane(t, "a")
 	held := time.Now().Add(-time.Minute)
-	first := QueuedMessage{Text: "first", Enter: true, Time: held, DND: true}
-	p.enqueue(QueuedMessage{Text: "second", Enter: true, Time: time.Now(), DND: true})
+	first := QueuedMessage{Message: made(Message{Text: "first", Enter: true, Time: held}), DND: true}
+	p.enqueue(QueuedMessage{Message: made(Message{Text: "second", Enter: true, Time: time.Now()}), DND: true})
 	p.beginRedelivery(first) // popped by a drain
 	p.startDND()
 	if v := p.SendTextVerdict(first.Text, first.Enter); v.Outcome != DeliveryHeld {
@@ -264,7 +264,7 @@ func TestDND_UndeliverableHeldMailIsSurfacedOnceWithItsWait(t *testing.T) {
 		tu := newTestTUI(p)
 		arrived := time.Now().Add(-30 * time.Minute)
 		p.startDND()
-		p.enqueue(QueuedMessage{Text: "[from b] waited", Enter: true, Time: arrived, DND: true})
+		p.enqueue(QueuedMessage{Message: made(Message{Text: "[from b] waited", Enter: true, Time: arrived}), DND: true})
 		p.latchDialogOpen("Claude needs your permission")
 		p.noteDialogSighting()
 		dndSet(t, tu, "a", "off") // the dialog keeps the drain from popping
@@ -383,7 +383,7 @@ func TestDND_AServedPaneAnswersWithTheSameWords(t *testing.T) {
 		}
 	}
 	for p.QueueLen() < maxMessageQueue {
-		p.enqueue(QueuedMessage{Text: "x", Time: time.Now(), DND: true})
+		p.enqueue(QueuedMessage{Message: made(Message{Text: "x", Time: time.Now()}), DND: true})
 	}
 	if resp := servedSend(p, "[from b] full", true, sendOrigin{}); resp.OK || resp.Delivery != DeliveryNotDelivered || resp.Error != queueRefusal("a", "500 messages", sendAgainWhenTurnEnds) {
 		t.Errorf("full reply %+v", resp)
@@ -432,8 +432,8 @@ func TestDND_NothingIsWrittenToDisk(t *testing.T) {
 func TestDND_NothingIsSurfacedWhileItHolds(t *testing.T) {
 	p, events, _ := dndPane(t, "a")
 	long := time.Now().Add(-time.Hour)
-	p.enqueue(QueuedMessage{Text: "dialog mail", Enter: true, Time: long, HeldForDialog: true})
-	p.enqueue(QueuedMessage{Text: "dnd mail", Enter: true, Time: long, DND: true})
+	p.enqueue(QueuedMessage{Message: made(Message{Text: "dialog mail", Enter: true, Time: long}), HeldForDialog: true})
+	p.enqueue(QueuedMessage{Message: made(Message{Text: "dnd mail", Enter: true, Time: long}), DND: true})
 	p.latchDialogOpen("Claude needs your permission") // keeps the drains from popping
 	p.noteDialogSighting()
 	p.startDND()

@@ -122,7 +122,7 @@ func TestReceiptDrainWatch(t *testing.T) {
 
 func TestReceiptVerdicts(t *testing.T) {
 	p := &Pane{name: "a", receipts: newReceiptBook()}
-	p.settleReceipt(QueuedMessage{}, SendVerdict{})
+	p.settleReceipt(QueuedMessage{Message: &Message{}}, SendVerdict{})
 	if len(p.book().byID) != 0 {
 		t.Fatal("minted a receipt during settlement")
 	}
@@ -131,7 +131,7 @@ func TestReceiptVerdicts(t *testing.T) {
 		DeliveryHeld: ReceiptHeld, DeliveryDeferred: ReceiptHeld, DeliveryNotDelivered: ReceiptDropped,
 		"": "unconfirmed", "future": "unconfirmed", DeliveryUnchecked: "unchecked", DeliveryUnconfirmed: "unconfirmed",
 	} {
-		m := QueuedMessage{Receipt: "r-" + outcome, From: "eng4"}
+		m := QueuedMessage{Message: made(Message{Receipt: "r-" + outcome, From: "eng4"})}
 		p.noteReceipt(m, ReceiptHeld)
 		p.settleReceipt(m, SendVerdict{Outcome: outcome})
 		p.noteReceipt(m, ReceiptHeld)
@@ -179,7 +179,7 @@ func TestReceiptLateProof(t *testing.T) {
 					t.Errorf("late reports %+v, Enters %d", reports, f.enters.Load())
 				}
 				// A retry can win sendMu before the drain publishes its verdict.
-				p.settleReceipt(QueuedMessage{Receipt: id}, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: "old verdict"})
+				p.settleReceipt(QueuedMessage{Message: made(Message{Receipt: id})}, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: "old verdict"})
 				got := b.state(p.name, id)
 				if got.State != ReceiptTyped || got.Why != "" || got.From != "eng4" || !got.At.Equal(*now) || len(b.ended) != 1 {
 					t.Errorf("late receipt %+v, ends %v", got, b.ended)
@@ -274,8 +274,8 @@ func TestReceiptAgentNotification(t *testing.T) {
 		tu := newTestTUI(p, testPane("super"))
 		lines := recordInitechLines(t)
 		for _, m := range []QueuedMessage{
-			{Text: "watch line", Enter: true, From: initechSender, WatchIDs: []string{"w1"}},
-			{Text: "ordinary message", Enter: true, From: "super"},
+			{Message: made(Message{Text: "watch line", Enter: true, From: initechSender, WatchIDs: []string{"w1"}})},
+			{Message: made(Message{Text: "ordinary message", Enter: true, From: "super"})},
 		} {
 			_, id := p.enqueueReceipt(m, sendAgainWhenTurnEnds)
 			p.drainAgentQueue()

@@ -75,7 +75,7 @@ func TestHeldMail_DrainStopsWhenTheDialogComesBackInsteadOfSpinning(t *testing.T
 		p.startedAt = time.Now()
 		p.lastOutputTime = time.Now()
 		held := time.Now().Add(-time.Minute)
-		p.enqueue(QueuedMessage{Text: "[from super] merge order", Enter: true, Time: held, HeldForDialog: true})
+		p.enqueue(QueuedMessage{Message: made(Message{Text: "[from super] merge order", Enter: true, Time: held}), HeldForDialog: true})
 
 		done := make(chan struct{})
 		go func() { p.drainModalQueue(); close(done) }()
@@ -181,9 +181,9 @@ func TestHeldMail_DeadlineReportsTheWaitOnALivePane(t *testing.T) {
 	p.latchDialogOpen("Claude needs your permission")
 	p.noteDialogSighting()
 	start := time.Now()
-	p.enqueue(QueuedMessage{Text: "[from pm] notes pinned", Enter: true, Time: start, HeldForDialog: true})
+	p.enqueue(QueuedMessage{Message: made(Message{Text: "[from pm] notes pinned", Enter: true, Time: start}), HeldForDialog: true})
 	// Mail queued for suspension reasons is not on the dialog clock.
-	p.enqueue(QueuedMessage{Text: "not held", Enter: true, Time: start})
+	p.enqueue(QueuedMessage{Message: made(Message{Text: "not held", Enter: true, Time: start})})
 
 	tui.modalMaintenance(start.Add(heldMessageDeadline - time.Second))
 	if got := undelivered(events); len(got) != 0 {
@@ -261,7 +261,7 @@ func TestHeldMail_RestartCarryKeepsTheHeldClock(t *testing.T) {
 	old, _, _ := heldMailPane(t, "eng3")
 	fresh := testPane("eng3")
 	held := time.Now().Add(-7 * time.Minute)
-	old.enqueue(QueuedMessage{Text: "carried", Enter: true, Time: held, HeldForDialog: true})
+	old.enqueue(QueuedMessage{Message: made(Message{Text: "carried", Enter: true, Time: held}), HeldForDialog: true})
 	if n := carryQueueForRestart(old, fresh); n != 1 {
 		t.Fatalf("carried %d, want 1", n)
 	}

@@ -377,7 +377,7 @@ func TestWatchDeliver_StopAfterHeldMailAdoptsTheLine(t *testing.T) {
 		// held.yaml restored the line before the stop could mark it handed.
 		r2 := newDeliverRigWith(t, root, nil, func(owner *Pane) {
 			owner.startDND()
-			requeueHeld([]heldEntry{heldEntryOf("eng4", QueuedMessage{Text: line, Enter: true, From: initechSender, Time: wdT0, Receipt: "HELD1", WatchIDs: []string{id}, DND: true}, heldStateHeld)},
+			requeueHeld([]heldEntry{heldEntryOf("eng4", QueuedMessage{Message: made(Message{Text: line, Enter: true, From: initechSender, Time: wdT0, Receipt: "HELD1", WatchIDs: []string{id}}), DND: true}, heldStateHeld)},
 				func(n string) *Pane { return owner }, wdT0)
 			owner.startDND()
 		})
@@ -439,7 +439,7 @@ func TestWatchDeliver_APendingLineIsNeverTypedBeforeItIsHanded(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		r := newDeliverRig(t, t.TempDir())
 		r.owner.mu.Lock()
-		r.owner.messageQueue = []QueuedMessage{{Text: "[from initech, watch w9] FIRED: x", Enter: true, From: initechSender, Receipt: "P1", WatchIDs: []string{"w9"}, watchPending: true}}
+		r.owner.messageQueue = []QueuedMessage{{Message: made(Message{Text: "[from initech, watch w9] FIRED: x", Enter: true, From: initechSender, Receipt: "P1", WatchIDs: []string{"w9"}}), watchPending: true}}
 		r.owner.mu.Unlock()
 		r.owner.startModalDrain()
 		r.settle()

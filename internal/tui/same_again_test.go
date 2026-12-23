@@ -202,8 +202,9 @@ func TestSameAgain_WaitingMailOfOthersIsNotJoined(t *testing.T) {
 			t.Fatalf("%d waiting after two senders, want 2", n)
 		}
 		// eng1 sent something else since, which is no longer waiting.
-		m, _, _ := s.p.beginSend("Then feed the hens", &sendOrigin{From: "eng1"})
-		s.p.endSend(m, "eng1", SendVerdict{Outcome: DeliverySteered})
+		m := newMessage("Then feed the hens", "eng1", true)
+		s.p.beginSend(m)
+		s.p.endSend(m, SendVerdict{Outcome: DeliverySteered})
 		s.resend(boxNote, "eng1", true, false)
 		if n := s.p.QueueLen(); n != 3 {
 			t.Fatalf("%d waiting after eng1's A, B, A, want 3", n)
@@ -234,18 +235,18 @@ func TestSameAgain_NoAutomaticEnterFollowsTheSenders(t *testing.T) {
 // below would not fail but hang: its second send waits for a real lock.
 func TestSameAgain_IsEnteredBeforeItWaits(t *testing.T) {
 	p := &Pane{name: "eng2"}
-	m, _, joined := p.beginSend(boxNote, &sendOrigin{From: "eng1"})
-	if joined || m == nil {
+	m := newMessage(boxNote, "eng1", true)
+	if _, joined := p.beginSend(m); joined {
 		t.Fatal("the first joined something")
 	}
-	if _, v, joined := p.beginSend(boxNote, &sendOrigin{From: "eng1"}); !joined || v.Receipt != m.receipt {
+	if v, joined := p.beginSend(newMessage(boxNote, "eng1", true)); !joined || v.Receipt != m.Receipt {
 		t.Fatalf("the same words while it is on its way: joined %v, answer %+v", joined, v)
 	}
-	if _, _, joined := p.beginSend(boxNote, &sendOrigin{From: "eng3"}); joined {
+	if _, joined := p.beginSend(newMessage(boxNote, "eng3", true)); joined {
 		t.Fatal("another sender's words joined")
 	}
-	p.endSend(m, "eng1", SendVerdict{Outcome: DeliveryNotDelivered})
-	if _, _, joined := p.beginSend(boxNote, &sendOrigin{From: "eng1"}); joined {
+	p.endSend(m, SendVerdict{Outcome: DeliveryNotDelivered})
+	if _, joined := p.beginSend(newMessage(boxNote, "eng1", true)); joined {
 		t.Fatal("joined one that had ended")
 	}
 }
@@ -367,4 +368,18 @@ func TestSameAgain_AfterHisOwnKeyTheReceiptIsSubmitted(t *testing.T) {
 			t.Fatalf("answer %+v, the agent has it %d times", again, s.got(boxNote))
 		}
 	})
+}
+
+// Claude refuses a short text that it cannot prove, with the answer. Nobody
+// was given a receipt before, so the answer names none, and nothing waits.
+func TestSend_ARefusalWithTheAnswerNamesNoReceipt(t *testing.T) {
+	for _, from := range []string{"", "eng1"} {
+		sendBubble(t, func(t *testing.T) {
+			p, f, _ := delayedComposer(t, "abcdefghijk")
+			v := p.SendTextVerdictFrom(f.body, true, sendOrigin{From: from})
+			if v.Outcome != DeliveryNotDelivered || v.Receipt != "" {
+				t.Errorf("from %q: answer %+v", from, v)
+			}
+		})
+	}
 }

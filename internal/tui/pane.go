@@ -483,11 +483,10 @@ type Pane struct {
 	// heldDurable reports whether the owner's held file holds the pane's
 	// held mail as of its last write (ini-kbpo). nil: no held file.
 	heldDurable func() bool
-	sendAfter   bool   // Only read or written under sendMu.
-	sendFrom    string // whose send is being typed (setSendFrom)
-	// sendReceipt is the receipt of the queued message being re-sent, so a
-	// hold inside the send keeps it (ini-yjcy). Under mu, set with sendFrom.
-	sendReceipt string
+	sendAfter   bool // Only read or written under sendMu.
+	// sending is the message the send path is typing: a hold inside the send
+	// points at it, and so keeps its sender and receipt. Under mu.
+	sending *Message
 	// readyWaiters run once the startup gate opens (whenReady, ini-kbpo).
 	// Under mu.
 	readyWaiters map[string]func()
@@ -518,8 +517,8 @@ type Pane struct {
 	heldCount       atomic.Int32
 	holdClk         holdClock
 
-	// Each sender's newest message (same_again.go). Guarded by mu.
-	lastSent map[string]*sentMail
+	// Each sender's newest message (same_again.go), under a lock of its own.
+	newest atomic.Pointer[newestMail]
 }
 
 // Region defines a rectangular area on screen (outer bounds including border).
@@ -1370,6 +1369,7 @@ func (p *Pane) sendText(text string, enter, hold bool, o sendOrigin) SendVerdict
 	if openCodeEmpty(p.AgentType(), clean, enter) {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: openCodeEmptyReason, Removed: removed}
 	}
+	o.Msg = o.message(clean, enter)
 	v := p.deliverClean(clean, enter, hold, o)
 	if v.Outcome == DeliveryNotDelivered && v.Reason == codexUnreadable {
 		v = p.waitForCodexComposer(clean, enter, o)
@@ -1453,11 +1453,9 @@ func (p *Pane) deliverCleanLocked(text string, enter, hold bool, o sendOrigin) S
 	}
 	p.sendAfter = o.After
 	defer func() { p.sendAfter = false }()
-	p.setSendFrom(o.From) // a hold inside the send keeps its sender (ini-8rkg)
-	p.setSendReceipt(o.Receipt)
-	defer p.setSendReceipt("")
+	p.setSending(o.message(text, enter)) // a hold inside the send points at it (ini-8rkg, ini-yjcy)
+	defer p.setSending(nil)
 	p.setSendWaited(o.Waiting)
-	defer p.setSendFrom("")
 	defer p.setSendWaited(false)
 	if !hold && !enter && p.agentReader() != noAgentReader {
 		if f := p.readAgentFrame(); f.box && !f.dialog && !p.dialogLatched() {

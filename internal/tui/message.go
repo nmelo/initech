@@ -1,0 +1,104 @@
+package tui
+
+import (
+	"sync"
+	"time"
+)
+
+// Message is one message to an agent. There is one object for it, made when
+// the send arrives (newMessage) or when held mail is read back at a start
+// (restoredMessage), with one receipt, and it moves: on its way, waiting in a
+// queue, being typed, standing in the agent's box, ended. The queue, the box's
+// record and "the sender's newest" point at it. Nobody copies it, and nobody
+// gives it another receipt.
+//
+// Text, From, Receipt, Enter, Time and WatchIDs never change once it is made,
+// and are read without a lock. What becomes of it is guarded by the lock of
+// the newestMail it was entered in. That lock is a leaf: nothing else is taken
+// while it is held, no pane lock, no send lock, no receipt book, no screen and
+// no file.
+type Message struct {
+	Text string
+	// From is who sent it, as the send path names its origin (an agent, the
+	// operator, a peer): the held file keeps it, so a message that cannot be
+	// delivered after a restart is said to its sender (ini-8rkg).
+	From     string
+	Receipt  string
+	Enter    bool
+	Time     time.Time // when it arrived
+	WatchIDs []string  // the watch endings a watch line carries (ini-kbpo)
+
+	running bool      // the send is still on its way: waiting, or typing
+	joined  bool      // the same words came again meanwhile, and were promised the end
+	went    time.Time // when it went in, for one that ended with its answer
+	told    bool      // the sender knows that it went in
+	unknown bool      // it ended "may have arrived"
+	refused bool      // a resend was already told that it may have arrived
+}
+
+// newMessage makes the object for a message that arrives, and its receipt.
+func newMessage(text, from string, enter bool) *Message {
+	return newWatchMessage(text, from, enter, time.Now(), nil)
+}
+
+// newWatchMessage is newMessage for a watch's line, on the watch's clock.
+func newWatchMessage(text, from string, enter bool, at time.Time, watchIDs []string) *Message {
+	return &Message{Text: text, From: from, Receipt: newAgentReceipt(), Enter: enter, Time: at, WatchIDs: watchIDs}
+}
+
+// restoredMessage makes it again from the held file, with the receipt it had.
+// An initech that minted none left it empty.
+func restoredMessage(e heldEntry) *Message {
+	receipt := e.Receipt
+	if receipt == "" {
+		receipt = newAgentReceipt()
+	}
+	return &Message{Text: e.Text, From: e.From, Receipt: receipt, Enter: e.Enter, Time: e.Time, WatchIDs: e.WatchIDs}
+}
+
+// newestMail is each sender's newest message to one agent, and the lock of
+// those messages' states.
+type newestMail struct {
+	mu sync.Mutex
+	by map[string]*Message
+}
+
+// mailbox is the pane's newestMail, made at its first use.
+func (p *Pane) mailbox() *newestMail {
+	if m := p.newest.Load(); m != nil {
+		return m
+	}
+	p.newest.CompareAndSwap(nil, &newestMail{by: map[string]*Message{}})
+	return p.newest.Load()
+}
+
+// message is the object this send carries, made now for a send that has none.
+func (o sendOrigin) message(text string, enter bool) *Message {
+	if o.Msg != nil {
+		return o.Msg
+	}
+	return newMessage(text, o.From, enter)
+}
+
+// setSending records whose message the send path is typing, for a hold inside
+// it. The caller holds sendMu around the send it names.
+func (p *Pane) setSending(m *Message) {
+	p.mu.Lock()
+	p.sending = m
+	p.mu.Unlock()
+}
+
+// beingSent is the message the send path is typing. Outside a send that named
+// one, as in a test of an inner step, it is made here.
+func (p *Pane) beingSent(text string, enter bool) *Message {
+	p.mu.Lock()
+	m := p.sending
+	p.mu.Unlock()
+	if m == nil {
+		return newMessage(text, "", enter)
+	}
+	if m.Text == "" {
+		return newMessage(text, m.From, enter)
+	}
+	return m
+}

@@ -401,13 +401,12 @@ func requeueHeld(entries []heldEntry, panes func(string) *Pane, now time.Time) [
 			lines = append(lines, heldLine{e.From, fmt.Sprintf("held message to %s since %s was not delivered: %s no longer exists", e.Pane, since, e.Pane)})
 			continue
 		}
-		m := QueuedMessage{Receipt: e.Receipt, Text: e.Text, Enter: e.Enter, Time: e.Time, From: e.From, WatchIDs: e.WatchIDs}
-		if m.Receipt == "" {
+		if e.Receipt == "" {
 			// Held by an initech that minted none: one now, so it can be
 			// withdrawn and watched (ini-yjcy). held.yaml stays version 1.
-			mintReceipt(&m)
 			LogInfo("held", "restored hold had no receipt; minted one", "pane", e.Pane, "kind", e.Kind)
 		}
+		m := QueuedMessage{Message: restoredMessage(e)}
 		switch e.Kind {
 		case heldKindDND:
 			m.DND, m.Released = true, now
