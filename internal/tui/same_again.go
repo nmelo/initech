@@ -227,7 +227,7 @@ func (p *Pane) sendersEnter(b *boxText, o sendOrigin) SendVerdict {
 	if r := p.enterBoxText(b, f); r != enterPressed && r != enterMaybe {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: your text is still in %s's box, and it cannot be submitted now; peek %s", p.name, p.name)}
 	}
-	b.enters = max(b.enters, boxEnters) // no automatic one follows
+	b.enters, b.seen = max(b.enters, boxEnters), true // no automatic one follows
 	b.left, b.asked, b.told, b.kept, b.waitSince = false, true, false, true, time.Now()
 	p.boxWaits.Store(true)
 	p.noteBoxHeld(b, false)

@@ -166,10 +166,23 @@ func keystrokeClassifyRows(p *Pane, rows []string) keystrokeScreenRead {
 			return keystrokeScreenRead{kind: kindUnknown}
 		}
 	}
+	lines, ok := claudeBoxLines(rows, top, bottom)
+	if !ok {
+		return keystrokeScreenRead{kind: kindUnknown}
+	}
+	if len(lines) == 1 && lines[0] == "" {
+		return keystrokeScreenRead{kind: kindComposer}
+	}
+	return keystrokeScreenRead{kind: kindComposer, draft: lines}
+}
+
+// claudeBoxLines is the text in Claude's box between its two rules, without the
+// prompt and the gutter, one entry a row. False when no prompt stands there.
+func claudeBoxLines(rows []string, top, bottom int) ([]string, bool) {
 	// A prompt glyph in a transcript or an option list is not a composer.
 	first, ok := strings.CutPrefix(strings.TrimLeft(rows[top+1], " "), "❯")
 	if !ok {
-		return keystrokeScreenRead{kind: kindUnknown}
+		return nil, false
 	}
 	// The space after the prompt is non-breaking on newer Claude frames.
 	if strings.HasPrefix(first, "\u00a0") {
@@ -182,10 +195,7 @@ func keystrokeClassifyRows(p *Pane, rows []string) keystrokeScreenRead {
 		// Continuations can have the same two-column gutter as the prompt.
 		lines = append(lines, strings.TrimRight(strings.TrimPrefix(line, "  "), " "))
 	}
-	if len(lines) == 1 && lines[0] == "" {
-		return keystrokeScreenRead{kind: kindComposer}
-	}
-	return keystrokeScreenRead{kind: kindComposer, draft: lines}
+	return lines, true
 }
 
 // keystrokeOptionList reports a ❯ option row in the live dialog rows that is

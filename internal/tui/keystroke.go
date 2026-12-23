@@ -310,7 +310,8 @@ func keystrokeLocked(p *Pane, keys []string, o keyOrigin, stillCaller func() boo
 		}
 		switch b := p.boxText; {
 		case ownEnter && b != nil:
-			b.enters++ // it counts as one of ours; the text leaving the box ends it
+			b.enters++    // it counts as one of ours; the text leaving the box ends it
+			b.seen = true // the judge has just read it there
 			b.lastEnter = time.Now()
 		case o.outside():
 			p.outsideKeyWritten()

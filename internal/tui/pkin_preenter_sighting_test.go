@@ -182,6 +182,7 @@ func pkinSendRigSized(t *testing.T, f *pkinFake, cols, rows int) (*Pane, <-chan 
 func pkinSendRigOn(t *testing.T, f *pkinFake, cols, rows int, pipeFor func(*testing.T) (*Pane, io.ReadCloser)) (*Pane, <-chan AgentEvent) {
 	t.Helper()
 	p, r := pipeFor(t)
+	ptmx := p.ptmx
 	p.name = "eng2"
 	p.alive = true
 	p.emu = vt.NewSafeEmulator(cols, rows)
@@ -248,7 +249,7 @@ func pkinSendRigOn(t *testing.T, f *pkinFake, cols, rows int, pipeFor func(*test
 		if w, ok := p.emu.InputPipe().(*io.PipeWriter); ok {
 			w.CloseWithError(io.EOF)
 		}
-		_ = p.ptmx.Close()
+		_ = ptmx.Close() // the pane drops its own when the test closes it
 		_ = r.Close()
 		wg.Wait()
 		// Only once the readers are gone: they add to inFlight (saw), and an

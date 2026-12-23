@@ -324,3 +324,21 @@ func TestBoxText_AFailedWatchLineIsLeftToTheWatch(t *testing.T) {
 		}
 	})
 }
+
+// The key can come before initech has looked at the box once. The judge read
+// the text there, so when it is gone it went in, and nobody hears a doubt.
+func TestBoxText_AKeyBeforeTheFirstLookEndsWell(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.late = 3 * time.Second
+		v := s.send(boxNote)
+		time.Sleep(4 * time.Second) // drawn, and not looked at
+		app := &TUI{panes: []PaneView{s.p}, keystrokeIdentify: keyCaller("owner")}
+		if r := keyCall(t, app, IPCRequest{Target: s.p.name, Keys: []string{"enter"}}); !r.OK {
+			t.Fatalf("the sender's key: %+v", r)
+		}
+		s.ticks(10 * time.Second)
+		if state, _ := s.end(v); state != ReceiptTyped || s.p.boxText != nil || s.got(boxNote) != 1 || len(s.told()) != 0 {
+			t.Fatalf("receipt %s, record %v, the agent has it %d times", state, s.p.boxText, s.got(boxNote))
+		}
+	})
+}

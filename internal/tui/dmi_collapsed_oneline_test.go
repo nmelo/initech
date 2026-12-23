@@ -155,16 +155,14 @@ func TestCollapsedOneLine_ShorterSendsStillDelivered(t *testing.T) {
 }
 
 // AC3: Claude never takes the Enter, the placeholder stays in the box
-// through the resend: not delivered, two Enters, never "could not confirm".
-func TestCollapsedOneLine_LeftInTheBoxIsNotDelivered(t *testing.T) {
+// through the resend: two Enters in the send's own time, and it is held.
+func TestCollapsedOneLine_LeftInTheBoxIsHeld(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		nma5Window(t, 300*time.Millisecond)
 		f := dmiBusyFake(t, "haiku312_busy_collapsed_w49.txt", dmiBody, "❯ [Pasted text #1]", func(int) bool { return false })
 		p, _ := pkinSendRig(t, f)
 		v := pkinSend(p, dmiBody)
-		if v.Outcome != DeliveryNotDelivered {
-			t.Fatalf("our placeholder left in the box answered %q (%s), want not delivered", v.Outcome, v.Reason)
-		}
+		checkHeld(t, p, v, inTheBox)
 		if n := f.enters.Load(); n != 2 {
 			t.Errorf("%d Enters, want the send and one resend", n)
 		}
@@ -212,9 +210,9 @@ func TestCollapsedOneLine_AnEmptyBoxEverySampleIsNeverSeen(t *testing.T) {
 	ps := newPendingSubmit(dmiBody, "bracketed", "")
 	ps.seenInBox, ps.census = s.wait()
 	v := confirmAndRetrySubmit(p, ps)
-	m := dmiNeverSeen.FindStringSubmatch(v.Reason)
-	if v.Outcome != DeliveryUnconfirmed || m == nil || m[2] != "an empty box" || m[3] != "an empty box" {
-		t.Fatalf("an empty box in every sample answered %q (%s)", v.Outcome, v.Reason)
+	m := dmiNeverSeen.FindStringSubmatch(ps.unsure)
+	if v.Outcome != DeliveryHeld || m == nil || m[2] != "an empty box" || m[3] != "an empty box" {
+		t.Fatalf("an empty box in every sample answered %q (%s), kept %q", v.Outcome, v.Reason, ps.unsure)
 	}
 }
 
@@ -349,10 +347,10 @@ func TestCollapsedOneLine_NoBoxBeforeTheEnterReadsNoBox(t *testing.T) {
 	ps := newPendingSubmit(dmiBody, "bracketed", "")
 	ps.seenInBox, ps.census = s.wait()
 	lvxwPaint(p, dmiWithBox(t, "haiku312_busy_collapsed_w49.txt", "❯ "))
-	v := confirmAndRetrySubmit(p, ps)
-	m := dmiNeverSeen.FindStringSubmatch(v.Reason)
+	confirmAndRetrySubmit(p, ps)
+	m := dmiNeverSeen.FindStringSubmatch(ps.unsure)
 	if m == nil || m[2] != "no box" || m[3] != "an empty box" {
-		t.Fatalf("no box during the wait, an empty one after: %q", v.Reason)
+		t.Fatalf("no box during the wait, an empty one after: %q", ps.unsure)
 	}
 }
 
@@ -377,8 +375,8 @@ func TestCollapsedOneLine_ATornReadingIsNeverTheBeforeLine(t *testing.T) {
 		t.Fatalf("torn %d stable %d: the readings before the Enter were not all torn", ps.census.torn, ps.census.stable)
 	}
 	lvxwPaint(p, dmiWithBox(t, "haiku312_busy_collapsed_w49.txt", "❯ "))
-	v := confirmAndRetrySubmit(p, ps)
-	if m := dmiNeverSeen.FindStringSubmatch(v.Reason); m == nil || m[2] != "no box" {
-		t.Fatalf("every reading before the Enter torn: %q, want the before line no box", v.Reason)
+	confirmAndRetrySubmit(p, ps)
+	if m := dmiNeverSeen.FindStringSubmatch(ps.unsure); m == nil || m[2] != "no box" {
+		t.Fatalf("every reading before the Enter torn: %q, want the before line no box", ps.unsure)
 	}
 }

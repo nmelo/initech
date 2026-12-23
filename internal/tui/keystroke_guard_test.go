@@ -538,7 +538,7 @@ func TestKeystrokeWrappedClaudeDraft(t *testing.T) {
 				v := keystrokePane(p, "enter", lzbuSuper)
 				synctest.Wait()
 				if tc.allow {
-					if v.Outcome != DeliveryDelivered || child.enters.Load() != 1 || xl9Pending(p) != nil {
+					if b := standing(p); v.Outcome != DeliveryDelivered || child.enters.Load() != 1 || b == nil || b.enters != 1 {
 						t.Fatalf("untouched draft: %+v, Enter count %d", v, child.enters.Load())
 					}
 				} else if v.Outcome != DeliveryNotDelivered || child.enters.Load() != 0 || xl9Pending(p) == nil {
@@ -748,6 +748,8 @@ func TestKeystrokeScrolledCodexIsNotWhole(t *testing.T) {
 	})
 }
 
+// The text moves to the new pane with its record, and the key on exactly it
+// goes in there. Edited before the replacement, nothing of ours is left.
 func TestKeystrokeReplacementCannotRestoreAnEditedDraft(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		const body = "one withheld message"
@@ -759,12 +761,18 @@ func TestKeystrokeReplacementCannotRestoreAnEditedDraft(t *testing.T) {
 			next, _, typed := r0q9Pane(t, old.name)
 			next.receipts = old.receipts
 			newTestTUI(old).replacePane(0, next)
-			if (xl9Pending(next) != nil) == edited {
+			synctest.Wait()
+			if (standing(next) != nil) == edited {
 				t.Fatalf("incorrect transfer on replacement, edited=%t", edited)
 			}
 			r0q14Paint(t, next, []string{"✻ Done.", strings.Repeat("─", 80), "❯ " + body, strings.Repeat("─", 80), "  ⏵⏵ bypass permissions on", ""})
-			if v := keystrokePane(next, "enter", lzbuSuper); v.Outcome != DeliveryNotDelivered || !strings.Contains(v.Reason, "no send left") || typed() != "" {
-				t.Fatalf("new pane inherited authority to submit: %+v, bytes %q", v, typed())
+			v := keystrokePane(next, "enter", lzbuSuper)
+			synctest.Wait()
+			if edited && (v.Outcome != DeliveryNotDelivered || !strings.Contains(v.Reason, "no send left") || typed() != "") {
+				t.Fatalf("an edited draft in the new pane: %+v, bytes %q", v, typed())
+			}
+			if !edited && (v.Outcome != DeliveryDelivered || typed() != "\r") {
+				t.Fatalf("our text in the new pane: %+v, bytes %q", v, typed())
 			}
 		}
 	})

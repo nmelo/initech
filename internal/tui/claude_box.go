@@ -50,17 +50,27 @@ func (b *boxText) claudeHolds(p *Pane, f agentFrame) bool {
 	return b.claude.provesSubmit(p, f.screen, false) || b.enters > 0 && stuckBodyProven(p, b.claude)
 }
 
-// holdsByHand is holdsExactly for an Enter that somebody asks for. A text too
-// short for the proof counts too, when the box shows exactly it.
+// holdsByHand is holdsExactly for an Enter that somebody asks for. On Claude a
+// text shown whole must then be ours to the last space and line break, however
+// short it is: the proof of the automatic Enter forgives those. Of a folded or
+// a scrolled one there is no more to compare than that proof does.
 func (b *boxText) holdsByHand(p *Pane, f agentFrame) bool {
-	if b.holdsExactly(p, f) {
-		return true
+	if b.claude == nil {
+		return b.holdsExactly(p, f)
 	}
-	if b.claude == nil || f.screen == nil || p.operatorKeys.Load() != b.keys {
+	if f.screen == nil || f.dialog || p.dialogLatched() || p.operatorKeys.Load() != b.keys {
 		return false
 	}
-	s := keystrokeClassifyRows(p, f.screen)
-	return s.kind == kindComposer && len(s.draft) > 0 && noAgentReader.matchesUntakenDraft(s.draft, b.text)
+	if _, scrolled := submitBox(f.screen); scrolled || f.draft != "" && collapsedPaste.FindString(f.draft) == f.draft {
+		return b.claudeHolds(p, f)
+	}
+	top, bottom, ok := lowestComposerFrame(f.screen)
+	if !ok {
+		return false
+	}
+	lines, ok := claudeBoxLines(f.screen, top, bottom)
+	return ok && (noAgentReader.matchesUntakenDraft(lines, b.text) ||
+		noAgentReader.matchesUntakenDraft(lines, strings.TrimSpace(b.text)))
 }
 
 // turnShown reports our text as a turn of the conversation or in the agent's
