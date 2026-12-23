@@ -242,6 +242,7 @@ func (t *TUI) handleIPCStart(conn net.Conn, req IPCRequest) {
 			np.inheritViewport(old)
 			np.Start()
 			t.replacePane(oldIdx, np)
+			np.forgetWentIn() // asked for anew; it may not continue
 			t.applyLayout()
 		} else {
 			np.Close() // Index shifted; discard new pane.
@@ -362,6 +363,7 @@ func (t *TUI) restartOffMain(old *Pane, oldIdx int, cfg PaneConfig) (int, error)
 			np.inheritViewport(old)
 			np.Start()
 			t.replacePane(oldIdx, np)
+			np.forgetWentIn() // asked for anew; it may not continue
 			t.applyLayout()
 			replaced = true
 		}

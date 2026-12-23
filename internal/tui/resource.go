@@ -921,6 +921,7 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 		break
 	}
 
+	fresh := wakesAnew(np.isClaudePane(), cfg.Command, codex && thread == "")
 	// Replace the old pane in t.panes on the main goroutine.
 	var replaced bool
 	var msgs []QueuedMessage
@@ -973,6 +974,9 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 				// the successor, or every attached window loses this agent's
 				// stream and input on the first wake.
 				t.replacePane(i, np)
+				if fresh {
+					np.forgetWentIn()
+				}
 				t.applyLayout()
 				replaced = true
 

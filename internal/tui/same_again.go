@@ -63,6 +63,9 @@ func (p *Pane) endSend(m *Message, v SendVerdict) {
 		m.went = time.Now()
 	}
 	mail.mu.Unlock()
+	if !waits && v.Outcome != DeliveryNotDelivered && m.startsConversation() {
+		p.forgetWentIn()
+	}
 	if joined {
 		b := &boxText{msg: waitingFrom(m, m.Arrived), kept: true}
 		switch v.Outcome {

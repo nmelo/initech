@@ -22,6 +22,9 @@ func (t *TUI) replacePane(i int, np PaneView) {
 	// there under the same verdicts. A replacement that is not a local pane
 	// cannot carry it: its fate is not known.
 	if old, ok := t.panes[i].(*Pane); ok && old != np {
+		if nl, ok := np.(*Pane); ok {
+			nl.newest.Store(old.mailbox()) // the agent's memory of who sent what
+		}
 		old.mu.Lock()
 		ps := old.pendingSubmit
 		old.pendingSubmit = nil

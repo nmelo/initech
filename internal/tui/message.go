@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"sync"
 	"time"
 )
@@ -65,7 +66,9 @@ func (m *Message) toldBefore(at time.Time) bool {
 }
 
 // newestMail is each sender's newest message to one agent, and the lock of
-// those messages' states.
+// those messages' states. It belongs to the agent, not to its pane: a pane's
+// successor gets the same one (replacePane), so a wake or a restart loses
+// nothing, and a message handed over is still under its one lock.
 type newestMail struct {
 	mu sync.Mutex
 	by map[string]*Message
@@ -78,6 +81,35 @@ func (p *Pane) mailbox() *newestMail {
 	}
 	p.newest.CompareAndSwap(nil, &newestMail{by: map[string]*Message{}})
 	return p.newest.Load()
+}
+
+// forgetWentIn forgets the messages that went in, because the agent's
+// conversation is a new one that knows nothing of them: the same words again
+// are then a task for it. What waits or stands in the box stays, and so does
+// what may have arrived, which is refused once.
+func (p *Pane) forgetWentIn() {
+	mail, book := p.mailbox(), p.book()
+	mail.mu.Lock()
+	all := make(map[string]*Message, len(mail.by))
+	for from, m := range mail.by {
+		all[from] = m
+	}
+	mail.mu.Unlock()
+	for from, m := range all {
+		typed := book.state(p.name, m.Receipt).State == ReceiptTyped // its own lock, never under mail's
+		mail.mu.Lock()
+		if mail.by[from] == m && !m.running && (typed || !m.went.IsZero()) {
+			delete(mail.by, from)
+		}
+		mail.mu.Unlock()
+	}
+}
+
+// startsConversation reports whether the message, once it is in, makes the
+// agent begin a new conversation.
+func (m *Message) startsConversation() bool {
+	word, _, _ := strings.Cut(strings.TrimSpace(m.Text), " ")
+	return word == "/clear" || word == "/new"
 }
 
 // message is the object this send carries, made now for a send that has none.
@@ -120,4 +152,17 @@ func (p *Pane) beingSent(text string, enter bool) *Message {
 		return newMessage(text, m.From, enter)
 	}
 	return m
+}
+
+// wakesAnew reports a wake that is known to begin a new conversation: Codex
+// found none to continue, or a Claude agent's own command does not ask for
+// one. Where it cannot be told (Grok, agy, a wrapper), what went in stays
+// remembered: at worst the same words are answered "already submitted" once,
+// and never delivered twice.
+func wakesAnew(claude bool, command []string, codexNew bool) bool {
+	if !claude {
+		return codexNew
+	}
+	return len(command) > 0 && !containsArg(command, "--continue") && !containsArg(command, "--resume") &&
+		!containsArg(command, "-c") && !containsArg(command, "-r")
 }
