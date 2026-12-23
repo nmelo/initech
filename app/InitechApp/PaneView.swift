@@ -1,27 +1,6 @@
 import InitechCore
 import SwiftUI
 
-/// RowFrames is where the conversation's rows stand on screen, and the
-/// screen's room. It is measured on every scroll and draws nothing.
-@MainActor
-final class RowFrames {
-    var of: [String: CGRect] = [:]
-    var room: CGFloat = 0
-    /// width is the conversation's width these stand at; height how tall the row he reads in is.
-    var width: CGFloat = 0
-    var height: CGFloat = 0
-    /// holding is the time from a new width until the text stands in it: what
-    /// moves then is not his reading. was is where he read, nil at the end.
-    var holding = false
-    var was: (place: Reading, height: CGFloat)?
-    var settle: Task<Void, Never>?
-}
-
-/// RowStand and Stand are what the rows and the conversation measure, each with
-/// the width it was measured at (PaneView.hold).
-struct RowStand: Equatable { var frame: CGRect, width: CGFloat }
-struct Stand: Equatable { var shape: EndKeeper.Shape, width: CGFloat }
-
 /// FoldKey folds the list beside the pane away and brings it back: the
 /// system's own sign for it, in the pane's header, since the system's bar is hidden.
 struct FoldKey: View {
@@ -168,9 +147,9 @@ struct PaneView: View {
                                 }
                             }
                             .id(row.id)
-                            .onGeometryChange(for: RowStand.self) { RowStand(frame: $0.frame(in: .scrollView), width: $0.bounds(of: .scrollView)?.width ?? 0) } action: { now in
-                                hold(now.width, proxy)
-                                frames.of[row.id] = now.frame
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { now in
+                                hold(space.size.width, proxy)
+                                frames.of[row.id] = now
                                 keepPlace()
                             }
                             .onDisappear { frames.of[row.id] = nil }
@@ -194,14 +173,11 @@ struct PaneView: View {
                 // entry, the keyboard, a band under the conversation): the last lines
                 // are never left under it. Scrolled up, he reads, and nothing moves
                 // him: see EndKeeper.
-                .onScrollGeometryChange(for: Stand.self) { g in
-                    Stand(shape: EndKeeper.Shape(room: g.containerSize.height, content: g.contentSize.height, offset: g.contentOffset.y + g.contentInsets.top),
-                          width: g.containerSize.width)
-                } action: { before, after in
-                    let (old, now) = (before.shape, after.shape)
-                    hold(after.width, proxy)
-                    if frames.was != nil { return } // he reads, and is put back where he was
-                    if now.room > 0 { frames.room = now.room }
+                .onScrollGeometryChange(for: EndKeeper.Shape.self) { g in
+                    EndKeeper.Shape(room: g.containerSize.height, content: g.contentSize.height, offset: g.contentOffset.y + g.contentInsets.top)
+                } action: { old, now in
+                    hold(space.size.width, proxy)
+                    guard frames.screen(room: now.room) else { return }
                     let pull = keeper.changed(from: old, to: now)
                     if pull, !going { proxy.scrollTo(Self.end, anchor: .bottom) }
                     if keeper.atEnd, let last = rows.last?.id { follow.sawBottom(last) } else { follow.leftBottom() }
@@ -326,7 +302,7 @@ extension PaneView {
         proxy.scrollTo(id, anchor: .top)
         var put = RowPut(wanted: was.y, height: height.map(Double.init))
         for _ in 0..<RowPut.steps {
-            try? await Task.sleep(for: .milliseconds(40))
+            do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
             let now = frames.of[id]
             switch put.next(seen: now.map { Double($0.minY) }, height: Double(now?.height ?? 0), room: Double(frames.room)) {
             case .done: return
@@ -341,23 +317,24 @@ extension PaneView {
     /// from before is taken at the first sign of it, whichever comes first, and
     /// he is put back once the width has come to rest.
     func hold(_ width: CGFloat, _ proxy: ScrollViewProxy) {
-        guard width > 0, width != frames.width else { return }
-        let first = frames.width == 0
-        frames.width = width
-        guard !first, returning == nil, model.loaded else { return }
-        if !frames.holding {
-            frames.holding = true
-            frames.was = keeper.atEnd ? nil : place.reading.map { ($0, frames.height) }
-        }
+        guard frames.takes(width: width, holds: returning == nil && model.loaded, reading: keeper.atEnd ? nil : place.reading) else { return }
         frames.settle?.cancel()
         frames.settle = Task {
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             if let was = frames.was {
                 keeper.leaves()
                 await put(was.place, height: was.height, proxy)
-                if Task.isCancelled { return }
+            } else {
+                // At the end he stays at the end; looked at more than once, since the
+                // list learns the heights of rows only as it draws them.
+                for _ in 0..<3 where !Task.isCancelled {
+                    keeper.goes()
+                    proxy.scrollTo(Self.end, anchor: .bottom)
+                    try? await Task.sleep(for: .milliseconds(40))
+                }
             }
-            (frames.was, frames.holding) = (nil, false)
+            if Task.isCancelled { return } // another width has come: that one goes on from the same place
+            frames.rests()
             keepPlace()
         }
     }

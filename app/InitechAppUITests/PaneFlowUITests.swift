@@ -700,6 +700,78 @@ final class PaneFlowUITests: XCTestCase {
         }
     }
 
+    /// He reads inside a reply about as tall as the screen; the iPad is turned,
+    /// and the list folded: he stays at the same part of it.
+    func testTurningTheIPad_KeepsHisPlaceInALongReply() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "the iPhone app is upright only")
+        try XCTSkipIf(server == nil, "fixture only")
+        let words = "The rack in bay two is short by four millimetres on its left side, which matters only if the long one goes there. "
+        let long = "START " + String(repeating: words, count: 14)
+        func line(_ n: Int) -> Message { Message(id: "l\(n)", at: nil, kind: .agent, text: "entry \(n) of the transcript", footer: nil, tool: nil) }
+        server?.setTranscript(rig: "initech", pane: paneA, (1...30).map(line)
+            + [Message(id: "long", at: nil, kind: .agent, text: long, footer: nil, tool: nil)] + (31...60).map(line), pageSize: 100)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        launch()
+        unpinAll()
+        pinFromRigs([paneA])
+        row(paneA).tap()
+        XCTAssertTrue(entry(60).waitForExistence(timeout: 15))
+        let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'START '")).firstMatch
+        /// share is how much of the reply is above the screen.
+        func share() -> CGFloat { reply.exists ? (conversation.frame.minY - reply.frame.minY) / reply.frame.height : -9 }
+        for _ in 0..<12 where !(0.1...0.8).contains(share()) {
+            let far = !reply.exists || share() > 0.8
+            let from = conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: far ? 0.3 : 0.6))
+            from.press(forDuration: 0.05, thenDragTo: conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: far ? 0.7 : 0.45)),
+                       withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        let before = share()
+        XCTAssertTrue((0.1...0.8).contains(before), "control: he is not inside the reply: \(before)")
+        for turn in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = turn
+            Thread.sleep(forTimeInterval: 2)
+            XCTAssertEqual(share(), before, accuracy: 0.05, "turning moved him")
+            for _ in 0..<2 {
+                foldKey.tap()
+                Thread.sleep(forTimeInterval: 2)
+                XCTAssertEqual(share(), before, accuracy: 0.05, "folding moved him")
+            }
+        }
+    }
+
+    /// At the end he stays at the end as the list goes and comes, both ways up,
+    /// in a long conversation and in a short one with a tall reply.
+    func testFoldingTheList_AtTheEnd_StaysAtTheEnd() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "the iPhone has no list beside the pane")
+        try XCTSkipIf(server == nil, "fixture only")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try openPaneA()
+        for tall in [false, true] {
+            var last = entry(120)
+            if tall {
+                let text = (1...40).map { "- shelf \($0) is in place and carries its label, and the one beside it does too" }.joined(separator: "\n")
+                server?.setTranscript(rig: "initech", pane: paneA, [
+                    Message(id: "s1", at: nil, kind: .agent, text: text, footer: nil, tool: nil),
+                    Message(id: "s2", at: nil, kind: .agent, text: "Noted. Nothing else changed.", footer: nil, tool: nil)], pageSize: 50)
+                XCUIDevice.shared.orientation = .portrait
+                launch()
+                row(paneA).tap()
+                last = app.staticTexts["Noted. Nothing else changed."]
+                XCTAssertTrue(last.waitForExistence(timeout: 15))
+            }
+            for side in [UIDeviceOrientation.portrait, .landscapeLeft] {
+                XCUIDevice.shared.orientation = side
+                Thread.sleep(forTimeInterval: 2)
+                XCTAssertTrue(last.isHittable, "turned, tall \(tall): the end is out of sight")
+                for step in ["away", "back"] {
+                    foldKey.tap()
+                    Thread.sleep(forTimeInterval: 2)
+                    XCTAssertTrue(last.exists && last.isHittable, "the list \(step), tall \(tall): the end is out of sight")
+                }
+            }
+        }
+    }
+
     /// The choice stays after the app was closed; with no pane open the list is there all the same.
     func testAFoldedList_StaysFolded_AndIsThereWithNoPaneOpen() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "the iPhone has no list beside the pane")

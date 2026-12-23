@@ -1,0 +1,38 @@
+import SwiftUI
+
+/// RowFrames is where the conversation's rows stand on screen, the screen's
+/// room, and what is held while the pane gets another width. It is measured on
+/// every scroll and draws nothing.
+@MainActor
+final class RowFrames {
+    var of: [String: CGRect] = [:]
+    /// height is how tall the row he reads in is.
+    var height: CGFloat = 0
+    private(set) var room: CGFloat = 0
+    /// width is the pane's, the one source for it: two that differ by a point
+    /// would never come to rest.
+    private(set) var width: CGFloat = 0
+    /// holding is the time from a new width until the text stands in it: what
+    /// moves then is not his reading. was is where he read, nil at the end.
+    private(set) var holding = false
+    private(set) var was: (place: Reading, height: CGFloat)?
+    var settle: Task<Void, Never>?
+
+    /// screen takes the room; true when what moved says something of where he is.
+    func screen(room: CGFloat) -> Bool {
+        if room > 0 { self.room = room } // also while he is held: he is put back by the screen's height now
+        return !holding
+    }
+
+    /// takes is true for a new width under which he is to be held. The first is no change.
+    func takes(width: CGFloat, holds: Bool, reading: Reading?) -> Bool {
+        guard width > 0, width != self.width else { return false }
+        let first = self.width == 0
+        self.width = width
+        guard !first, holds else { return false }
+        if !holding { (holding, was) = (true, reading.map { ($0, height) }) }
+        return true
+    }
+
+    func rests() { (holding, was) = (false, nil) }
+}
