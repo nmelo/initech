@@ -186,10 +186,11 @@ func TestQueueCap_AWakingSendAnswersBeforeTheQueueIsTyped(t *testing.T) {
 		tu := newTestTUI(parked)
 		var spawned atomic.Int32
 		spawn := fakePaneSpawner(t, &spawned)
+		child := &capturePty{spawnPty: newSpawnPty(t)} // takes what is typed
 		tu.paneSpawner = func(cfg PaneConfig, rows, cols int) (*Pane, error) {
 			p, err := spawn(cfg, rows, cols)
 			if err == nil {
-				p.noBracketedPaste = true
+				p.noBracketedPaste, p.ptmx = true, child
 			}
 			return p, err
 		}
@@ -216,6 +217,9 @@ func TestQueueCap_AWakingSendAnswersBeforeTheQueueIsTyped(t *testing.T) {
 		drained := time.Since(start)
 		if drained-took < 3*queueDrainInterval {
 			t.Fatalf("reply at %v, drain done at %v: the reply waited for the queue", took, drained)
+		}
+		if got := strings.ReplaceAll(child.written(), "\r", ""); got != "0xxx1xxx2xxx[from b] hello" {
+			t.Fatalf("typed %q", got)
 		}
 		if parked.QueuedMessageCount() != 0 {
 			t.Fatalf("%d left on the parked pane after the drain", parked.QueuedMessageCount())
