@@ -520,7 +520,7 @@ func (t *TUI) handleIPCSend(conn net.Conn, req IPCRequest) {
 				// Held, not lost (ini-49q): the message is on the pane's
 				// queue, and the gate's clearing wakes it and delivers.
 				LogInfo("ipc", "send held at the machine ceiling", "target", req.Target)
-				concretePane.noteReceiptKind(QueuedMessage{Message: wakeMessage}, ReceiptKindCeiling, ReceiptHeld, "")
+				concretePane.noteReceiptKind(waitingFrom(wakeMessage, time.Now()), ReceiptKindCeiling, ReceiptHeld, "")
 				if wakeVerdict.Outcome == DeliveryHeld {
 					wakeVerdict.Reason = strings.TrimSuffix(wakeVerdict.Reason, receiptLine(wakeVerdict.Receipt)) + "; " + CeilingDeferral
 					writeIPCResponse(conn, verdictIPCResponse(req.Target, wakeVerdict, ""))
@@ -690,7 +690,7 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 		if m, ok := pane.takeRedelivery(text, enter); ok {
 			pane.requeueFront(m)
 			LogDebug("inject", "held message still held: dialog open", "pane", pane.Name(),
-				"held_for", time.Since(m.Time).Round(time.Second))
+				"held_for", time.Since(m.Since).Round(time.Second))
 			return SendVerdict{Outcome: DeliveryDeferred, Receipt: m.Receipt}
 		}
 		refusal, receipt := pane.enqueueHeldReceipt(text, enter, sendAgainWhenDialog)
@@ -1637,8 +1637,7 @@ func (t *TUI) injectText(pane *Pane, m QueuedMessage) SendVerdict {
 	defer pane.waitTypingHold()()
 	pane.sendMu.Lock()
 	defer pane.sendMu.Unlock()
-	pane.setSending(m.Message) // a re-hold keeps the sender and receipt (ini-8rkg, ini-yjcy)
-	defer pane.setSending(nil)
+	defer pane.setSending(m.Message)() // a re-hold keeps the sender and receipt (ini-8rkg, ini-yjcy)
 	return sendPaneTextLocked(pane, m.Text, m.Enter)
 }
 

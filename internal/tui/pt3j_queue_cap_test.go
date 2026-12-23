@@ -18,7 +18,7 @@ func fillQueue(p *Pane, n, size int) {
 	body := strings.Repeat("x", size)
 	p.mu.Lock()
 	for i := 0; i < n; i++ {
-		p.messageQueue = append(p.messageQueue, QueuedMessage{Message: made(Message{Text: itoa(i) + body[len(itoa(i)):], Enter: true, Time: time.Now()})})
+		p.messageQueue = append(p.messageQueue, QueuedMessage{Message: made(Message{Text: itoa(i) + body[len(itoa(i)):], Enter: true}), Since: time.Now()})
 	}
 	p.mu.Unlock()
 }

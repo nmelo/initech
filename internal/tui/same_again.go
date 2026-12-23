@@ -64,7 +64,7 @@ func (p *Pane) endSend(m *Message, v SendVerdict) {
 	}
 	mail.mu.Unlock()
 	if joined {
-		b := &boxText{msg: QueuedMessage{Message: m}, kept: true}
+		b := &boxText{msg: waitingFrom(m, m.Arrived), kept: true}
 		switch v.Outcome {
 		case DeliverySteered, DeliveryQueued, DeliveryUnchecked:
 			v = SendVerdict{Outcome: DeliveryDelivered}
@@ -195,7 +195,7 @@ func (p *Pane) joinTyped(text string, o sendOrigin) (SendVerdict, bool) {
 	case !m.refused && (m.unknown || r.State == ReceiptUnconfirmed):
 		m.refused = true
 		return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: fmt.Sprintf("not typed again: your same message to %s may have arrived; peek first, and send it once more if it did not", p.name)}, true
-	case !m.toldBefore(o.Msg.Time) && (r.State == ReceiptTyped || !m.went.IsZero()):
+	case !m.toldBefore(o.Msg.Arrived) && (r.State == ReceiptTyped || !m.went.IsZero()):
 		m.told = time.Now()
 		if m.went.IsZero() {
 			m.went = r.At

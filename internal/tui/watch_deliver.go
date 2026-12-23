@@ -132,7 +132,7 @@ func (t *TUI) handWatchLines(p *Pane, ws []watch.Watch, now time.Time) {
 		lines = append(lines, watchLineText(w))
 		ids = append(ids, w.ID)
 	}
-	m := QueuedMessage{Message: newWatchMessage(strings.Join(lines, "\n"), initechSender, true, now, ids), watchPending: true}
+	m := QueuedMessage{Message: newWatchMessage(strings.Join(lines, "\n"), initechSender, true, now, ids), Since: now, watchPending: true}
 	if p.InDND() {
 		m.DND = true
 	} else if p.agentReader() != noAgentReader {

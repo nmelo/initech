@@ -332,7 +332,7 @@ func (p *Pane) holdIfDND(text string, enter bool, o sendOrigin) (SendVerdict, bo
 		held.Reason = withReceipt(held.Reason, m.Receipt)
 		return held, true
 	}
-	m := QueuedMessage{Message: o.message(text, enter), DND: true, After: o.After}
+	m := QueuedMessage{Message: o.message(text, enter), Since: now, DND: true, After: o.After}
 	if limit := p.queueLimitLocked(m); limit != "" {
 		LogInfo("dnd", "SEND NOT DELIVERED: do-not-disturb queue at its limit", "pane", p.name, "queued", len(p.messageQueue), "limit", limit)
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: queueRefusal(p.name, limit, p.dndWhenLocked())}, true

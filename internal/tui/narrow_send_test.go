@@ -283,7 +283,7 @@ func senderLines(events <-chan AgentEvent) []AgentEvent {
 func TestNarrowHoldForANeverEmptyBoxEndsAtTheBound(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		p, child, events, rows := boundRig(t, "")
-		held := p.messageQueue[0].Time
+		held := p.messageQueue[0].Since
 		start := time.Now()
 		p.noteBoxWait(rows, start)
 		p.resolveHeldMail(start.Add(emptyBoxHoldBound - time.Second))
@@ -313,7 +313,7 @@ func TestNarrowBoundLeavesAfterAndDNDMail(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
 		p, _, events, rows := boundRig(t, "send_after")
 		p.mu.Lock()
-		p.messageQueue = append(p.messageQueue, QueuedMessage{Message: made(Message{Text: "dnd", Time: time.Now(), From: "eng9"}), HeldForAgent: true, DND: true})
+		p.messageQueue = append(p.messageQueue, QueuedMessage{Message: made(Message{Text: "dnd", From: "eng9"}), Since: time.Now(), HeldForAgent: true, DND: true})
 		p.mu.Unlock()
 		start := time.Now()
 		p.noteBoxWait(rows, start)

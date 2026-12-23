@@ -174,7 +174,7 @@ func TestReceipts_ADroppedEventKeepsTheState(t *testing.T) {
 	b, now := fakeBook(p, t0)
 	full := make(chan AgentEvent) // unbuffered, no reader: every emit drops
 	p.eventCh = full
-	m := QueuedMessage{Message: made(Message{Receipt: "R1", From: "eng1", Time: t0}), DND: true}
+	m := QueuedMessage{Message: made(Message{Receipt: "R1", From: "eng1"}), Since: t0, DND: true}
 	p.noteReceipt(m, ReceiptHeld)
 	p.noteReceipt(m, ReceiptTyped)
 	if st := b.state("a", "R1"); st.State != ReceiptTyped {
@@ -403,7 +403,7 @@ func TestReceipts_ARefusedReSendIsDropped(t *testing.T) {
 		{SendVerdict{Outcome: DeliveryDeferred}, ReceiptHeld},
 		{SendVerdict{Outcome: DeliveryUnconfirmed}, ReceiptUnconfirmed},
 	} {
-		m := QueuedMessage{Message: made(Message{Receipt: "S-" + c.v.Outcome, From: "eng1", Time: time.Now()}), DND: true}
+		m := QueuedMessage{Message: made(Message{Receipt: "S-" + c.v.Outcome, From: "eng1"}), Since: time.Now(), DND: true}
 		p.noteReceipt(m, ReceiptHeld)
 		p.settleReceipt(m, c.v)
 		st := b.state("a", m.Receipt)

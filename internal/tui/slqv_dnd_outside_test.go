@@ -133,13 +133,13 @@ func TestDNDOutside_WithdrawAcrossTheTwoNames(t *testing.T) {
 		p, _, _ := dndPane(t, "a")
 		p.startDND()
 		p.mu.Lock()
-		p.messageQueue = append(p.messageQueue, QueuedMessage{Message: made(Message{Receipt: "R1", Text: "x", From: tc.held, Time: time.Now()}), DND: true})
+		p.messageQueue = append(p.messageQueue, QueuedMessage{Message: made(Message{Receipt: "R1", Text: "x", From: tc.held}), Since: time.Now(), DND: true})
 		p.mu.Unlock()
 		if _, err := p.withdrawReceipt("R1", tc.by); err != nil {
 			t.Fatalf("held by %s, withdrawn by %s: %v", tc.held, tc.by, err)
 		}
 		p.mu.Lock()
-		p.messageQueue = append(p.messageQueue, QueuedMessage{Message: made(Message{Receipt: "R2", Text: "y", From: tc.held, Time: time.Now()}), DND: true})
+		p.messageQueue = append(p.messageQueue, QueuedMessage{Message: made(Message{Receipt: "R2", Text: "y", From: tc.held}), Since: time.Now(), DND: true})
 		p.mu.Unlock()
 		if _, err := p.withdrawReceipt("R2", "eng1"); err == nil {
 			t.Fatalf("an agent withdrew the operator's receipt")

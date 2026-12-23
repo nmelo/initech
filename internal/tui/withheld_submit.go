@@ -211,7 +211,7 @@ func (ps *pendingSubmit) provesSubmit(p *Pane, rows []string, first bool) bool {
 func (ps *pendingSubmit) message() QueuedMessage {
 	// Claude's own record still holds copies. It points at the message like
 	// the others once its rows are built (TestCensus_AMessageIsMadeOnce).
-	return QueuedMessage{Message: &Message{Receipt: ps.receipt, From: ps.from, Time: ps.withheldAt}}
+	return waitingFrom(&Message{Receipt: ps.receipt, From: ps.from}, ps.withheldAt)
 }
 
 func (ps *pendingSubmit) senderLine(name, outcome string) string {

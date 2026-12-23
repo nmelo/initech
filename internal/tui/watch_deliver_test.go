@@ -377,7 +377,7 @@ func TestWatchDeliver_StopAfterHeldMailAdoptsTheLine(t *testing.T) {
 		// held.yaml restored the line before the stop could mark it handed.
 		r2 := newDeliverRigWith(t, root, nil, func(owner *Pane) {
 			owner.startDND()
-			requeueHeld([]heldEntry{heldEntryOf("eng4", QueuedMessage{Message: made(Message{Text: line, Enter: true, From: initechSender, Time: wdT0, Receipt: "HELD1", WatchIDs: []string{id}}), DND: true}, heldStateHeld)},
+			requeueHeld([]heldEntry{heldEntryOf("eng4", QueuedMessage{Message: made(Message{Text: line, Enter: true, From: initechSender, Receipt: "HELD1", WatchIDs: []string{id}}), Since: wdT0, DND: true}, heldStateHeld)},
 				func(n string) *Pane { return owner }, wdT0)
 			owner.startDND()
 		})

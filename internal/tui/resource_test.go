@@ -471,9 +471,9 @@ func TestEnqueueMessageTimestamp(t *testing.T) {
 	p.EnqueueMessage("timed", true)
 	after := time.Now()
 
-	if p.messageQueue[0].Time.Before(before) || p.messageQueue[0].Time.After(after) {
+	if p.messageQueue[0].Since.Before(before) || p.messageQueue[0].Since.After(after) {
 		t.Errorf("message timestamp %v not between %v and %v",
-			p.messageQueue[0].Time, before, after)
+			p.messageQueue[0].Since, before, after)
 	}
 }
 

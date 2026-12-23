@@ -64,7 +64,7 @@ const sendReadyKey = "send-start"
 // quiet, or startupGateWindow at the latest), in order behind earlier held
 // mail. Every other hold applies from then on.
 func (p *Pane) holdWhileStarting(text string, enter bool, o sendOrigin) SendVerdict {
-	refusal, receipt := p.enqueueReceipt(QueuedMessage{Message: o.message(text, enter)}, sendAgainWhenStarted)
+	refusal, receipt := p.enqueueReceipt(waitingFrom(o.message(text, enter), time.Now()), sendAgainWhenStarted)
 	if refusal != "" {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: refusal}
 	}

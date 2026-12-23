@@ -133,11 +133,11 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 		case backlog:
 			reason = "waiting for earlier messages"
 		}
-		return p.holdAgentMessage(QueuedMessage{Message: p.beingSent(text, enter), HeldForAgent: true, HeldForDialog: f.dialog || p.dialogLatched(), After: p.sendAfter, behindBox: unsent != nil || behind}, f, reason)
+		return p.holdAgentMessage(QueuedMessage{Message: p.beingSent(text, enter), Since: time.Now(), HeldForAgent: true, HeldForDialog: f.dialog || p.dialogLatched(), After: p.sendAfter, behindBox: unsent != nil || behind}, f, reason)
 	}
 	v := p.typeAgentMessage(text, enter, f)
 	if v.Outcome == DeliveryDeferred {
-		return p.holdAgentMessage(QueuedMessage{Message: p.beingSent(text, enter), After: p.sendAfter}, f, StuckInputDeferral)
+		return p.holdAgentMessage(QueuedMessage{Message: p.beingSent(text, enter), Since: time.Now(), After: p.sendAfter}, f, StuckInputDeferral)
 	}
 	return v
 }
@@ -673,7 +673,7 @@ func (p *Pane) receiptReply(id, from string) IPCResponse {
 }
 
 func (p *Pane) queueForWake(text string, enter bool, o sendOrigin) SendVerdict {
-	m := QueuedMessage{Message: o.message(text, enter)}
+	m := waitingFrom(o.message(text, enter), time.Now())
 	if p.agentReader() != noAgentReader {
 		if p.agentReader() == codexReader {
 			m.HeldForAgent, m.After = true, o.After

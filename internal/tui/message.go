@@ -12,7 +12,7 @@ import (
 // record and "the sender's newest" point at it. Nobody copies it, and nobody
 // gives it another receipt.
 //
-// Text, From, Receipt, Enter, Time and WatchIDs never change once it is made,
+// Text, From, Receipt, Enter, Arrived and WatchIDs never change once it is made,
 // and are read without a lock. What becomes of it is guarded by the lock of
 // the newestMail it was entered in. That lock is a leaf: nothing else is taken
 // while it is held, no pane lock, no send lock, no receipt book, no screen and
@@ -22,11 +22,13 @@ type Message struct {
 	// From is who sent it, as the send path names its origin (an agent, the
 	// operator, a peer): the held file keeps it, so a message that cannot be
 	// delivered after a restart is said to its sender (ini-8rkg).
-	From     string
-	Receipt  string
-	Enter    bool
-	Time     time.Time // when it arrived
-	WatchIDs []string  // the watch endings a watch line carries (ini-kbpo)
+	From    string
+	Receipt string
+	Enter   bool
+	// Arrived is when it was sent. How long it waits, and for what, is the
+	// queue entry's (QueuedMessage.Since): no limit counts from here.
+	Arrived  time.Time
+	WatchIDs []string // the watch endings a watch line carries (ini-kbpo)
 
 	running bool      // the send is still on its way: waiting, or typing
 	joined  bool      // the same words came again meanwhile, and were promised the end
@@ -43,7 +45,7 @@ func newMessage(text, from string, enter bool) *Message {
 
 // newWatchMessage is newMessage for a watch's line, on the watch's clock.
 func newWatchMessage(text, from string, enter bool, at time.Time, watchIDs []string) *Message {
-	return &Message{Text: text, From: from, Receipt: newAgentReceipt(), Enter: enter, Time: at, WatchIDs: watchIDs}
+	return &Message{Text: text, From: from, Receipt: newAgentReceipt(), Enter: enter, Arrived: at, WatchIDs: watchIDs}
 }
 
 // restoredMessage makes it again from the held file, with the receipt it had.
@@ -53,7 +55,7 @@ func restoredMessage(e heldEntry) *Message {
 	if receipt == "" {
 		receipt = newAgentReceipt()
 	}
-	return &Message{Text: e.Text, From: e.From, Receipt: receipt, Enter: e.Enter, Time: e.Time, WatchIDs: e.WatchIDs}
+	return &Message{Text: e.Text, From: e.From, Receipt: receipt, Enter: e.Enter, Arrived: e.Time, WatchIDs: e.WatchIDs}
 }
 
 // toldBefore reports whether the sender knew that m went in when he sent the
@@ -87,20 +89,31 @@ func (o sendOrigin) message(text string, enter bool) *Message {
 }
 
 // setSending records whose message the send path is typing, for a hold inside
-// it. The caller holds sendMu around the send it names.
-func (p *Pane) setSending(m *Message) {
+// it, and returns what puts back the one before: a person's paste is typed
+// inside a running send. The caller holds sendMu around the send it names.
+func (p *Pane) setSending(m *Message) (restore func()) {
 	p.mu.Lock()
+	before := p.sending
 	p.sending = m
 	p.mu.Unlock()
+	return func() {
+		p.mu.Lock()
+		p.sending = before
+		p.mu.Unlock()
+	}
 }
 
-// beingSent is the message the send path is typing. Outside a send that named
-// one, as in a test of an inner step, it is made here.
+// waitingFrom is m's place in a queue, waiting since at.
+func waitingFrom(m *Message, at time.Time) QueuedMessage { return QueuedMessage{Message: m, Since: at} }
+
+// beingSent is the message the send path is typing. The product always names
+// it (setSending); only a test of an inner step has none, and one is made here.
 func (p *Pane) beingSent(text string, enter bool) *Message {
 	p.mu.Lock()
 	m := p.sending
 	p.mu.Unlock()
 	if m == nil {
+		LogWarn("send", "the send path does not know whose message it types", "pane", p.name)
 		return newMessage(text, "", enter)
 	}
 	if m.Text == "" {

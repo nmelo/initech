@@ -154,7 +154,7 @@ func (p *Pane) newBoxText(text string, before agentFrame, keys uint64) *boxText 
 	if drained != nil {
 		b.msg = *drained // a drain is typing it
 	} else {
-		b.msg = QueuedMessage{Message: p.beingSent(text, true)}
+		b.msg = waitingFrom(p.beingSent(text, true), time.Now())
 	}
 	return b
 }
@@ -213,7 +213,7 @@ func (p *Pane) endBoxText(b *boxText, v SendVerdict) SendVerdict {
 		p.tellBoxSender(b, v)
 	}
 	LogInfo("inject", "text in the box ended", "pane", p.name, "receipt", b.msg.Receipt, "outcome", v.Outcome,
-		"reason", v.Reason, "enters", b.enters, "seen", b.seen, "waited", time.Since(b.msg.Time).Round(time.Second))
+		"reason", v.Reason, "enters", b.enters, "seen", b.seen, "waited", time.Since(b.msg.Arrived).Round(time.Second))
 	return v
 }
 
@@ -389,7 +389,7 @@ func (p *Pane) boxGoneVerdict(b *boxText) SendVerdict {
 	case b.enters > 0:
 		return SendVerdict{Outcome: DeliveryDelivered}
 	}
-	return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Time)}
+	return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Arrived)}
 }
 
 // boxClosedVerdict is the end of a text whose pane ended with it.
@@ -397,7 +397,7 @@ func boxClosedVerdict(p *Pane, b *boxText) SendVerdict {
 	if b.enters == 0 && b.seen {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("not submitted: %s ended with your text in its box; send it again", p.name)}
 	}
-	return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Time)}
+	return SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Arrived)}
 }
 
 // giveUpBoxText stops every automatic Enter and says where the text is. While
@@ -412,7 +412,7 @@ func (p *Pane) giveUpBoxText(b *boxText) {
 	case !blocked && b.holdsExactly(p, f):
 		leave(fmt.Sprintf("your text is in %s's box", p.name))
 	case b.enters > 0:
-		p.endBoxText(b, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Time)})
+		p.endBoxText(b, SendVerdict{Outcome: DeliveryUnconfirmed, Reason: withheldUnknownLine(p.name, b.msg.Arrived)})
 	case p.inputWedged():
 		leave(fmt.Sprintf("%s is not reading its input; your text may show in its box when it does; peek before you send it again", p.name))
 	case blocked:

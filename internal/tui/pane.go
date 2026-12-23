@@ -1453,8 +1453,7 @@ func (p *Pane) deliverCleanLocked(text string, enter, hold bool, o sendOrigin) S
 	}
 	p.sendAfter = o.After
 	defer func() { p.sendAfter = false }()
-	p.setSending(o.message(text, enter)) // a hold inside the send points at it (ini-8rkg, ini-yjcy)
-	defer p.setSending(nil)
+	defer p.setSending(o.message(text, enter))() // a hold inside the send points at it (ini-8rkg, ini-yjcy)
 	p.setSendWaited(o.Waiting)
 	defer p.setSendWaited(false)
 	if !hold && !enter && p.agentReader() != noAgentReader {

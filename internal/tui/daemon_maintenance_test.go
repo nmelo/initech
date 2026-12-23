@@ -68,7 +68,7 @@ func TestDaemonMaintenance_TheTickerRunDaemonStartsResolvesHeldMail(t *testing.T
 		d, p := dbqyHeld(t)
 		p.mu.Lock()
 		for i := range p.messageQueue {
-			p.messageQueue[i].Time = time.Now().Add(-heldMessageDeadline - time.Minute)
+			p.messageQueue[i].Since = time.Now().Add(-heldMessageDeadline - time.Minute)
 		}
 		p.mu.Unlock()
 		stop := make(chan struct{})

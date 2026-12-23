@@ -142,13 +142,13 @@ func TestAgentHoldAtLimit(t *testing.T) {
 	for i := range p.messageQueue {
 		p.messageQueue[i].Message = made(Message{Text: "waiting"})
 	}
-	m := QueuedMessage{Message: made(Message{Text: "last", From: "owner", Time: opsT0})}
+	m := QueuedMessage{Message: made(Message{Text: "last", From: "owner"}), Since: opsT0}
 	first := p.holdAgentMessage(m, agentFrame{}, "busy")
 	id := receiptOf(first.Reason)
 	if first.Outcome != DeliveryHeld || id == "" || p.book().state(p.name, id).State != ReceiptHeld {
 		t.Fatalf("last free place: %+v", first)
 	}
-	m.Message = made(Message{Receipt: "refused", Text: "last", From: "owner", Time: opsT0})
+	m.Message = made(Message{Receipt: "refused", Text: "last", From: "owner"})
 	v := p.holdAgentMessage(m, agentFrame{}, "busy")
 	if v.Outcome != DeliveryNotDelivered || !strings.Contains(v.Reason, "its limit") || receiptOf(v.Reason) != "" || p.QueueLen() != maxMessageQueue {
 		t.Fatalf("full queue: %+v, queue %d", v, p.QueueLen())
@@ -161,7 +161,7 @@ func TestAgentHoldAtLimit(t *testing.T) {
 func TestAgentReholdKeepsReceipt(t *testing.T) {
 	p := NewParkedPane(PaneConfig{Name: "seat", AgentType: "codex"}, 10, 40)
 	b, _ := fakeBook(p, opsT0)
-	m := QueuedMessage{Message: made(Message{Receipt: "original", From: "owner", Time: opsT0.Add(-time.Minute)})}
+	m := QueuedMessage{Message: made(Message{Receipt: "original", From: "owner"}), Since: opsT0.Add(-time.Minute)}
 	for _, state := range []string{ReceiptHeld, ReceiptTyped} {
 		p.noteReceipt(m, state)
 		v := p.queueForWake("message", true, sendOrigin{Msg: m.Message, From: m.From})
@@ -170,7 +170,7 @@ func TestAgentReholdKeepsReceipt(t *testing.T) {
 		if receiptOf(v.Reason) != m.Receipt || len(q) != 1 || q[0].Receipt != m.Receipt || q[0].From != m.From {
 			t.Fatalf("re-hold of %s: %+v, queue %+v", state, v, q)
 		}
-		if got.From != m.From || !got.Since.Equal(m.Time) || got.State != state || len(b.byID) != 1 {
+		if got.From != m.From || !got.Since.Equal(m.Since) || got.State != state || len(b.byID) != 1 {
 			t.Fatalf("re-hold of %s: %+v, queue %+v, receipt %+v", state, v, q, got)
 		}
 	}

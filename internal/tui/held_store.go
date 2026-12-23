@@ -75,7 +75,7 @@ func heldKindOf(m QueuedMessage) string {
 }
 
 func heldEntryOf(pane string, m QueuedMessage, state string) heldEntry {
-	e := heldEntry{Receipt: m.Receipt, Pane: pane, Text: m.Text, Enter: m.Enter, Time: m.Time, Kind: heldKindOf(m), From: m.From, State: state, WatchIDs: m.WatchIDs}
+	e := heldEntry{Receipt: m.Receipt, Pane: pane, Text: m.Text, Enter: m.Enter, Time: m.Since, Kind: heldKindOf(m), From: m.From, State: state, WatchIDs: m.WatchIDs}
 	if !m.Released.IsZero() {
 		r := m.Released
 		e.Released = &r
@@ -406,7 +406,7 @@ func requeueHeld(entries []heldEntry, panes func(string) *Pane, now time.Time) [
 			// withdrawn and watched (ini-yjcy). held.yaml stays version 1.
 			LogInfo("held", "restored hold had no receipt; minted one", "pane", e.Pane, "kind", e.Kind)
 		}
-		m := QueuedMessage{Message: restoredMessage(e)}
+		m := waitingFrom(restoredMessage(e), e.Time)
 		switch e.Kind {
 		case heldKindDND:
 			m.DND, m.Released = true, now
@@ -451,7 +451,7 @@ func requeueHeld(entries []heldEntry, panes func(string) *Pane, now time.Time) [
 		for _, m := range refused {
 			p.dropReceipt(m, queueRefusal(name, limit, "it has typed what it holds"))
 			lines = append(lines, heldLine{m.From, fmt.Sprintf("held message to %s since %s was not delivered: %s",
-				name, m.Time.Format("15:04"), queueRefusal(name, limit, "it has typed what it holds"))})
+				name, m.Since.Format("15:04"), queueRefusal(name, limit, "it has typed what it holds"))})
 		}
 		LogInfo("held", "held mail put back after a restart", "pane", name, "count", len(keep), "refused", len(refused))
 		p.heldChanged()

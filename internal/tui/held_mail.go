@@ -54,7 +54,7 @@ func (p *Pane) enqueueHeldWhen(text string, enter bool, when string) string {
 // enqueueHeldReceipt is enqueueHeldWhen returning the held message's receipt
 // too (ini-yjcy): the send's own when it is a queued message re-sent.
 func (p *Pane) enqueueHeldReceipt(text string, enter bool, when string) (refusal, receipt string) {
-	return p.enqueueReceipt(QueuedMessage{Message: p.beingSent(text, enter), HeldForDialog: true}, when)
+	return p.enqueueReceipt(QueuedMessage{Message: p.beingSent(text, enter), Since: time.Now(), HeldForDialog: true}, when)
 }
 
 // setSendWaited records whether a caller waits on the verdict of the send
@@ -138,7 +138,7 @@ func (p *Pane) takeQueued(pick func(QueuedMessage) bool) []QueuedMessage {
 func (p *Pane) surfaceHeldMail(msgs []QueuedMessage, why string, now time.Time) {
 	for _, m := range msgs {
 		p.dropReceipt(m, why)
-		waited := now.Sub(m.Time).Round(time.Second)
+		waited := now.Sub(m.Since).Round(time.Second)
 		preview := m.Text
 		if len(preview) > 60 {
 			preview = preview[:57] + "..."
@@ -179,7 +179,7 @@ func (p *Pane) resolveHeldMail(now time.Time) int {
 		if !m.Released.IsZero() {
 			return now.Sub(m.Released) >= heldMessageDeadline
 		}
-		return m.HeldForDialog && now.Sub(m.Time) >= heldMessageDeadline
+		return m.HeldForDialog && now.Sub(m.Since) >= heldMessageDeadline
 	})
 	p.surfaceHeldMail(msgs, "a dialog stayed open past "+heldMessageDeadline.String(), now)
 	return len(msgs) + p.endEmptyBoxHolds(now)
@@ -228,13 +228,13 @@ func (p *Pane) endEmptyBoxHolds(now time.Time) int {
 		if !m.HeldForAgent || m.HeldForDialog || m.DND || !m.Released.IsZero() || m.After {
 			return false
 		}
-		return startExpired || now.Sub(later(m.Time, since)) >= emptyBoxHoldBound
+		return startExpired || now.Sub(later(m.Since, since)) >= emptyBoxHoldBound
 	})
 	for _, m := range msgs {
 		p.dropReceipt(m, why)
-		line := fmt.Sprintf("the message to %s held since %s was not delivered: %s; send it again", p.name, m.Time.Format("15:04"), why)
+		line := fmt.Sprintf("the message to %s held since %s was not delivered: %s; send it again", p.name, m.Since.Format("15:04"), why)
 		LogInfo("inject", "held message NOT DELIVERED", "pane", p.name, "reason", why,
-			"waited", now.Sub(m.Time).Round(time.Second), "has_sender", m.From != "")
+			"waited", now.Sub(m.Since).Round(time.Second), "has_sender", m.From != "")
 		if m.From != "" {
 			ev := m.lateEvent(p.name, line, false)
 			ev.Time = now

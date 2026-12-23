@@ -261,7 +261,7 @@ func TestBoxText_AFailedWatchLineIsLeftToTheWatch(t *testing.T) {
 		s.ignores = 99
 		s.p.receipts = newReceiptBook()
 		s.p.mu.Lock()
-		s.p.messageQueue = []QueuedMessage{{Message: made(Message{Text: "[from initech, watch w1] FIRED: look", Enter: true, From: initechSender, Receipt: "R1", WatchIDs: []string{"w1"}, Time: time.Now()})}}
+		s.p.messageQueue = []QueuedMessage{{Message: made(Message{Text: "[from initech, watch w1] FIRED: look", Enter: true, From: initechSender, Receipt: "R1", WatchIDs: []string{"w1"}}), Since: time.Now()}}
 		s.p.mu.Unlock()
 		s.p.drainAgentQueue()
 		s.ticks(2 * time.Minute)

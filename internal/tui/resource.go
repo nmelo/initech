@@ -436,6 +436,10 @@ const maxMessageQueue = 500
 // why it waits. On resume, the queue is drained in FIFO order via injectText.
 type QueuedMessage struct {
 	*Message
+	// Since is when THIS hold began. A message that is held again, for another
+	// reason or after a wake, waits anew: every limit and every "held since"
+	// counts from here, never from the message's arrival.
+	Since time.Time
 	// HeldForDialog marks a message deferred because a dialog was open
 	// (ini-7txh), as opposed to mail queued for a suspended pane. Only held
 	// messages are subject to heldMessageDeadline (ini-1898).
@@ -522,7 +526,7 @@ func (p *Pane) EnqueueMessage(text string, enter bool) bool {
 // EnqueueMessageFrom is EnqueueMessage naming the sender, which the held
 // file keeps (ini-8rkg).
 func (p *Pane) EnqueueMessageFrom(text string, enter bool, from string) bool {
-	return p.enqueueOrRefuse(QueuedMessage{Message: newMessage(text, from, enter)}, sendAgainWhenResumes) != ""
+	return p.enqueueOrRefuse(waitingFrom(newMessage(text, from, enter), time.Now()), sendAgainWhenResumes) != ""
 }
 
 // enqueue appends m, or refuses it at the cap; it reports whether it refused.
@@ -706,7 +710,7 @@ func (p *Pane) drainModalQueue() {
 		}
 		if (m.HeldForDialog || m.DND) && !p.IsSuspended() && v.Outcome == DeliveryDelivered {
 			LogInfo("inject", "held message delivered", "pane", p.name, "dnd", m.DND,
-				"waited", time.Since(m.Time).Round(time.Second))
+				"waited", time.Since(m.Since).Round(time.Second))
 		}
 		if p.QueuedMessageCount() > 0 {
 			time.Sleep(queueDrainInterval)

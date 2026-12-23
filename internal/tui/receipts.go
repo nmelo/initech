@@ -230,7 +230,7 @@ func (p *Pane) noteReceiptKind(m QueuedMessage, kind, state, why string) {
 		return
 	}
 	b := p.book()
-	r, changed := b.set(p.name, m.Receipt, m.From, kind, state, why, m.Time)
+	r, changed := b.set(p.name, m.Receipt, m.From, kind, state, why, m.Since)
 	if !changed {
 		return
 	}
