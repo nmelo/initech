@@ -7,8 +7,15 @@ enum ListTab: String, Equatable {
     case pinned, rigs, waiting, progress
 }
 
+/// Reading is where he reads in a pane: the first message on screen, and how
+/// far its top is from the screen's (above it when negative).
+struct Reading: Equatable {
+    var id: String
+    var y: Double
+}
+
 /// Place is where he is in the app: the screen of the bar, the open pane, where
-/// he was reading in it, and each half-typed message under its own pane. The
+/// he was reading in it, and each half-typed or unsent message under its own pane. The
 /// lock takes everything off the screen every time he leaves; this lives beside
 /// it, so unlocking brings him back to where he was. It holds no conversation
 /// and no list: those are read again after the unlock.
@@ -21,10 +28,13 @@ final class Place: ObservableObject {
     @Published private(set) var pane: PaneRef?
     /// focus is the rig and bead of the last tapped bead push, for Waiting to scroll to.
     @Published private(set) var focus: BlockerFocus?
-    /// reading is the message at the top of the open pane's screen; nil at its
-    /// end. Not published: it changes as he scrolls and draws nothing.
-    var reading: String?
+    /// reading is where he reads in the open pane; nil at its end. Not published: it changes as he scrolls and draws nothing.
+    var reading: Reading?
     private var drafts: [PaneRef: String] = [:]
+    /// outbox holds what he sent that the conversation does not carry yet.
+    let outbox = Outbox()
+    /// hidden marks the unsent text he hid in a pane's band: a number made from it, never the text.
+    private var hidden: [PaneRef: Int] = [:]
     private var owner: Pairing?
 
     /// opened is the open pane changing, or closing (nil). Another pane opens at its end.
@@ -38,6 +48,10 @@ final class Place: ObservableObject {
     /// keep holds a pane's half-typed message; an empty one is forgotten.
     func keep(_ text: String, for ref: PaneRef) { drafts[ref] = text.isEmpty ? nil : text }
 
+    /// hide hides this unsent text of the pane, here only; another text in that box shows again.
+    func hide(_ lines: [String], in ref: PaneRef) { hidden[ref] = lines.hashValue }
+    func hides(_ lines: [String], in ref: PaneRef) -> Bool { hidden[ref] == lines.hashValue }
+
     /// belong says which pairing is open; another one than before wipes the place.
     func belong(to pairing: Pairing) {
         if let owner, owner != pairing { wipe() }
@@ -50,6 +64,8 @@ final class Place: ObservableObject {
         focus = nil
         reading = nil
         drafts = [:]
+        hidden = [:]
+        outbox.wipe()
         owner = nil
     }
 

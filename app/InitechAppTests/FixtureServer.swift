@@ -290,6 +290,9 @@ final class FixtureServer: @unchecked Sendable {
             let no = locked { _noConversation["\(parts[2])/\(parts[3])"] }!
             json(c, ["error": no.error], code: no.code)
         case ("GET", "rigs"): json(c, rigs)
+        case ("GET", "status") where parts.count == 3:
+            guard let rig = status.rigs.first(where: { $0.rig == parts[2] }) else { return json(c, ["error": "no running rig \(parts[2])"], code: 404) }
+            json(c, rig)
         case ("GET", "status"): json(c, status)
         case ("GET", "pins"): json(c, pins)
         case ("PUT", "pins"):

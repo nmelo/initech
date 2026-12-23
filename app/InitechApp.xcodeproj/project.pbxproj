@@ -60,6 +60,7 @@
 		A04E78EFB83532AD539D6C7A /* ProgressView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC3E1D3D497C12A586B34C15 /* ProgressView.swift */; };
 		A5E7F5E88EF7F428FC56F0CC /* TransportSecurityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65E10B8A7F8ADF45595B7CD7 /* TransportSecurityTests.swift */; };
 		A63BB6736597FC951A3267DA /* PaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38DE6C64E6074FD3DA0E9F8C /* PaneView.swift */; };
+		A6D481BDF07D689A3E51E70A /* Outbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3D17237BCE200015D51D165 /* Outbox.swift */; };
 		A8EA1697E7CE8EC57DA2ECD0 /* pins-put.json in Resources */ = {isa = PBXBuildFile; fileRef = 4015218F19EFC5D13DDB0EB5 /* pins-put.json */; };
 		AA2F5F162E37D2C590BCED41 /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 773F4EA9812F633D405B6B10 /* PairingView.swift */; };
 		AAA915E68AAA4C6A39E06E0B /* InitechCore in Frameworks */ = {isa = PBXBuildFile; productRef = F5F76C6A7DC03EB508756825 /* InitechCore */; };
@@ -178,6 +179,7 @@
 		DF47256DDF89B763C9624D69 /* PushRouteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushRouteTests.swift; sourceTree = "<group>"; };
 		DF7D8AF7C84F7DFAF8F70811 /* BlockersUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlockersUITests.swift; sourceTree = "<group>"; };
 		E18FE5E3D891E020F83FE3BB /* feed-pane_state.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "feed-pane_state.json"; sourceTree = "<group>"; };
+		E3D17237BCE200015D51D165 /* Outbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Outbox.swift; sourceTree = "<group>"; };
 		E5BA13039D21E26AE94FA127 /* PushUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushUITests.swift; sourceTree = "<group>"; };
 		E7B4D274B41C77005FCB4951 /* FixtureServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixtureServer.swift; sourceTree = "<group>"; };
 		EBF1B0563C039519DA1FBAFF /* PairingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingStore.swift; sourceTree = "<group>"; };
@@ -262,6 +264,7 @@
 				2DF1A52E1AA6AD143C33B281 /* InitechApp.entitlements */,
 				F87CD51E774AB674C7B99838 /* InitechApp.swift */,
 				5C4A3801D442302B722CA33A /* OperatorScreens.swift */,
+				E3D17237BCE200015D51D165 /* Outbox.swift */,
 				EBF1B0563C039519DA1FBAFF /* PairingStore.swift */,
 				773F4EA9812F633D405B6B10 /* PairingView.swift */,
 				40BCD2D871E2FA5F5623A55C /* PaneModel.swift */,
@@ -552,6 +555,7 @@
 				292871944F3D0BC9148532E2 /* HomeView.swift in Sources */,
 				EF28745458391348A35D4F25 /* InitechApp.swift in Sources */,
 				E8CD411447E065872C08A1B1 /* OperatorScreens.swift in Sources */,
+				A6D481BDF07D689A3E51E70A /* Outbox.swift in Sources */,
 				1070815A259D1E1A5F5492E6 /* PairingStore.swift in Sources */,
 				AA2F5F162E37D2C590BCED41 /* PairingView.swift in Sources */,
 				B33FA76D4B1E9DC9B950FF11 /* PaneModel.swift in Sources */,

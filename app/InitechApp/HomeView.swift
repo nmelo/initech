@@ -34,7 +34,7 @@ struct MainView: View {
                 .navigationSplitViewColumnWidth(Theme.sidebarWidth)
         } detail: {
             if let ref = home.selection {
-                PaneView(model: PaneModel(service: home.service, ref: ref), home: home, place: place, back: place.tab.rawValue)
+                PaneView(model: PaneModel(service: home.service, ref: ref, outbox: place.outbox), home: home, place: place, back: place.tab.rawValue)
                     .id(ref)
             } else {
                 ZStack {

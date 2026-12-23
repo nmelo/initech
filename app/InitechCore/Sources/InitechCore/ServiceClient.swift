@@ -33,6 +33,8 @@ extension ServiceError: CustomStringConvertible {
 public protocol Service: Sendable {
     func rigs() async throws -> [RigInfo]
     func status() async throws -> StatusReply
+    /// status(rig:) is one running rig's status, nil when it is not running.
+    func status(rig: String) async throws -> RigStatus?
     func pins() async throws -> [Pin]
     func savePins(_ pins: [Pin]) async throws
     func conversation(rig: String, pane: String, before: Int64?, limit: Int) async throws -> Conversation
@@ -41,6 +43,10 @@ public protocol Service: Sendable {
     /// feed streams events until the task is cancelled, reconnecting after a
     /// drop with the last event id so the service replays what was missed.
     func feed() -> AsyncStream<FeedEvent>
+}
+
+extension Service {
+    public func status(rig: String) async throws -> RigStatus? { try await status().rigs.first { $0.rig == rig } }
 }
 
 /// HTTPService is the Service over HTTPS to `initech app-serve`, trusting
@@ -139,6 +145,7 @@ public struct HTTPService: Service {
 
     public func rigs() async throws -> [RigInfo] { try await get("/v1/rigs") }
     public func status() async throws -> StatusReply { try await get("/v1/status") }
+    public func status(rig: String) async throws -> RigStatus? { try await get("/v1/status/\(seg(rig))") }
     public func pins() async throws -> [Pin] { try await get("/v1/pins") }
 
     public func savePins(_ pins: [Pin]) async throws {

@@ -72,7 +72,13 @@ final class HomeModel: ObservableObject {
     var listeners: [String: any FeedListener] = [:]
     private var feedTask: Task<Void, Never>?
 
-    init(service: Service) { self.service = service }
+    /// wait is the wait before a late read (readAgainLate); a test gives its own.
+    private let wait: @Sendable (Duration) async throws -> Void
+
+    init(service: Service, wait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+        self.service = service
+        self.wait = wait
+    }
 
     /// showsNoPinsLine says the list loaded and holds nothing; a list that
     /// failed to load says nothing about what is pinned.
@@ -213,6 +219,7 @@ final class HomeModel: ObservableObject {
     func stopFeed() {
         feedTask?.cancel()
         feedTask = nil
+        late?.cancel()
     }
 
     /// apply folds one feed event into the model and waits for what it asks to be read.
@@ -222,7 +229,7 @@ final class HomeModel: ObservableObject {
     }
 
     /// Next is what an event asks to be read again.
-    private enum Next { case nothing, status, waiting, everything }
+    private enum Next: Equatable { case nothing, status, rig(String), waiting, everything }
 
     /// fold shows what an event says and returns what it asks to be read.
     private func fold(_ e: FeedEvent) -> Next {
@@ -240,8 +247,11 @@ final class HomeModel: ObservableObject {
             return .status
         case .blockers:
             return .waiting
-        case .transcript:
-            return .nothing // the open pane's own model takes these
+        case let .transcript(rig, pane, _):
+            // The open pane's own model takes the entry. Its agent sets its list
+            // strip, and empties its input box, as it works, and the feed has no
+            // event for either: an entry of the open pane is the sign to look.
+            return selection == PaneRef(rig: rig, pane: pane) ? .rig(rig) : .nothing
         case .reset:
             return .everything
         case .back:
@@ -255,11 +265,35 @@ final class HomeModel: ObservableObject {
         switch next {
         case .nothing: break
         case .status: await statusAsks.run { [self] in await refreshStatus() }
+        case .rig(let rig):
+            readAgainLate(rig)
+            await rigAsks.run { [self] in await refreshRig(rig) }
         case .waiting: await waitingAsks.run { [self] in await refreshWaiting() }
         case .everything: await reloadAsks.run { [self] in await reload() }
         }
     }
-    private let statusAsks = Coalesced(), waitingAsks = Coalesced(), reloadAsks = Coalesced()
+    private let statusAsks = Coalesced(), rigAsks = Coalesced(), waitingAsks = Coalesced(), reloadAsks = Coalesced()
+
+    /// readAgainLate reads the rig once more when the pane has been quiet for
+    /// longer than the service keeps a status (five seconds): the read an entry
+    /// asked for may have been answered with the one from before it.
+    private func readAgainLate(_ rig: String) {
+        late?.cancel()
+        late = Task { [weak self, wait] in
+            do { try await wait(.seconds(6)) } catch { return }
+            await self?.refreshRig(rig)
+        }
+    }
+    private var late: Task<Void, Never>?
+
+    /// refreshRig reads one rig's status. A read that fails says nothing here:
+    /// the feed's own return reads again.
+    private func refreshRig(_ rig: String) async {
+        statusReads += 1
+        defer { endStatusRead() }
+        guard let now = try? await service.status(rig: rig), rigs.contains(where: { $0.rig == rig }) else { return }
+        take(StatusReply(rigs: rigs.map { $0.rig == rig ? now : $0 }))
+    }
 
     /// statusReads is how many status reads are out; heard is the pane states
     /// the feed told meanwhile. They are newer than the answer on its way, so

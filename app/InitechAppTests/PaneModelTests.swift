@@ -57,14 +57,15 @@ final class PaneModelTests: XCTestCase {
         await pane.send("third")
         XCTAssertEqual(pane.messages.map(\.text), ["first", "second", "third"])
         XCTAssertEqual(pane.messages.map { pane.verdicts[$0.id]?.outcome }, [.delivered, .held, .notDelivered])
-        XCTAssertEqual(pane.verdicts[pane.messages[2].id]?.words, "eng1 is not running")
+        XCTAssertEqual(pane.sent(pane.messages[2].id)?.words, "eng1 is not running")
     }
 
-    func testSend_WhenTheMacDoesNotAnswer_SaysNotDelivered() async {
+    func testSend_WhenTheMacDoesNotAnswer_DoesNotSayItWasNotDelivered() async {
         let pane = PaneModel(service: service, ref: ref)
         server.stop()
         await pane.send("hello")
-        XCTAssertEqual(pane.verdicts[pane.messages[0].id]?.outcome, .notDelivered)
+        XCTAssertEqual(pane.sent(pane.messages[0].id)?.state, .lost)
+        XCTAssertNil(pane.verdicts[pane.messages[0].id])
     }
 
     func testSend_IgnoresABlankMessage() async {
@@ -175,14 +176,14 @@ final class PaneModelTests: XCTestCase {
         XCTAssertEqual(pane.messages.map(\.id), (21...125).map { "m\($0)" })
     }
 
-    func testAReset_PastMoreThanAPage_ReplacesWhatIsHeld() async throws {
+    func testAReset_PastMoreThanAPage_ReadsThePagesBetween_SoHisPlaceStays() async throws {
         server.setTranscript(rig: ref.rig, pane: ref.pane, (1...60).map { Fx.msg("m\($0)", .agent, "e") }, pageSize: 50)
         let pane = PaneModel(service: service, ref: ref)
         await pane.load()
         server.setTranscript(rig: ref.rig, pane: ref.pane, (1...200).map { Fx.msg("m\($0)", .agent, "e") }, pageSize: 50)
         pane.apply(.reset)
         try await waitForMain { pane.messages.last?.id == "m200" }
-        XCTAssertEqual(pane.messages.first?.id, "m151", "no overlap: the newest page replaces, the place is lost")
+        XCTAssertEqual(pane.messages.map(\.id), (11...200).map { "m\($0)" }, "what he was reading is gone, or a page between is missing")
         XCTAssertFalse(pane.startReached)
     }
 

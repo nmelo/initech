@@ -212,7 +212,8 @@ longer than 15 bytes, or an optimised build would hide it from that check.
   asks for Face ID once when it is back in front (at launch too), never as it
   leaves; after a cancel the Unlock button asks. The rule is
   `InitechCore/.../LockAsk.swift`. While locked only the lock is on screen;
-  `InitechApp/Place.swift` keeps where he was beside it, in memory only.
+  `InitechApp/Place.swift` keeps where he was beside it, in memory only, with
+  the messages that did not go in (`Outbox.swift`).
 - `icon/`: the app icon's source: a 3D model of a red stapler stapling the terminal prompt (`stapler.py`, for
   Blender) and the step that puts it on its background and writes the icon asset (`compose.py`). `icon/README.md`
   says how to make the icon again and what each setting changes.
@@ -236,7 +237,8 @@ longer than 15 bytes, or an optimised build would hide it from that check.
 - `InitechApp/PaneModel.swift`, `PaneView.swift`: the pane's conversation, under its own header with the way
   back. On iPhone a swipe in from the left edge goes back too (`BackSwipe.swift` keeps the system's swipe
   working with the bar hidden). A reply is drawn in the blocks it is written in (`BlocksView.swift`; the parser
-  is `InitechCore/.../MessageBlocks.swift`). A run of tool calls is one line (`InitechCore/.../ToolSummary.swift`). While the pane sits at something (a dialog,
+  is `InitechCore/.../MessageBlocks.swift`). Whether the view follows or stays is `InitechCore/.../EndKeeper.swift`;
+  what became of a message he sent is judged in `InitechCore/.../SentText.swift` alone. A run of tool calls is one line (`InitechCore/.../ToolSummary.swift`). While the pane sits at something (a dialog,
   a banner, unsent text) its last screen lines show in a block named "on its screen now"
   (`InitechCore/.../ScreenTail.swift` tidies them); for unsent text the block shows that text alone, cut from
   those lines, and is named "unsent in its input box". A draft taller than Claude Code's own box shows

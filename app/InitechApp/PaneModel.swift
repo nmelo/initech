@@ -13,6 +13,11 @@ final class PaneModel: ObservableObject {
     @Published private(set) var firstReadSince: Date?
     /// verdicts holds the send verdict for each message he sent from here.
     @Published private(set) var verdicts: [String: SendResult] = [:]
+    /// outbox holds what he sent from here until the conversation carries it.
+    private let outbox: Outbox
+    private let now: () -> Date
+    /// carried is which entry each sent message became, for an answer that comes after it.
+    private var carried: [String: String] = [:]
 
     let service: Service
     let ref: PaneRef
@@ -25,12 +30,25 @@ final class PaneModel: ObservableObject {
     /// more, so a second cancel in a row stops there instead of looping.
     private var rereading = false
     private var rereadingOlder = false
-    private var sentCount = 0
     static let pageSize = 50
+    /// gapPages is how many pages are read to join a new page to what is held.
+    static let gapPages = 20
 
-    init(service: Service, ref: PaneRef) {
+    init(service: Service, ref: PaneRef, outbox: Outbox = Outbox(), now: @escaping () -> Date = Date.init) {
         self.service = service
         self.ref = ref
+        self.outbox = outbox
+        self.now = now
+        // What did not go in before a lock is still his, below what is read.
+        messages = (outbox.texts[ref] ?? []).filter(\.waits).map(Self.shown)
+        outbox.changed[ref] = { [weak self] in self?.objectWillChange.send() }
+    }
+
+    /// sent is what is known of a message he sent from here, nil for any other entry.
+    func sent(_ id: String) -> SentText? { outbox.texts[ref]?.first { $0.id == id } }
+
+    private static func shown(_ t: SentText) -> Message {
+        Message(id: t.id, at: nil, kind: .nelson, text: t.text, footer: nil, tool: nil)
     }
 
     deinit { feedTask?.cancel() }
@@ -48,8 +66,9 @@ final class PaneModel: ObservableObject {
     /// held. When the page overlaps what is held, the older entries before it
     /// stay and so does the paging back, so a reader keeps their place; what
     /// is held and not on the page (a feed entry newer than the page, a message
-    /// he just sent) stays after it. With no overlap the page replaces the held
-    /// entries: more than a page was missed, and the place cannot be kept.
+    /// he just sent) stays after it. With no overlap more than a page was missed:
+    /// the pages between are read too, so what he is reading stays under him.
+    /// Only a conversation that no longer holds it replaces it.
     func load() async { await load(afterReset: false) }
 
     /// load(afterReset:) is load; after a feed reset with no overlap, what is
@@ -59,11 +78,20 @@ final class PaneModel: ObservableObject {
         if !loaded && firstReadSince == nil { firstReadSince = Date() }
         defer { firstReadSince = nil }
         do {
-            let page = try await service.conversation(rig: ref.rig, pane: ref.pane, before: nil, limit: Self.pageSize)
-            page.messages.forEach { dropSentCopy(of: $0) }
+            var page = try await service.conversation(rig: ref.rig, pane: ref.pane, before: nil, limit: Self.pageSize)
+            let held = Set(messages.map(\.id).filter { !$0.hasPrefix("local-") })
+            var pages = 1
+            while loaded, !held.isEmpty, !page.startReached, pages < Self.gapPages, !page.messages.contains(where: { held.contains($0.id) }) {
+                let older = try await service.conversation(rig: ref.rig, pane: ref.pane, before: page.before, limit: Self.pageSize)
+                page = Conversation(session: page.session, messages: older.messages + page.messages, startReached: older.startReached, before: older.before)
+                pages += 1
+            }
+            settleSent(on: page.messages)
             let onPage = Set(page.messages.map(\.id))
-            if let first = page.messages.first?.id, let i = messages.firstIndex(where: { $0.id == first }) {
-                messages = Array(messages[..<i]) + page.messages + messages[i...].filter { !onPage.contains($0.id) }
+            if let i = messages.firstIndex(where: { onPage.contains($0.id) }), let j = page.messages.firstIndex(where: { $0.id == messages[i].id }) {
+                // The page joins where the two first meet; a page that starts before what
+                // is held is taken from there on, its older entries come with paging back.
+                messages = Array(messages[..<i]) + page.messages[j...] + messages[i...].filter { !onPage.contains($0.id) }
             } else {
                 let kept = afterReset ? messages.filter { $0.id.hasPrefix("local-") } : messages
                 messages = page.messages + kept.filter { !onPage.contains($0.id) }
@@ -120,22 +148,48 @@ final class PaneModel: ObservableObject {
         Log.shown(error, screen: "pane")
     }
 
-    /// send types text into the pane through the service and puts the verdict on the message.
+    /// send types text into the pane through the service and puts the verdict on
+    /// the message. When no answer comes it may have arrived, so the conversation
+    /// is read again and says so (settleSent).
     func send(_ text: String) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        sentCount += 1
-        let local = Message(id: "local-\(sentCount)", at: nil, kind: .nelson, text: trimmed, footer: nil, tool: nil)
-        messages.append(local)
+        let newest = messages.last { !$0.id.hasPrefix("local-") }?.id
+        let sent = outbox.add(trimmed, to: ref, after: newest, at: now())
+        messages.append(Self.shown(sent))
         do {
-            verdicts[local.id] = try await service.send(rig: ref.rig, pane: ref.pane, text: trimmed)
-        } catch ServiceError.status(let code, let words?) {
-            verdicts[local.id] = SendResult(verdict: "not_delivered", words: words)
-            Log.shown(ServiceError.status(code, words), screen: "pane")
+            let answer = try await service.send(rig: ref.rig, pane: ref.pane, text: trimmed)
+            answered(sent.id, SentText.judged(answer), answer)
         } catch {
-            verdicts[local.id] = SendResult(verdict: "not_delivered", words: macLine(error))
             Log.shown(error, screen: "pane")
+            let state = SentText.judged(error)
+            answered(sent.id, state, nil)
+            if state == .lost { await load() }
         }
+    }
+
+    /// answered puts an answer on the message, or on the entry it became meanwhile.
+    private func answered(_ id: String, _ state: SentText.State, _ answer: SendResult?) {
+        if let entry = carried[id] {
+            if let answer, answer.outcome != .notDelivered { verdicts[entry] = answer }
+            return
+        }
+        outbox.set(state, id, in: ref)
+        if case .answered(let r) = state { verdicts[id] = r }
+    }
+
+    /// remove takes a message that did not go in, or is not known to have, off the screen.
+    func remove(_ id: String) {
+        guard sent(id)?.again != nil else { return }
+        outbox.remove(id, from: ref)
+        messages.removeAll { $0.id == id }
+    }
+
+    /// sendAgain sends such a message once more, as a new one at the end. Only his tap does.
+    func sendAgain(_ id: String) async {
+        guard let text = sent(id), text.again != nil else { return }
+        remove(id)
+        await send(text.text)
     }
 
     func startFeed() {
@@ -162,21 +216,40 @@ final class PaneModel: ObservableObject {
             return
         }
         if case .back = e {
-            if problem != nil || !loaded { Task { await load() } }
+            if problem != nil || !loaded || (outbox.texts[ref] ?? []).contains(where: { $0.state == .lost }) { Task { await load() } }
             return
         }
         guard case let .transcript(rig, pane, m) = e, rig == ref.rig, pane == ref.pane,
               !messages.contains(where: { $0.id == m.id }) else { return }
-        dropSentCopy(of: m)
+        if let text = (outbox.texts[ref] ?? []).first(where: { $0.isCarried(by: m) }) { dropSentCopy(text, became: m) }
         messages.append(m)
     }
 
+    /// settleSent judges what he sent from here against a page just read: what
+    /// the page carries arrived; a lost answer it does not carry is not known.
+    private func settleSent(on page: [Message]) {
+        for id in (outbox.texts[ref] ?? []).map(\.id) {
+            guard let text = sent(id) else { continue }
+            if let m = text.carrier(in: page) {
+                dropSentCopy(text, became: m)
+            } else if text.state == .lost {
+                outbox.set(.unknown, id, in: ref)
+            }
+        }
+    }
+
     /// dropSentCopy removes the copy shown when he sent this message, once the
-    /// transcript carries it; the verdict moves to the transcript's entry.
-    private func dropSentCopy(of m: Message) {
-        guard m.kind == .nelson,
-              let i = messages.firstIndex(where: { $0.id.hasPrefix("local-") && $0.text == m.text }) else { return }
-        verdicts[m.id] = verdicts.removeValue(forKey: messages[i].id)
-        messages.remove(at: i)
+    /// transcript carries it; the verdict moves to the transcript's entry. A
+    /// message whose answer was lost is in the conversation, so it was delivered.
+    private func dropSentCopy(_ text: SentText, became m: Message) {
+        let verdict = verdicts.removeValue(forKey: text.id)
+        switch text.state {
+        case .answered: verdicts[m.id] = verdict
+        case .lost, .unknown: verdicts[m.id] = SendResult(verdict: "delivered", words: "")
+        case .going, .notIn: break
+        }
+        carried[text.id] = m.id
+        outbox.carried(text.id, by: m.id, in: ref)
+        messages.removeAll { $0.id == text.id }
     }
 }

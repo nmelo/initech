@@ -36,6 +36,48 @@ final class PaneBandsTests: XCTestCase {
         XCTAssertEqual(scroll.contentOffset.y, 0, accuracy: 1)
     }
 
+    /// The list strip on the narrowest iPhone, the widest, and an iPad's pane,
+    /// at ordinary and the largest text, with one line, two, and ten of 300
+    /// characters, with room and with the keyboard up: it keeps to the width,
+    /// takes no more than its share of the height, and what does not fit is
+    /// there by scrolling inside it.
+    func testTheListStrip_FitsAtEverySize_AndCutsNothing() async throws {
+        let long = String(repeating: "Renew the signing certificate? Recommend yes. ", count: 7).prefix(300)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func find(_ v: UIView) -> UIScrollView? { (v as? UIScrollView) ?? v.subviews.lazy.compactMap(find).first }
+        for width in [320.0, 375, 440, 834] {
+            for text in [DynamicTypeSize.large, .accessibility5] {
+                for count in [1, 2, 10] {
+                    for height in [700.0, 330] {
+                        let what = "\(width) wide, \(height) high, \(count) lines, \(text)"
+                        let most = PaneRoom(height: height).strip
+                        let host = UIHostingController(rootView: VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            StripView(items: (1...count).map { "#\($0) \(long)" }, most: most)
+                        }.frame(width: width, height: height).dynamicTypeSize(text))
+                        let window = UIWindow(windowScene: scene)
+                        window.frame = CGRect(x: 0, y: 0, width: width, height: height)
+                        window.rootViewController = host
+                        window.isHidden = false
+                        window.layoutIfNeeded()
+                        try await waitForMain { find(host.view).map { $0.contentSize.height > 0 } ?? false }
+                        let strip = try XCTUnwrap(find(host.view), what)
+                        XCTAssertLessThanOrEqual(strip.contentSize.width, strip.bounds.width + 0.5, "wider than the screen: \(what)")
+                        XCTAssertLessThanOrEqual(strip.bounds.height, most + 0.5, "more than its share: \(what)")
+                        XCTAssertGreaterThanOrEqual(height - strip.bounds.height, height * 0.5, "no room left for the conversation: \(what)")
+                        // Nothing is cut: the content is at least as tall as its characters need at this width.
+                        let font = UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: text == .large ? .large : .accessibilityExtraExtraExtraLarge)).pointSize, weight: .regular)
+                        let perLine = (width - 32) / ("0" as NSString).size(withAttributes: [.font: font]).width
+                        let need = (300 / perLine).rounded(.down) * font.lineHeight * Double(count)
+                        XCTAssertGreaterThanOrEqual(strip.contentSize.height, need * 0.95, "text is cut: \(what)")
+                        if strip.contentSize.height > strip.bounds.height + 1 { XCTAssertTrue(strip.isScrollEnabled, "it does not scroll: \(what)") }
+                        window.isHidden = true
+                    }
+                }
+            }
+        }
+    }
+
     /// The service sends the unsent text whole; the screen's last lines hold only its end.
     func testAnUnsentText_IsTheServicesWholeText_NotTheEndCutFromTheScreen() async {
         let ref = PaneRef(rig: "rig-a", pane: "qa1")

@@ -54,7 +54,7 @@ struct RootView: View {
             .onChange(of: lock.screen, initial: true) { _, now in
                 switch now {
                 case .pairing: place.wipe()
-                case .locked: break
+                case .locked: place.outbox.locked()
                 case .unlocked(let pairing): place.belong(to: pairing)
                 }
             }

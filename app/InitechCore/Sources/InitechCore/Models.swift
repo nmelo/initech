@@ -14,6 +14,8 @@ public struct RigInfo: Codable, Equatable, Sendable {
 /// StatusReply is GET /v1/status: every running rig's `initech status --json`.
 public struct StatusReply: Codable, Equatable, Sendable {
     public var rigs: [RigStatus]
+
+    public init(rigs: [RigStatus]) { self.rigs = rigs }
 }
 
 /// RigStatus is one rig's status, read at readAt.

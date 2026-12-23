@@ -33,7 +33,10 @@ final class StubMac: Service, BlockersSource, ProgressSource, @unchecked Sendabl
         try up()
         return before == nil ? pages[0] : pages[pages.firstIndex { $0.before == before }! + 1]
     }
-    func send(rig: String, pane: String, text: String) async throws -> SendResult { SendResult(verdict: "delivered", words: "") }
+    /// answer is what a send gets; sentTexts is every text that reached the Mac.
+    var answer: () async throws -> SendResult = { SendResult(verdict: "delivered", words: "") }
+    private(set) var sentTexts: [String] = []
+    func send(rig: String, pane: String, text: String) async throws -> SendResult { sentTexts.append(text); return try await answer() }
     func key(rig: String, pane: String, key: PaneKey) async throws -> SendResult { SendResult(verdict: "delivered", words: "") }
     func feed() -> AsyncStream<FeedEvent> { events.stream }
     func blockers() async throws -> [RigBlockers] { blockerReads += 1; try up(); return waitingNow }
@@ -217,6 +220,32 @@ final class WalkModelTests: XCTestCase {
     }
 
     /// The answer on its way was read before the event: it must not put the old state back.
+    /// N5: the feed has no event for the list strip, so what the agent set while
+    /// it worked is read when the open pane speaks, and once more after the
+    /// service's own five seconds.
+    func testTheStrip_ComesAndGoes_AsTheOpenPaneSpeaks() async {
+        let mac = StubMac()
+        mac.held = [pin("eng1", 0), pin("eng2", 1)]
+        var quiet = agent("eng1"), asking = agent("eng1")
+        quiet.strip = []; asking.strip = ["#1 Release tonight? Recommend yes"]
+        mac.rigsNow = [rig("rig-a", [quiet, agent("eng2")])]
+        let late = AsyncStream<Void>.makeStream()
+        let home = HomeModel(service: mac, wait: { _ in for await _ in late.stream { return } })
+        await home.reload()
+        let eng1 = PaneRef(rig: "rig-a", pane: "eng1")
+        home.open(eng1)
+        mac.rigsNow = [rig("rig-a", [asking, agent("eng2")])]
+        await home.apply(.transcript(rig: "rig-a", pane: "eng1", message: said("m1")))
+        XCTAssertEqual(home.row(for: eng1)?.strip, ["#1 Release tonight? Recommend yes"])
+        mac.rigsNow = [rig("rig-a", [quiet, agent("eng2")])]
+        late.continuation.yield()
+        await settle { home.row(for: eng1)?.strip.isEmpty == true }
+        XCTAssertEqual(home.row(for: eng1)?.strip, [], "the strip was cleared and still shows")
+        let reads = mac.statusReads
+        await home.apply(.transcript(rig: "rig-a", pane: "eng2", message: said("m2")))
+        XCTAssertEqual(mac.statusReads, reads, "a pane that is not open costs the Mac a read")
+    }
+
     func testAnOlderStatusAnswer_DoesNotUndoANewerEvent() async {
         let mac = StubMac()
         mac.held = [pin("eng1", 0)]
