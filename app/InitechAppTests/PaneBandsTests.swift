@@ -57,6 +57,61 @@ final class PaneBandsTests: XCTestCase {
         try await waitForMain { band().map { $0.contentOffset.y + $0.bounds.height >= $0.contentSize.height - 1 } ?? false }
     }
 
+    /// The line under a pane's name at every text size the header allows, on the
+    /// narrowest iPhone and wider: the characters counted for it really fit, so
+    /// the state and the engine are never cut by the screen.
+    func testTheHeadersLine_FitsWhatWasCountedForIt() throws {
+        let word = EngineWord(engine: "codex", model: "gpt-6.3-astra-long-model-name-of-the-year")
+        for size in [DynamicTypeSize.large, .xxLarge, .xxxLarge] {
+            let category: UIContentSizeCategory = size == .large ? .large : size == .xxLarge ? .extraExtraLarge : .extraExtraExtraLarge
+            let points = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: UITraitCollection(preferredContentSizeCategory: category)).pointSize
+            let font = UIFont.monospacedSystemFont(ofSize: points, weight: .regular)
+            let column = UIFontMetrics(forTextStyle: .caption2).scaledValue(for: 6.9, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+            for width in [205.0, 260, 330, 560] {
+                let line = HeaderLine.fit(state: "working", place: "integration-and-release-engineer-two@warehouse", word: word, columns: Int(width / column))
+                let needs = (line as NSString).size(withAttributes: [.font: font]).width
+                XCTAssertTrue(line.hasPrefix("working") && line.contains(" · codex"), line)
+                XCTAssertLessThanOrEqual(needs, width, "\(size), \(width) wide: \(line)")
+            }
+            // Every state the Mac sends beside every engine: at the smallest the line may be drawn, it fits.
+            for state in ["working", "waiting at a prompt", "pending input", "permission_prompt", "trust_prompt", "model picker", "not running", "unknown"] {
+                for engine in ["claude", "codex", "grok", "agy", "opencode"] {
+                    // 170 points are left at the normal size on an iPhone 320 points wide, 205 at the largest.
+                    let width = size == .large ? 170.0 : 205
+                    let line = HeaderLine.fit(state: state, place: "eng1@initech", word: EngineWord(engine: engine, model: "opus-5-6"), columns: Int(width / column))
+                    let needs = (line as NSString).size(withAttributes: [.font: font]).width
+                    XCTAssertTrue(line.hasPrefix(state) && line.contains(" · \(engine)"), line)
+                    XCTAssertLessThanOrEqual(needs * HeaderWords.smallest, width, "\(size): \(line)")
+                }
+            }
+        }
+    }
+
+    /// He is asked something on the narrowest iPhone: the engine shows to its last
+    /// letter. Cut off, "claude" and "claudX" are drawn alike; whole, they are not.
+    func testAtAPrompt_TheEngineIsDrawnToItsLastLetter() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func window(_ view: some View) -> UIWindow {
+            let w = UIWindow(windowScene: scene)
+            w.rootViewController = UIHostingController(rootView: view.frame(width: 170).dynamicTypeSize(.large))
+            w.makeKeyAndVisible()
+            return w
+        }
+        func drawn(_ w: UIWindow) -> Data? {
+            UIGraphicsImageRenderer(bounds: w.bounds).image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: true) }.pngData()
+        }
+        for state in ["waiting at a prompt", "permission_prompt"] {
+            func words(_ engine: String) -> UIWindow { window(HeaderWords(state: state, place: "eng1@initech", word: EngineWord(engine: engine, model: nil))) }
+            func plain(_ engine: String) -> UIWindow { window(Text("\(state) · \(engine)").font(Theme.mono(.caption2)).lineLimit(1)) }
+            // Drawn twice alike and unlike the other: then all three are laid out, and the last letter shows.
+            let whole = (words("claude"), words("claude"), words("claudX")), cut = (plain("claude"), plain("claudX"))
+            defer { for w in [whole.0, whole.1, whole.2, cut.0, cut.1] { w.isHidden = true } }
+            try await waitForMain { drawn(whole.0) == drawn(whole.1) && drawn(whole.0) != drawn(whole.2) }
+            // 28 letters are 15 points too wide at their full size, so the control is sure.
+            if state == "waiting at a prompt" { XCTAssertEqual(drawn(cut.0), drawn(cut.1), "control: at its full size it is cut before the last letter") }
+        }
+    }
+
     /// An unsent text is read from its start.
     func testAnUnsentTextTallerThanItsBand_ShowsItsFirstLines() async throws {
         let (window, scroll) = try await hosted(ScreenLines(title: "unsent in its input box", lines: Self.dialog, most: 120, from: .topLeading))

@@ -401,7 +401,7 @@ extension PaneView {
                         .accessibilityHidden(true)
                 }
                 .font(Theme.mono(.subheadline))
-                Text(subtitle).font(Theme.mono(.caption2)).foregroundStyle(Theme.dim).lineLimit(1)
+                HeaderWords(state: row.map { $0.gone ? "not running" : $0.stateLabel }, place: "\(model.ref.pane)@\(model.ref.rig)", word: row?.engine)
             }
             Spacer(minLength: 10)
             if let pct = row?.contextPercent {
@@ -417,12 +417,34 @@ extension PaneView {
         .background(Theme.bg)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
+}
 
-    /// subtitle is the line under the pane's name: its state and where it runs.
-    var subtitle: String {
-        let place = "\(model.ref.pane)@\(model.ref.rig)"
-        guard let row else { return place }
-        return "\(row.gone ? "not running" : row.stateLabel) · \(place)"
+/// HeaderWords is the line under the pane's name: its state, where it runs, and
+/// its engine and model, cut to the width it has (HeaderLine).
+struct HeaderWords: View {
+    /// state is nil before the first status: then only where it runs shows.
+    let state: String?
+    let place: String
+    var word: EngineWord?
+    /// smallest is how far the line may shrink for that.
+    static let smallest = 0.7
+    @State private var width: CGFloat = 0
+    /// column is one character of this type, at the text size the header allows.
+    @ScaledMetric(relativeTo: .caption2) private var column: CGFloat = 6.9
+
+    var line: String {
+        state.map { HeaderLine.fit(state: $0, place: place, word: word, columns: width > 0 ? Int(width / column) : .max) } ?? place
+    }
+
+    var body: some View {
+        Text(line).font(Theme.mono(.caption2)).foregroundStyle(Theme.dim).lineLimit(1)
+            // A long state and the engine alone can be wider than a narrow iPhone gives:
+            // then the line is drawn smaller, since the screen would cut the engine.
+            // HeaderLine makes every other line fit, and one without an engine stays as it was.
+            .minimumScaleFactor(word == nil ? 1 : Self.smallest)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .accessibilityLabel([state.map { "\($0) · \(place)" } ?? place, word?.spoken].compactMap { $0 }.joined(separator: ", "))
     }
 }
 

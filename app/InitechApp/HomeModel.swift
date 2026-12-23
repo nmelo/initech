@@ -21,6 +21,8 @@ struct PaneRow: Identifiable, Equatable, Sendable {
     var strip: [String] = []
     /// draft is the text left unsent in the pane's input box, whole, when the service sends it.
     var draft: String?
+    /// engine is what its agent runs and on which model, nil when not known.
+    var engine: EngineWord?
     /// gone is true when the rig is not running or no longer has this pane; a rig that could not be read says neither.
     var gone: Bool
 
@@ -166,7 +168,7 @@ final class HomeModel: ObservableObject {
 
     private func row(_ ref: PaneRef, name: String, _ a: AgentStatus) -> PaneRow {
         PaneRow(ref: ref, name: name, state: a.state, banner: a.banner, contextPercent: a.contextPercent,
-                bead: a.beads?.first, screen: a.screen, strip: a.strip ?? [], draft: a.draft, gone: false)
+                bead: a.beads?.first, screen: a.screen, strip: a.strip ?? [], draft: a.draft, engine: a.engineWord, gone: false)
     }
 
     // MARK: loading

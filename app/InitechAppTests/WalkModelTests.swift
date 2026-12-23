@@ -277,6 +277,28 @@ final class WalkModelTests: XCTestCase {
         XCTAssertFalse(home.mayRun(PaneRef(rig: "rig-z", pane: "eng1")), "no such rig runs")
     }
 
+    /// The header names the engine and model of the open pane, and follows a
+    /// change of model while it stays open; an older initech names none.
+    func testTheEngineAndModel_FollowTheOpenPane() async {
+        let mac = StubMac()
+        var now = agent("eng1")
+        mac.held = [pin("eng1", 0)]
+        mac.rigsNow = [rig("rig-a", [now])]
+        let home = HomeModel(service: mac, wait: { _ in try await Task.sleep(for: .seconds(3600)) })
+        await home.reload()
+        let eng1 = PaneRef(rig: "rig-a", pane: "eng1")
+        home.open(eng1)
+        XCTAssertNil(home.row(for: eng1)?.engine)
+        for model in ["claude-opus-5-6", "claude-haiku-5-5"] {
+            now.engine = "claude"
+            now.account = .init(model: model)
+            mac.rigsNow = [rig("rig-a", [now])]
+            await home.apply(.transcript(rig: "rig-a", pane: "eng1", message: said("m-\(model)")))
+            XCTAssertEqual(home.row(for: eng1)?.engine, EngineWord(engine: "claude", model: model))
+        }
+        home.stopFeed()
+    }
+
     /// N5: the feed has no event for the list strip, so what the agent set while
     /// it worked is read when the open pane speaks, and once more after the
     /// service's own five seconds.

@@ -47,6 +47,19 @@ public struct AgentStatus: Codable, Equatable, Sendable {
     /// draft is the text left unsent in the pane's input box, whole; "" for an
     /// empty box, nil when initech did not read it or is older.
     public var draft: String? = nil
+    /// engine is what the agent runs: claude, codex, grok, agy or another word;
+    /// nil when initech does not know, or is older.
+    public var engine: String? = nil
+    /// account carries the model; the app reads nothing else of it.
+    public var account: Account? = nil
+
+    public struct Account: Codable, Equatable, Sendable {
+        public var model: String?
+        public init(model: String?) { self.model = model }
+    }
+
+    /// engineWord is the engine and model as the pane's header names them, nil when the engine is not known.
+    public var engineWord: EngineWord? { EngineWord(engine: engine, model: account?.model) }
 }
 
 /// Pin is one pane on the home list: where it is, the name he gave it, its place.
