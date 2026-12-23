@@ -173,9 +173,16 @@ func TestClaudeBox_AShortTextGetsNoLaterEnter(t *testing.T) {
 		if n := s.f.enters.Load(); n != 2 {
 			t.Fatalf("%d Enters, want the send's own two", n)
 		}
+		if got := s.told(); len(got) != 0 || s.p.boxText == nil {
+			t.Fatalf("it still stands in the box: told %+v, record %v", got, s.p.boxText)
+		}
 		app := &TUI{panes: []PaneView{s.p}, keystrokeIdentify: keyCaller("owner")}
-		if r := keyCall(t, app, IPCRequest{Target: s.p.name, Keys: []string{"enter"}}); !r.OK || s.got("go on") != 1 {
-			t.Fatalf("the sender's key: %+v, the agent has it %d times", r, s.got("go on"))
+		if r := keyCall(t, app, IPCRequest{Target: s.p.name, Keys: []string{"enter"}}); !r.OK {
+			t.Fatalf("the sender's key: %+v", r)
+		}
+		s.ticks(5 * time.Second)
+		if s.got("go on") != 1 {
+			t.Fatalf("the agent has it %d times", s.got("go on"))
 		}
 	})
 	claudeSeat(t, func(t *testing.T, s *boxSeat) { // no box was read at all
@@ -492,11 +499,12 @@ func TestClaudeBox_ADialogAtTheWakeKeepsTheOrder(t *testing.T) {
 		woke := s.wakeMail()
 		latch(s, true)
 		newTestTUI(s.p).typeWakeMail(s.p, woke)
+		synctest.Wait() // the drain it starts meets the dialog and ends
 		if got := s.waiting(); got != inOrder || s.p.wakeMailInHand() {
 			t.Fatalf("waiting %q, in hand %v", got, s.p.wakeMailInHand())
 		}
 		latch(s, false)
-		s.p.drainModalQueue()
+		s.p.startModalDrain() // one at a time, as every trigger in the product
 		s.ticks(time.Minute)
 		if got := s.sent(); got != inOrder {
 			t.Fatalf("the agent got %q", got)

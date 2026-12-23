@@ -64,8 +64,8 @@ func TestRetryDialog_NoSecondEnterIntoADialog(t *testing.T) {
 	if got := enters(); got != 1 || b.enters != 1 || standing(p) != b {
 		t.Fatalf("%d Enters written, want 1: the resend was pressed into an open dialog", got)
 	}
-	if b.claude.unsure != "a dialog was open at the second Enter" || len(events) != 0 {
-		t.Fatalf("kept %q, %d reports", b.claude.unsure, len(events))
+	if got := drainRetryEvents(events); b.claude.unsure != "a dialog was open at the second Enter" || len(got) != 0 {
+		t.Fatalf("kept %q, reports %+v", b.claude.unsure, got)
 	}
 	if !strings.Contains(logs.String(), "submit retry withheld: dialog open") {
 		t.Error("the withheld resend left no log line")

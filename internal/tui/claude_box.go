@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -101,6 +102,9 @@ func (p *Pane) noteBlind(b *boxText, f agentFrame, now time.Time) {
 func (b *boxText) replaced(p *Pane, f agentFrame) bool {
 	if b.claude == nil || !b.seen && !b.moved || !f.box || f.draft == "" {
 		return false
+	}
+	if strings.Contains(stripSpace(f.draft), b.claude.bodyFlat) {
+		return false // whole in the box, also when it is too short for the proofs below
 	}
 	tail, _, _ := composerTailFromRows(f.screen)
 	return !boxRunIsOurs(p, b.claude) && !composerHoldsOurBody(p, tail, b.claude)

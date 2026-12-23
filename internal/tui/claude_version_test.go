@@ -22,7 +22,7 @@ func measuredOnlyVersionProbe() *claudeVersionProbe {
 
 func awaitVersionSurface(t *testing.T, events <-chan AgentEvent) AgentEvent {
 	t.Helper()
-	ev := <-events
+	ev := nextSubmitReport(events)
 	if ev.End != endFailed || !strings.Contains(ev.ToSender, "not submitted") || strings.Contains(ev.ToSender, "measured") {
 		t.Fatalf("not the report of a failed end: %+v", ev)
 	}
@@ -58,10 +58,8 @@ func TestClaudeVersion_OffsetMismatchSurfacesBothVersions(t *testing.T) {
 	checkVersionsInEventLog(t, ev, collapsedPasteMeasuredVersion, "2.1.240")
 	// The record is over: no second report and no second lookup.
 	lookAtBox(p, 2)
-	select {
-	case ev := <-events:
-		t.Fatalf("duplicate report: %+v", ev)
-	default:
+	if got := drainRetryEvents(events); len(got) != 0 {
+		t.Fatalf("duplicate report: %+v", got)
 	}
 }
 
