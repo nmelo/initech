@@ -7,6 +7,8 @@ import SwiftUI
 struct PaneView: View {
     @StateObject var model: PaneModel
     @ObservedObject var home: HomeModel
+    /// place keeps this pane's half-typed message and where he reads in it, past the lock.
+    var place = Place()
     /// back names the screen the way back returns to: the bar's screen he opened the pane from.
     var back = "pinned"
     @State private var draft = ""
@@ -14,6 +16,17 @@ struct PaneView: View {
     @State private var loadingOlder = false
     /// visible is the entries on screen, at least half in view.
     @State private var visible: Set<String> = []
+    /// atEnd says the end of the conversation is on screen. A reply taller than
+    /// two screens is never half in view, so visible alone cannot say it.
+    @State private var atEnd = true
+    /// returning is the message he was reading when the app locked, until the view is back there.
+    @State private var returning: String?
+    /// held is the first message shown when he asked for older ones: the view
+    /// stays on it when they come in above.
+    @State private var held: String?
+    /// height is the room this screen has, which the keyboard takes from.
+    @State private var height: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var size
     /// end is the id of the conversation's true end.
     static let end = "pane-end"
     /// compact is the pane stacked over the list, where it needs a way back.
@@ -51,6 +64,14 @@ struct PaneView: View {
         return false
         #endif
     }
+    /// unsent is the text left in the pane's input box: whole when the service
+    /// sends it, else cut out of the screen's last lines, or nil when the box
+    /// cannot be found for certain.
+    var unsent: [String]? {
+        guard let row, row.state == "pending", !sampleScreen || screenTail != nil else { return nil }
+        if !sampleScreen, let draft = row.draft, !draft.isEmpty { return draft.components(separatedBy: "\n") }
+        return screenTail.flatMap(ScreenTail.unsent)
+    }
     /// rows is the conversation as shown: each run of tool calls joined into one row.
     var rows: [ConversationRow] { ConversationRow.group(model.messages) }
 
@@ -66,11 +87,11 @@ struct PaneView: View {
                         if model.loaded && !model.startReached {
                             Button {
                                 loadingOlder = true
-                                // Known limit: the view lands at the top of the
-                                // older page, not on the row he tapped from.
+                                held = model.messages.first?.id
                                 Task {
                                     await model.loadOlder()
                                     loadingOlder = false
+                                    if model.problem != nil { held = nil } // nothing came in above
                                 }
                             } label: {
                                 if loadingOlder { ProgressView() } else { Text("▲ show older messages") }
@@ -80,6 +101,7 @@ struct PaneView: View {
                             .disabled(loadingOlder)
                             .frame(maxWidth: .infinity)
                         }
+                        if !model.loaded { StillTrying(since: model.firstReadSince) }
                         if model.loaded && model.messages.isEmpty {
                             Text("Nothing in this pane's conversation yet.")
                                 .font(Theme.mono(.footnote)).foregroundStyle(Theme.dim).frame(maxWidth: .infinity)
@@ -115,16 +137,35 @@ struct PaneView: View {
                     [g.containerSize.height, g.contentSize.height - g.contentOffset.y - g.containerSize.height - g.contentInsets.top]
                 } action: { old, now in
                     if now[0] < old[0] - 1, old[1] < 40 { proxy.scrollTo(Self.end, anchor: .bottom) }
+                    let end = now[1] < 40
+                    if end != atEnd {
+                        atEnd = end
+                        if end, let last = rows.last?.id { follow.sawBottom(last) }
+                        keepPlace()
+                    }
+                }
+                // The older page is in: the message he was on stays at the top.
+                // Once more a moment later, when the lazy stack knows the real
+                // heights of the rows above it.
+                .onChange(of: rows.first?.id) {
+                    guard let id = held, let row = ConversationRow.id(holding: id, in: rows) else { return }
+                    held = nil
+                    proxy.scrollTo(row, anchor: .top)
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(60))
+                        proxy.scrollTo(row, anchor: .top)
+                    }
                 }
                 // He is at the bottom when the newest entry is in view; reaching
                 // it, by a tap or by hand, clears the new-below line.
                 .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.5) { ids in
                     visible = Set(ids)
-                    if let last = rows.last?.id, visible.contains(last) {
+                    if let last = rows.last?.id, visible.contains(last) || atEnd {
                         follow.sawBottom(last)
                     } else if !ids.isEmpty {
                         follow.leftBottom()
                     }
+                    keepPlace()
                 }
                 // A new entry follows him only if the entry before it was in
                 // view, or it is his own message; away from the bottom the view
@@ -135,13 +176,14 @@ struct PaneView: View {
                     guard let old else {
                         proxy.scrollTo(Self.end, anchor: .bottom)
                         follow.sawBottom(last)
+                        if returning != nil { Task { await goBack(proxy) } }
                         return
                     }
                     let ids = rows.map(\.id)
                     let own = model.messages.last?.kind == .nelson
                     // Before the first scroll nothing has reported what is in
                     // view; the pane opened at the bottom, so that stands.
-                    let wasAtBottom = visible.isEmpty ? follow.atBottom : visible.contains(old)
+                    let wasAtBottom = atEnd || (visible.isEmpty ? follow.atBottom : visible.contains(old))
                     if follow.arrived(ids, previous: old, wasAtBottom: wasAtBottom, own: own) == .follow {
                         withAnimation { proxy.scrollTo(Self.end, anchor: .bottom) }
                     }
@@ -167,18 +209,23 @@ struct PaneView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).padding(.vertical, 6)
             }
-            if let screen = screenTail, !screen.isEmpty {
-                // A pane with text left unsent shows that text alone, cut from its screen;
-                // when the cut is not certain, and at a dialog or banner, the screen as it is.
-                if row?.state == "pending", let unsent = ScreenTail.unsent(screen) {
-                    ScreenLines(title: "unsent in its input box", lines: unsent, sample: sampleScreen)
-                } else {
-                    ScreenLines(title: "on its screen now", lines: screen, sample: sampleScreen)
-                }
+            // A pane with text left unsent shows that text alone; when it is not
+            // known for certain, and at a dialog or banner, the screen as it is.
+            let room = PaneRoom(height: height)
+            if let unsent, !unsent.isEmpty {
+                ScreenLines(title: "unsent in its input box", lines: unsent, most: room.screen, from: .topLeading, sample: sampleScreen)
+            } else if let screen = screenTail, !screen.isEmpty {
+                ScreenLines(title: "on its screen now", lines: screen, most: room.screen, sample: sampleScreen)
             }
-            if !strip.isEmpty { StripView(items: strip, sample: sampleStrip) }
+            if !strip.isEmpty { StripView(items: strip, most: room.strip, sample: sampleStrip) }
             InputBar(draft: $draft) { text in Task { await model.send(text) } }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .onAppear {
+            draft = place.draft(for: model.ref)
+            returning = place.reading
+        }
+        .onChange(of: draft) { place.keep(draft, for: model.ref) }
         .background(Theme.bg.ignoresSafeArea())
         // The pane draws its own header, in the list's style, so the system's bar
         // and its round back button are hidden. The title stays for VoiceOver.
@@ -194,6 +241,27 @@ struct PaneView: View {
 }
 
 extension PaneView {
+    /// keepPlace remembers the message at the top of the screen, or, at the
+    /// end, nothing: a pane opens at its end.
+    func keepPlace() {
+        guard returning == nil, model.loaded, place.pane == model.ref else { return }
+        guard !atEnd else { place.reading = nil; return }
+        guard let top = rows.first(where: { visible.contains($0.id) }) else { return }
+        place.reading = top.id
+    }
+
+    /// goBack brings the view to the message he was reading when the app locked.
+    func goBack(_ proxy: ScrollViewProxy) async {
+        guard let id = returning else { return }
+        let there = await model.reach(id)
+        if there, let row = ConversationRow.id(holding: id, in: rows) {
+            proxy.scrollTo(row, anchor: .top)
+            try? await Task.sleep(for: .milliseconds(60)) // the rows above get their real heights
+            proxy.scrollTo(row, anchor: .top)
+        }
+        returning = nil
+    }
+
     /// header is the pane's prompt line. Stacked over the list (iPhone) it
     /// starts with the way back, "‹ pinned" or "‹ rigs"; beside the list (iPad) the list is
     /// already there. Under it, the pane's state and where it runs; at the right,
@@ -204,7 +272,7 @@ extension PaneView {
                 HStack(spacing: 0) {
                     if sizeClass == .compact {
                         Button { home.selection = nil } label: {
-                            Text("‹ \(back)").foregroundStyle(Theme.red)
+                            Text("‹ \(back)").foregroundStyle(Theme.red).lineLimit(1).fixedSize()
                                 .padding(.vertical, 8).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -224,11 +292,13 @@ extension PaneView {
             }
             Spacer(minLength: 10)
             if let pct = row?.contextPercent {
-                ContextBarView(percent: pct)
+                // At large text the blocks give their room to the name; the number stays.
+                if size < .xLarge { ContextBarView(percent: pct) }
                 Text("\(pct)%").font(Theme.mono(.caption)).foregroundStyle(Theme.soft)
                     .frame(minWidth: 36, alignment: .trailing)
             }
         }
+        .dynamicTypeSize(...Theme.largestInHeader)
         .padding(.horizontal, 20).padding(.vertical, 7)
         .frame(minHeight: Theme.headerHeight)
         .background(Theme.bg)
@@ -239,7 +309,7 @@ extension PaneView {
     var subtitle: String {
         let place = "\(model.ref.pane)@\(model.ref.rig)"
         guard let row else { return place }
-        return "\(row.stateLabel) · \(place)"
+        return "\(row.gone ? "not running" : row.stateLabel) · \(place)"
     }
 }
 
@@ -268,12 +338,11 @@ struct MessageView: View {
             ToolRunView(tools: [message])
         case .agent:
             VStack(alignment: .leading, spacing: 8) {
-                Text(LocalizedStringKey(message.text)).textSelection(.enabled)
-                    .font(Theme.mono(.subheadline)).foregroundStyle(Theme.text).lineSpacing(3)
+                BlocksView(text: message.text)
                 if let footer = message.footer, !footer.isEmpty {
                     Rectangle().fill(Theme.line).frame(height: 1)
                     ForEach(Array(footer.enumerated()), id: \.offset) { _, line in
-                        Text(line).font(Theme.mono(.footnote)).foregroundStyle(Theme.soft)
+                        Text(MessageText.inline(line)).font(Theme.mono(.footnote)).foregroundStyle(Theme.soft)
                     }
                 }
             }
@@ -283,9 +352,7 @@ struct MessageView: View {
                 if let from = message.from, !from.isEmpty {
                     Text("from \(from)").font(Theme.mono(.caption, .semibold)).foregroundStyle(Theme.blue)
                 }
-                Text(message.text)
-                    .font(Theme.mono(.subheadline)).foregroundStyle(Theme.soft).lineSpacing(3)
-                    .textSelection(.enabled)
+                BlocksView(text: message.text, color: Theme.soft)
             }
             .padding(.leading, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -407,6 +474,8 @@ struct VerdictLabel: View {
 /// agent's order. A long item wraps under its text; a long list scrolls.
 struct StripView: View {
     let items: [String]
+    /// most is how tall the band may be; a longer list scrolls inside it.
+    var most = 190.0
     /// sample marks the items as made-up text from the debug option, so they are
     /// never read as what the pane's agent really set.
     var sample = false
@@ -429,7 +498,7 @@ struct StripView: View {
             .padding(.horizontal, 16).padding(.vertical, 10)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: 190)
+        .frame(maxHeight: most)
         .fixedSize(horizontal: false, vertical: true)
         .background(Theme.strip)
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
@@ -448,6 +517,10 @@ struct ScreenLines: View {
     /// title names what the lines are: "on its screen now", or "unsent in its input box".
     let title: String
     let lines: [String]
+    /// most is how tall the lines may be, and from where they show first when
+    /// they are taller: a screen its end, an unsent text its start.
+    var most = 150.0
+    var from = UnitPoint.bottomLeading
     /// sample marks the lines as made-up text from the debug option.
     var sample = false
 
@@ -461,18 +534,25 @@ struct ScreenLines: View {
                 Rectangle().fill(Theme.line).frame(height: 1)
             }
             .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 6)
-            ScrollView([.horizontal, .vertical]) {
-                Text(tidy.joined(separator: "\n"))
-                    .font(Theme.mono(.caption)).foregroundStyle(Theme.text)
-                    .lineSpacing(2)
-                    .fixedSize()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16).padding(.bottom, 10)
+            ScrollViewReader { proxy in
+                ScrollView([.horizontal, .vertical]) {
+                    Text(tidy.joined(separator: "\n"))
+                        .font(Theme.mono(.caption)).foregroundStyle(Theme.text)
+                        .lineSpacing(2)
+                        .fixedSize()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.bottom, 10)
+                        .id("lines")
+                }
+                .scrollBounceBehavior(.basedOnSize, axes: [.horizontal, .vertical])
+                .frame(maxHeight: most)
+                .fixedSize(horizontal: false, vertical: true)
+                // defaultScrollAnchor does not hold in a two-way scroll view: a
+                // dialog showed its command and hid the answers under it.
+                .onAppear { proxy.scrollTo("lines", anchor: from) }
+                .onChange(of: tidy) { proxy.scrollTo("lines", anchor: from) }
+                .onChange(of: most) { proxy.scrollTo("lines", anchor: from) }
             }
-            .defaultScrollAnchor(.bottomLeading)
-            .scrollBounceBehavior(.basedOnSize, axes: [.horizontal, .vertical])
-            .frame(maxHeight: 150)
-            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.bar)
@@ -490,12 +570,14 @@ struct InputBar: View {
     let send: (String) -> Void
     private var empty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @FocusState private var typing: Bool
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         HStack(alignment: .center, spacing: 9) {
             Text("❯").font(Theme.mono(.body, .bold)).foregroundStyle(Theme.red).accessibilityHidden(true)
             TextField("Message", text: $draft, prompt: Text("message").foregroundStyle(Theme.dim), axis: .vertical)
-                .lineLimit(1...6)
+                // Six lines of the largest text would leave no conversation above the keyboard.
+                .lineLimit(1...(size.isAccessibilitySize ? 2 : 6))
                 .font(Theme.mono(.body))
                 .foregroundStyle(Theme.bright)
                 .tint(Theme.red)
@@ -511,7 +593,8 @@ struct InputBar: View {
                 send(draft)
                 draft = ""
             } label: {
-                Text("send").font(Theme.mono(.footnote, .bold))
+                Text("send").font(Theme.mono(.footnote, .bold)).lineLimit(1).fixedSize()
+                    .dynamicTypeSize(...Theme.largestInHeader)
                     .foregroundStyle(empty ? Theme.dim : Theme.bg)
                     .padding(.horizontal, 10).padding(.vertical, 5)
                     .background(empty ? Theme.faint : Theme.red, in: RoundedRectangle(cornerRadius: 6))

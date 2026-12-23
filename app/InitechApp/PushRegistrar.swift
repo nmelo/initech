@@ -134,7 +134,7 @@ final class PushRegistrar: ObservableObject {
             memory.lastToken = token
             line = nil
         } catch {
-            line = .refused(String(describing: error))
+            line = .refused(plainWords(error))
             Log.shown(error, screen: "push")
         }
     }

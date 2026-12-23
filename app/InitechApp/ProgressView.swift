@@ -27,6 +27,7 @@ struct EffortProgressView: View {
     var body: some View {
         List {
             Group {
+                if !progress.loaded { StillTrying(since: progress.firstReadSince).listRowSeparator(.hidden) }
                 if progress.loaded && progress.cards.isEmpty && progress.problem == nil {
                     Text("No effort is in flight.").font(Theme.mono(.footnote)).foregroundStyle(Theme.dim)
                 }
@@ -153,7 +154,7 @@ private struct BeadRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(BeadStage.icon(bead.stage)).font(Theme.mono(.callout, .bold)).foregroundStyle(tone)
-                .frame(width: 16, alignment: .leading)
+                .frame(minWidth: 16, alignment: .leading)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(bead.title).font(Theme.mono(.subheadline)).foregroundStyle(Theme.bright)
@@ -167,12 +168,10 @@ private struct BeadRow: View {
                     Text("❯ \(bead.owner)").font(Theme.mono(.caption, .semibold)).foregroundStyle(Theme.red)
                 }
                 if !flags.isEmpty {
-                    HStack(spacing: 8) {
-                        ForEach(flags, id: \.word) { flag in
-                            Text(flag.word).font(Theme.mono(.caption2, .bold)).foregroundStyle(flag.tint)
-                                .padding(.horizontal, 7).padding(.vertical, 3)
-                                .overlay { RoundedRectangle(cornerRadius: 4).stroke(flag.tint.opacity(0.6), lineWidth: 1) }
-                        }
+                    // Beside each other while they fit, else under each other.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { drawnFlags }
+                        VStack(alignment: .leading, spacing: 6) { drawnFlags }
                     }
                     .padding(.top, 1)
                 }
@@ -181,6 +180,14 @@ private struct BeadRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    private var drawnFlags: some View {
+        ForEach(flags, id: \.word) { flag in
+            Text(flag.word).font(Theme.mono(.caption2, .bold)).foregroundStyle(flag.tint)
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .overlay { RoundedRectangle(cornerRadius: 4).stroke(flag.tint.opacity(0.6), lineWidth: 1) }
+        }
     }
 
     /// tone is the icon's colour: red for what is stuck, orange for what waits, green or blue for work moving.

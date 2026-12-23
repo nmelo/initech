@@ -202,7 +202,8 @@ longer than 15 bytes, or an optimised build would hide it from that check.
 - `InitechCore/Sources/InitechCore/`: the package: the API shapes
   (`Models.swift`), the HTTPS client (`ServiceClient.swift`: the certificate
   pin, the Bearer token, the feed parser), `Pairing.swift`, `Log.swift` and
-  `FollowState.swift`, what a new entry does to the conversation.
+  `FollowState.swift`, what a new entry does to the conversation. Words he
+  reads for a failure come from `PlainWords.swift`, never from the error's own text.
 - `InitechCore/Sources/InitechCore/Pairing.swift`, `InitechApp/PairingStore.swift`,
   `PairingView.swift`: the
   pairing code (`initech://pair?host=<ip>&port=<n>&token=<t>&fp=<f>`), scanned
@@ -210,7 +211,8 @@ longer than 15 bytes, or an optimised build would hide it from that check.
 - `InitechApp/AppLock.swift`: the app locks when it reaches the background, and
   asks for Face ID once when it is back in front (at launch too), never as it
   leaves; after a cancel the Unlock button asks. The rule is
-  `InitechCore/.../LockAsk.swift`.
+  `InitechCore/.../LockAsk.swift`. While locked only the lock is on screen;
+  `InitechApp/Place.swift` keeps where he was beside it, in memory only.
 - `icon/`: the app icon's source: a 3D model of a red stapler stapling the terminal prompt (`stapler.py`, for
   Blender) and the step that puts it on its background and writes the icon asset (`compose.py`). `icon/README.md`
   says how to make the icon again and what each setting changes.
@@ -218,7 +220,8 @@ longer than 15 bytes, or an optimised build would hide it from that check.
   pressed, a colour per pane state. Screens take their colours and type from here.
 - `InitechApp/HomeModel.swift`, `HomeView.swift`: the list side. It draws its own prompt header and a bottom bar
   of four keys, one per screen (`ListTab`): Pinned, Rigs, Waiting, Progress. While the first read has no answer
-  yet, Pinned says it is still trying (`InitechCore/.../ReachLine.swift`). A pinned row slides left on two keys, rename and unpin (`SwipeRow`; where a
+  yet, every screen says it is still trying (`InitechCore/.../ReachLine.swift`). A change of the pins is one
+  `InitechCore/.../PinEdit.swift`, made on the list just read from the Mac, never on the one held. A pinned row slides left on two keys, rename and unpin (`SwipeRow`; where a
   slid row settles is `InitechCore/.../SwipeSettle.swift`), and renaming asks in the app's own prompt
   (`RenamePrompt`), not a system alert. Pinned ends with the build line:
   version, build, commit. No screen opens as a sheet.
@@ -232,10 +235,11 @@ longer than 15 bytes, or an optimised build would hide it from that check.
   blockers, which is the service's name for that list.
 - `InitechApp/PaneModel.swift`, `PaneView.swift`: the pane's conversation, under its own header with the way
   back. On iPhone a swipe in from the left edge goes back too (`BackSwipe.swift` keeps the system's swipe
-  working with the bar hidden). A run of tool calls is one line (`InitechCore/.../ToolSummary.swift`). While the pane sits at something (a dialog,
+  working with the bar hidden). A reply is drawn in the blocks it is written in (`BlocksView.swift`; the parser
+  is `InitechCore/.../MessageBlocks.swift`). A run of tool calls is one line (`InitechCore/.../ToolSummary.swift`). While the pane sits at something (a dialog,
   a banner, unsent text) its last screen lines show in a block named "on its screen now"
   (`InitechCore/.../ScreenTail.swift` tidies them); for unsent text the block shows that text alone, cut from
   those lines, and is named "unsent in its input box". A draft taller than Claude Code's own box shows
-  only the lines that box shows (its end): the pane does not show the rest, so the app cannot. Above the input line, which ends the
+  only the lines that box shows (its end), unless the service sends the text whole (`draft`). Above the input line, which ends the
   screen, sits the pane's list strip when its agent set one (`strip` in the status answer): what waits on you, one
   line per item.

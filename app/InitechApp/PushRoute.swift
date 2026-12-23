@@ -30,12 +30,21 @@ enum PushRoute: Equatable, Sendable {
     }
 }
 
-/// OnScreen is what the app shows now, as far as a push cares: one pane, the
+/// OnScreen is one thing the app shows now, as far as a push cares: a pane, the
 /// Waiting on you list, or anything else.
 enum OnScreen: Equatable, Sendable {
     case pane(PaneRef)
     case waitingList
     case other
+
+    /// now is everything on screen. Stacked (iPhone), an open pane covers the
+    /// list, whichever screen of the bar it was opened from; beside it (iPad)
+    /// both show.
+    static func now(tab: ListTab, pane: PaneRef?, stacked: Bool) -> [OnScreen] {
+        let list: OnScreen = tab == .waiting ? .waitingList : .other
+        guard let pane else { return [list] }
+        return stacked ? [.pane(pane)] : [list, .pane(pane)]
+    }
 }
 
 /// PushInbox is where pushes meet the screen. The notification delegate
@@ -49,10 +58,10 @@ final class PushInbox: ObservableObject {
     /// reloads what they change.
     @Published private(set) var arrived = 0
     /// notice is the one line home shows after a tap that cannot open its
-    /// pane; cleared by the next tap.
+    /// pane; it leaves with the next tap, and once he moves on.
     @Published var notice: String?
     /// onScreen is set by MainView whenever the screen changes.
-    var onScreen: OnScreen = .other
+    var onScreen: [OnScreen] = [.other]
 
     /// showsBanner is the foreground rule: a push for what is already on
     /// screen (that pane, or a bead while the Waiting on you list is open)
@@ -69,7 +78,7 @@ final class PushInbox: ObservableObject {
     /// arrival and says whether iOS shows its banner.
     func present(_ route: PushRoute) -> Bool {
         arrived += 1
-        return Self.showsBanner(route, onScreen: onScreen)
+        return onScreen.allSatisfy { Self.showsBanner(route, onScreen: $0) }
     }
 
     /// tap is him tapping a push, the app open or not.

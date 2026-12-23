@@ -14,8 +14,8 @@ extension ProgressModel: FeedListener {}
 /// Unserved answers for a service that does not serve the blockers or the
 /// progress endpoint, so the view shows why it is empty instead of nothing.
 struct Unserved: BlockersSource, ProgressSource {
-    struct Missing: Error, CustomStringConvertible {
-        var description: String { "this service does not serve it" }
+    struct Missing: PlainlySaid {
+        var said: String { "this service does not serve it" }
     }
     func blockers() async throws -> [RigBlockers] { throw Missing() }
     func progress() async throws -> [ProgressReport] { throw Missing() }
@@ -31,22 +31,15 @@ extension HomeModel {
     func openBlocker(rig: String, pane: String) { open(PaneRef(rig: rig, pane: pane)) }
 }
 
-/// BlockersScreen is the Blockers screen of the bottom bar. While it shows it
-/// owns the list's model and takes the feed from home; a tap opens the pane.
+/// BlockersScreen is the Waiting screen of the bottom bar. While it shows, its
+/// list (home's waitingModel) takes the feed from home; a tap opens the pane.
 /// focus is a tapped bead push's rig and bead; arrived counts pushes that came
 /// while the app was open, each a reason to read the list again.
 struct BlockersScreen: View {
     let home: HomeModel
     var focus: BlockerFocus? = nil
     var arrived = 0
-    @StateObject private var model: BlockersModel
-
-    init(home: HomeModel, focus: BlockerFocus? = nil, arrived: Int = 0) {
-        self.home = home
-        self.focus = focus
-        self.arrived = arrived
-        _model = StateObject(wrappedValue: BlockersModel(source: home.blockersSource))
-    }
+    private var model: BlockersModel { home.waitingModel }
 
     var body: some View {
         BlockersView(blockers: model, focus: focus) { rig, pane in
@@ -60,15 +53,11 @@ struct BlockersScreen: View {
 }
 
 /// ProgressScreen is the Progress screen of the bottom bar; while it shows it
-/// takes the feed from home.
+/// takes the feed from home. It watches home too: which rows lead to a pane
+/// changes with the rigs' status, which can come after the progress.
 struct ProgressScreen: View {
-    let home: HomeModel
-    @StateObject private var model: ProgressModel
-
-    init(home: HomeModel) {
-        self.home = home
-        _model = StateObject(wrappedValue: ProgressModel(source: home.progressSource))
-    }
+    @ObservedObject var home: HomeModel
+    private var model: ProgressModel { home.progressModel }
 
     var body: some View {
         EffortProgressView(progress: model, canOpen: { home.row(for: $0) != nil }, open: { home.open($0) })

@@ -22,6 +22,10 @@ public struct RigStatus: Codable, Equatable, Sendable {
     public var root: String
     public var readAt: String?
     public var agents: [AgentStatus]
+    /// error is why the service could not read this rig; agents is then empty
+    /// and says nothing about its panes.
+    public var error: String? = nil
+    public var unread: Bool { !(error ?? "").isEmpty }
 }
 
 /// AgentStatus is one agent object of `initech status --json`, plus the
@@ -38,6 +42,9 @@ public struct AgentStatus: Codable, Equatable, Sendable {
     /// item per line, in the agent's order (`initech strip`). Absent when the
     /// service does not send it, or the pane has none.
     public var strip: [String]? = nil
+    /// draft is the text left unsent in the pane's input box, whole; "" for an
+    /// empty box, nil when initech did not read it or is older.
+    public var draft: String? = nil
 }
 
 /// Pin is one pane on the home list: where it is, the name he gave it, its place.
@@ -178,6 +185,9 @@ public enum FeedEvent: Equatable, Sendable {
     case blockers
     /// reset says events were missed beyond the replay window: reload everything.
     case reset
+    /// back says a dropped connection is open again and what was missed is
+    /// being replayed: a screen that shows a failure reads again.
+    case back
 }
 
 extension JSONDecoder {

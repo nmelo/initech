@@ -73,30 +73,38 @@ final class BlockersModel: ObservableObject {
 
     init(source: BlockersSource) { self.source = source }
 
+    /// firstReadSince is when the first read began, while none has answered (ReachLine).
+    @Published private(set) var firstReadSince: Date?
+    private let asks = Coalesced()
+
     func reload() async {
+        if !loaded && firstReadSince == nil { firstReadSince = Date() }
+        defer { firstReadSince = nil }
         do {
             sections = Self.sections(try await source.blockers())
             problem = nil
         } catch is CancellationError {
             return // not a failure, and not a read: the list stays as it was
         } catch {
-            problem = "Blockers could not be read: \(error)"
+            problem = "This list could not be read: \(plainWords(error))"
             Log.shown(error, screen: "blockers")
         }
         loaded = true
     }
 
     /// apply reloads on the events that can change blockers: a pane state, a
-    /// waiting item, a stuck pane, the service's blockers event, a reset, or a
-    /// reply in a super pane. Only the blockers event and that reply come when
+    /// waiting item, a stuck pane, the service's blockers event, a reset, a
+    /// connection that is back after a read failed, or a reply in a super pane. Only the blockers event and that reply come when
     /// a later footer drops a line; waiting_item announces new items only.
     /// Other transcript lines do not reload.
     func apply(_ e: FeedEvent) async {
         switch e {
         case .paneState, .waitingItem, .stuck, .blockers, .reset:
-            await reload()
+            await asks.run { [self] in await reload() }
         case let .transcript(_, pane, message):
-            if pane == "super", message.kind == .agent { await reload() }
+            if pane == "super", message.kind == .agent { await asks.run { [self] in await reload() } }
+        case .back:
+            if problem != nil || !loaded { await asks.run { [self] in await reload() } }
         }
     }
 

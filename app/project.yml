@@ -38,7 +38,6 @@ targets:
         INFOPLIST_KEY_NSCameraUsageDescription: "initech scans the pairing code your Mac shows."
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "initech talks to the initech service on your Mac."
         INFOPLIST_KEY_NSFaceIDUsageDescription: "initech locks behind Face ID because it can type into your agents."
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait"
         # The stamp phase below reads git and writes the built Info.plist.

@@ -68,7 +68,7 @@ final class OperatorScreensTests: XCTestCase {
     func testAServiceWithoutTheEndpointsShowsWhy() async {
         let m = BlockersModel(source: Unserved())
         await m.reload()
-        XCTAssertEqual(m.problem, "Blockers could not be read: this service does not serve it")
+        XCTAssertEqual(m.problem, "This list could not be read: this service does not serve it")
         let p = ProgressModel(source: Unserved())
         await p.reload()
         XCTAssertEqual(p.problem, "Progress could not be read: this service does not serve it")

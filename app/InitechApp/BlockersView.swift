@@ -1,3 +1,4 @@
+import InitechCore
 import SwiftUI
 
 /// BlockersView is one list per running rig: what waits on Nelson, then the
@@ -9,15 +10,17 @@ struct BlockersView: View {
     var focus: BlockerFocus? = nil
     /// open opens a pane, given its rig and name (HomeModel.open).
     var open: (_ rig: String, _ pane: String) -> Void
+    /// once keeps the list where he has it after it went to what a push named.
+    @State private var once = ScrollOnce<BlockerFocus>()
 
     var body: some View {
         ScrollViewReader { proxy in
             list
                 .onChange(of: ScrollKey(focus: focus, sections: blockers.sections), initial: true) { _, key in
-                    guard let target = key.target else { return }
+                    guard let target = once.target(for: key.focus, row: key.row, rig: key.rig) else { return }
                     proxy.scrollTo(target, anchor: .center)
-                    // A scroll while the sheet is still sliding up can be
-                    // dropped; once more after the presentation settles.
+                    // A scroll while the screen is still changing can be
+                    // dropped; once more after it settles.
                     Task {
                         try? await Task.sleep(for: .milliseconds(500))
                         proxy.scrollTo(target, anchor: .center)
@@ -34,7 +37,8 @@ struct BlockersView: View {
     private var list: some View {
         List {
             Group {
-                if blockers.loaded && blockers.sections.isEmpty {
+                if !blockers.loaded { StillTrying(since: blockers.firstReadSince).listRowSeparator(.hidden) }
+                if blockers.loaded && blockers.sections.isEmpty && blockers.problem == nil {
                     Text("No rig is running.").font(Theme.mono(.footnote)).foregroundStyle(Theme.dim)
                 }
                 if let problem = blockers.problem {
@@ -78,6 +82,8 @@ struct BlockersView: View {
 struct BlockerFocus: Equatable, Sendable {
     var rig: String
     var bead: String
+    /// tap tells one tapped push from the next, so tapping for the same bead scrolls again.
+    var tap = 0
 }
 
 /// ScrollKey is what the list scrolls by: the focus, and the rows as they
@@ -86,12 +92,12 @@ struct ScrollKey: Equatable {
     var focus: BlockerFocus?
     var sections: [BlockerSection]
 
-    /// target is the focused bead's row while listed, else the rig's first
-    /// row; nil with no focus or no such rig.
-    var target: String? {
-        guard let focus, let section = sections.first(where: { $0.rig == focus.rig }) else { return nil }
-        return (section.rows.first { $0.bead == focus.bead } ?? section.rows.first)?.id
-    }
+    private var section: BlockerSection? { focus.flatMap { f in sections.first { $0.rig == f.rig } } }
+    /// row is the focused bead's row while listed; rig the first row of its rig.
+    var row: String? { section?.rows.first { $0.bead == focus?.bead }?.id }
+    var rig: String? { section?.rows.first?.id }
+    /// target is the row, else the rig; nil with no focus or no such rig.
+    var target: String? { row ?? rig }
 }
 
 /// BlockerRowView is one row; a row with a pane is a button that opens it.

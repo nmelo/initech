@@ -19,8 +19,8 @@ extension ServiceError: CustomStringConvertible {
     /// description is the plain words a screen shows after "The Mac did not answer: ".
     public var description: String {
         switch self {
-        case .unauthorized: "it refused this phone's token"
-        case .certificateRefused: "its certificate is not the one this phone paired with"
+        case .unauthorized: "it refused this device's token"
+        case .certificateRefused: "its certificate is not the one this device paired with"
         case let .status(code, words): words ?? "it answered with status \(code)"
         case let .unreachable(words): words
         case let .handshakeEnded(why): "the app ended the connection: \(why)"
@@ -94,8 +94,7 @@ public struct HTTPService: Service {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 { throw ServiceError.unauthorized }
         guard (200..<300).contains(code) else {
-            let words = (try? JSONDecoder.service.decode(SendResult.self, from: data))?.words
-            throw ServiceError.status(code, words)
+            throw ServiceError.status(code, ServiceError.said(in: data))
         }
         return data
     }
@@ -169,11 +168,14 @@ public struct HTTPService: Service {
     /// in a row (back-off, reset by a connection that opens). A refused token
     /// (401) or certificate ends the stream: retrying cannot succeed until the
     /// phone pairs again, and a loop would knock on the Mac every few seconds.
+    /// A connection that opens after a drop says so (.back), or, with no event
+    /// id to replay from, that everything must be read again (.reset).
     public func feed() -> AsyncStream<FeedEvent> {
         let base = self
         return AsyncStream { continuation in
             let task = Task {
                 var lastID: String?
+                var dropped = false // the last connection failed or ended
                 var delay = base.retryDelay
                 while !Task.isCancelled {
                     var r = base.request("GET", "/v1/feed")
@@ -186,6 +188,8 @@ public struct HTTPService: Service {
                         if status == 401 { break }
                         if status == 200 {
                             delay = base.retryDelay
+                            // With no event id there is nothing to replay from: all may have changed.
+                            if dropped { continuation.yield(lastID == nil ? .reset : .back) }
                             // Not bytes.lines: it drops blank lines, and a
                             // blank line is what ends an SSE event.
                             var parser = SSEParser()
@@ -201,6 +205,7 @@ public struct HTTPService: Service {
                         Log.service.error("feed dropped: \(String(describing: e), privacy: .public)")
                         if case ServiceError.certificateRefused = e { break }
                     }
+                    dropped = true
                     try? await Task.sleep(for: delay)
                     delay = min(delay * 2, base.maxRetryDelay)
                 }

@@ -9,6 +9,8 @@ final class PaneModel: ObservableObject {
     @Published private(set) var startReached = false
     @Published private(set) var loaded = false
     @Published private(set) var problem: String?
+    /// firstReadSince is when the first read began, while none has answered (ReachLine).
+    @Published private(set) var firstReadSince: Date?
     /// verdicts holds the send verdict for each message he sent from here.
     @Published private(set) var verdicts: [String: SendResult] = [:]
 
@@ -54,6 +56,8 @@ final class PaneModel: ObservableObject {
     /// held is stale, so only what he sent and the transcript has not shown
     /// yet stays after the page.
     private func load(afterReset: Bool) async {
+        if !loaded && firstReadSince == nil { firstReadSince = Date() }
+        defer { firstReadSince = nil }
         do {
             let page = try await service.conversation(rig: ref.rig, pane: ref.pane, before: nil, limit: Self.pageSize)
             page.messages.forEach { dropSentCopy(of: $0) }
@@ -76,7 +80,7 @@ final class PaneModel: ObservableObject {
             defer { rereading = false }
             await load()
         } catch {
-            show("Could not read the conversation: \(error)", error)
+            show("Could not read the conversation: \(plainWords(error))", error)
         }
     }
 
@@ -89,14 +93,25 @@ final class PaneModel: ObservableObject {
             messages = page.messages.filter { !known.contains($0.id) } + messages
             before = page.before
             startReached = page.startReached
+            problem = nil
         } catch is CancellationError {
             guard !rereadingOlder, !Task.isCancelled else { return } // the button stays; a tap reads again
             rereadingOlder = true
             defer { rereadingOlder = false }
             await loadOlder()
         } catch {
-            show("Could not read older messages: \(error)", error)
+            show("Could not read older messages: \(plainWords(error))", error)
         }
+    }
+
+    /// reach pages back until the message is held, for his return to where he
+    /// was reading; false when it is not in the last `pages` pages.
+    func reach(_ id: String, pages: Int = 20) async -> Bool {
+        for _ in 0..<pages where !messages.contains(where: { $0.id == id }) {
+            guard loaded, !startReached, problem == nil else { break }
+            await loadOlder()
+        }
+        return messages.contains { $0.id == id }
     }
 
     /// show puts a failure on the pane and its domain and code in the device log.
@@ -118,7 +133,7 @@ final class PaneModel: ObservableObject {
             verdicts[local.id] = SendResult(verdict: "not_delivered", words: words)
             Log.shown(ServiceError.status(code, words), screen: "pane")
         } catch {
-            verdicts[local.id] = SendResult(verdict: "not_delivered", words: "The Mac did not answer: \(error)")
+            verdicts[local.id] = SendResult(verdict: "not_delivered", words: macLine(error))
             Log.shown(error, screen: "pane")
         }
     }
@@ -144,6 +159,10 @@ final class PaneModel: ObservableObject {
     func apply(_ e: FeedEvent) {
         if case .reset = e {
             Task { await load(afterReset: true) }
+            return
+        }
+        if case .back = e {
+            if problem != nil || !loaded { Task { await load() } }
             return
         }
         guard case let .transcript(rig, pane, m) = e, rig == ref.rig, pane == ref.pane,

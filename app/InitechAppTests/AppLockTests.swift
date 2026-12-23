@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import InitechApp
 @testable import InitechCore
@@ -78,6 +80,40 @@ final class AppLockTests: XCTestCase {
         XCTAssertEqual(lock.screen, .unlocked(paired), "the test must start unlocked, or it shows nothing")
         lock.moved(to: .background)
         XCTAssertEqual(lock.screen, .locked, "the app was still unlocked when its move to the background returned")
+    }
+
+    /// What he left is kept beside the lock, never shown by it: with Face ID
+    /// refused the window holds the lock alone, with no message field, none of
+    /// his text and no feed open to the Mac.
+    func testARefusedFaceID_ShowsNothingOfWhatHeLeft() async throws {
+        let server = try FixtureServer()
+        try await server.start()
+        defer { server.stop() }
+        server.status = StatusReply(rigs: [Fx.rig("rig-a", [Fx.agent("eng1", state: "idle", beads: nil, context: 5)])])
+        server.pins = [Pin(rig: "rig-a", pane: "eng1", name: "eng1", order: 0)]
+        let lock = AppLock(store: MemoryPairingStore(server.pairing), authenticator: ScriptedAuthenticator([true, false]))
+        await lock.moved(to: .active)?.value
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let push = PushRegistrar(asking: FakeAsking(.denied), memory: MemoryTokens()) { _ in }
+        let inbox = PushInbox()
+        window.rootViewController = UIHostingController(rootView: RootView(lock: lock, push: push, inbox: inbox))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await waitForMain { server.openFeeds == 1 }
+        inbox.tap(.pane(PaneRef(rig: "rig-a", pane: "eng1")))
+        try await waitForMain { Self.fields(in: window).count == 1 }
+
+        lock.moved(to: .background)
+        await lock.moved(to: .active)?.value
+        XCTAssertEqual(lock.screen, .locked)
+        try await waitForMain { Self.fields(in: window).isEmpty }
+        XCTAssertTrue(Self.fields(in: window).isEmpty, "the pane's message field is still in the window behind the lock")
+    }
+
+    /// fields is every text field in the window, shown or hidden.
+    private static func fields(in view: UIView) -> [UIView] {
+        (view is UITextInput ? [view] : []) + view.subviews.flatMap(fields)
     }
 
     /// Inactive is not background: Control Center, a banner or the app switcher

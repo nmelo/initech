@@ -27,7 +27,9 @@ struct RigsAccordion: View {
         let rigs = home.rigPanes
         let stack = RigStack(rows: rigs.map(\.panes.count), header: headerHeight, row: rowHeight, viewport: viewport)
         ScrollView {
-            if rigs.isEmpty {
+            if rigs.isEmpty && !home.rigsLoaded {
+                Color.clear.frame(height: 1) // nothing is known yet; the lines above say so
+            } else if rigs.isEmpty {
                 Text("No rig is running on the Mac.").font(Theme.mono(.footnote)).foregroundStyle(Theme.dim)
                     .frame(maxWidth: .infinity).padding(.top, 40)
             } else if stack.fits {
@@ -114,7 +116,7 @@ struct RigsAccordion: View {
     private func rows(_ rig: HomeModel.RigPanes) -> some View {
         VStack(spacing: 0) {
             if rig.panes.isEmpty {
-                Text("This rig has no panes.").font(Theme.mono(.footnote)).foregroundStyle(Theme.dim)
+                Text(home.unread(rig.rig) ? "This rig could not be read just now." : "This rig has no panes.").font(Theme.mono(.footnote)).foregroundStyle(Theme.dim)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
                     .frame(height: rowHeight)
             }
@@ -132,12 +134,8 @@ struct RigsAccordion: View {
                         }
                     }
                     .padding(.horizontal, 20)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: rowHeight)
-                    .background(shown(pane.row.ref) ? Theme.bar : Theme.bg)
-                    .overlay(alignment: .leading) {
-                        if shown(pane.row.ref) { Rectangle().fill(Theme.red).frame(width: 3) }
-                    }
+                    .openMark(shown(pane.row.ref))
                     .contentShape(Rectangle())
                     .onTapGesture { tapped(pane.row.ref) }
                     .accessibilityValue(pane.pinned ? "pinned" : "")
@@ -204,6 +202,7 @@ struct SwipeRow<ID: Hashable, Content: View>: View {
                             withAnimation(.snappy) { open = nil }
                         } label: {
                             Text(keys[i].label).font(Theme.mono(.footnote, .bold))
+                                .lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 6)
                                 .foregroundStyle(keys[i].strong ? Theme.bg : Theme.bright)
                                 .frame(width: max(key, -x / CGFloat(keys.count))).frame(maxHeight: .infinity)
                                 .background(keys[i].strong ? Theme.red : Theme.bar)

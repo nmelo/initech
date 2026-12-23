@@ -7,6 +7,14 @@
 	     Adding encryption of its own goes back to Nelson first. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- The launch screen is the app's own near-black (Theme.bg). Without a
+	     colour iOS uses the system's, and in light mode every launch began
+	     with a white flash. -->
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
 	<!-- The app's one peer is the Mac's initech app-serve, reached at a tailnet
 	     IP with its own self-signed certificate. ATS would require that
 	     certificate to chain to a system root and fails every connection

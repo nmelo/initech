@@ -92,7 +92,7 @@ final class PushRouteTests: XCTestCase {
     func testTheInboxCountsArrivalsAndAnswersByTheScreen() {
         let inbox = PushInbox()
         let eng1 = PaneRef(rig: "demo", pane: "eng1")
-        inbox.onScreen = .pane(eng1)
+        inbox.onScreen = [.pane(eng1)]
         XCTAssertFalse(inbox.present(.pane(eng1)))
         XCTAssertTrue(inbox.present(.pane(PaneRef(rig: "demo", pane: "eng2"))))
         XCTAssertEqual(inbox.arrived, 2)

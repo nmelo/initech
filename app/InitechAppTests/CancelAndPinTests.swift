@@ -149,7 +149,7 @@ final class CancelAndPinTests: XCTestCase {
     func testARefusedCertificate_IsShown() async {
         let pane = PaneModel(service: ScriptedService(failing: [ServiceError.certificateRefused]), ref: ref)
         await pane.load()
-        XCTAssertEqual(pane.problem, "Could not read the conversation: its certificate is not the one this phone paired with")
+        XCTAssertEqual(pane.problem, "Could not read the conversation: its certificate is not the one this device paired with")
     }
 
     // MARK: the request's own pin check

@@ -185,11 +185,13 @@ struct ProgressCard: Identifiable, Equatable, Sendable {
         hours = r.hours
         workedCount = r.workedByEngineers + r.writingReviewOnly
         engineerNames = r.engineers
-        offRows = r.criticalPath.filter { !shown.contains($0.id) }
+        let off = r.criticalPath.filter { !shown.contains($0.id) }
                 .map { "critical path: \(BeadStage.icon($0.stage)) \($0.id) \($0.title)" }
             + r.stuckIds.filter { !shown.contains($0) }.map { "stuck: \($0)" }
             + r.quiet.filter { !shown.contains($0.id) }.map { "quiet \($0.wait): \($0.id) \($0.owner)" }
             + r.waiting.filter { !shown.contains($0.id) }.map { "waiting \($0.wait): \($0.id) \($0.owner)" }
+        // One line for a flag the report gives twice: the line is the row's identity.
+        offRows = off.enumerated().filter { off.firstIndex(of: $0.element) == $0.offset }.map(\.element)
         criticalPath = r.criticalPath.map { "\($0.id) (\($0.waiting) wait, \($0.stage)) \($0.title)" }
         engineers = r.engineers.isEmpty ? "no engineers on it" : "\(r.engineers.count) on it: \(r.engineers.joined(separator: " "))"
         quiet = r.quiet.map { "\($0.id) \($0.owner): \($0.wait)" }
@@ -211,22 +213,32 @@ final class ProgressModel: ObservableObject {
 
     init(source: ProgressSource) { self.source = source }
 
+    /// firstReadSince is when the first read began, while none has answered (ReachLine).
+    @Published private(set) var firstReadSince: Date?
+
     func reload() async {
+        if !loaded && firstReadSince == nil { firstReadSince = Date() }
+        defer { firstReadSince = nil }
         do {
             cards = try await source.progress().map(ProgressCard.init)
             problem = nil
         } catch is CancellationError {
             return // not a failure, and not a read: the cards stay as they were
         } catch {
-            problem = "Progress could not be read: \(error)"
+            problem = "Progress could not be read: \(plainWords(error))"
             Log.shown(error, screen: "progress")
         }
         loaded = true
     }
 
-    /// apply reloads on a reset; progress is rerun on the Mac every five
-    /// minutes, so a pane event alone does not change it.
+    /// apply reloads on a reset, and when a dropped connection is back after a
+    /// read failed; progress is rerun on the Mac every five minutes, so a pane
+    /// event alone does not change it.
     func apply(_ e: FeedEvent) async {
-        if case .reset = e { await reload() }
+        switch e {
+        case .reset: await reload()
+        case .back: if problem != nil || !loaded { await reload() }
+        default: break
+        }
     }
 }

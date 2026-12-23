@@ -8,15 +8,16 @@ struct MainView: View {
     @StateObject var home: HomeModel
     @ObservedObject var push: PushRegistrar
     @ObservedObject var inbox: PushInbox
+    /// place is where he is: the screen of the bar, the open pane, his
+    /// half-typed messages. It outlives this view, which the lock removes.
+    @ObservedObject var place = Place()
     let forget: () -> Void
-    /// tab is the screen the list side shows, chosen in its bottom bar.
-    @State private var tab: ListTab = .pinned
-    @State private var blockersFocus: BlockerFocus?
     /// opened is false until home's first reload, before which a tap that
     /// opened the app cannot tell a running pane from a gone one.
     @State private var opened = false
     /// Read here, outside the split view: regular is the list beside the pane.
     @Environment(\.horizontalSizeClass) private var sizeClass
+    private var stacked: Bool { sizeClass == .compact }
 
     var body: some View {
         // The list draws its own header and bottom bar, so its navigation bar is
@@ -27,13 +28,13 @@ struct MainView: View {
         NavigationSplitView(columnVisibility: .constant(.all), preferredCompactColumn: Binding(
             get: { home.selection == nil ? .sidebar : .detail },
             set: { if $0 != .detail { home.selection = nil } })) {
-            HomeList(home: home, push: push, inbox: inbox, tab: $tab,
-                     blockersFocus: blockersFocus, besideThePane: sizeClass == .regular)
+            HomeList(home: home, push: push, inbox: inbox, tab: $place.tab,
+                     blockersFocus: place.focus, besideThePane: sizeClass == .regular)
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationSplitViewColumnWidth(Theme.sidebarWidth)
         } detail: {
             if let ref = home.selection {
-                PaneView(model: PaneModel(service: home.service, ref: ref), home: home, back: tab.rawValue)
+                PaneView(model: PaneModel(service: home.service, ref: ref), home: home, place: place, back: place.tab.rawValue)
                     .id(ref)
             } else {
                 ZStack {
@@ -47,10 +48,18 @@ struct MainView: View {
         .tint(Theme.red)
         .preferredColorScheme(.dark)
         .task {
+            // Back where he was, unless a push he tapped says where to go.
+            if inbox.tapped == nil, let kept = place.pane { home.open(kept) }
             await home.reload()
             home.startFeed()
             opened = true
-            if let route = inbox.tapped { await open(route) }
+            if let route = inbox.tapped {
+                await open(route)
+            } else if let kept = home.selection, home.rigsLoaded, home.problem == nil, !home.hasPane(kept) {
+                // Its half-typed message stays in place, for when the pane is back.
+                home.selection = nil
+                inbox.notice = Place.notRunning(kept)
+            }
             #if DEBUG
             if let screen = UITestHooks.screen { open(debug: screen) }
             #endif
@@ -59,7 +68,11 @@ struct MainView: View {
             if opened, let route { Task { await open(route) } }
         }
         .onChange(of: inbox.arrived) { Task { await home.reload() } }
-        .onChange(of: screen, initial: true) { _, now in inbox.onScreen = now }
+        .onChange(of: home.selection) { _, now in
+            place.opened(now)
+            if now != nil { inbox.notice = nil } // he moved on: the line about the last push has been read
+        }
+        .onChange(of: OnScreen.now(tab: place.tab, pane: home.selection, stacked: stacked), initial: true) { _, now in inbox.onScreen = now }
         .onDisappear { home.stopFeed() }
         .alert("Pair again", isPresented: .constant(home.needsPairing)) {
             Button("Pair") { forget() }
@@ -70,37 +83,13 @@ struct MainView: View {
 }
 
 extension MainView {
-    /// screen is what is on screen for the push rule: a sheet over
-    /// everything, else the open pane.
-    var screen: OnScreen {
-        if tab == .waiting { return .waitingList }
-        // An open pane is on screen from any other screen of the bar: beside
-        // the list on iPad, over it on iPhone.
-        return home.selection.map { .pane($0) } ?? .other
-    }
-
-    /// open takes the app where a tapped push says: the pane, or home with one
-    /// line when the pane is gone; Blockers at the rig for a bead; home for a
-    /// push with no data.
+    /// open takes the app where a tapped push says (Place.go).
     func open(_ route: PushRoute) async {
         inbox.tapped = nil
-        switch route {
-        case .home:
-            tab = .pinned
-            home.selection = nil
-        case .pane(let ref):
-            tab = .pinned
-            if !home.hasPane(ref) { await home.reload() }
-            if home.hasPane(ref) {
-                home.open(ref)
-            } else {
-                home.selection = nil
-                inbox.notice = "\(ref.pane) is no longer running in \(ref.rig)."
-            }
-        case let .bead(rig, bead):
-            blockersFocus = BlockerFocus(rig: rig, bead: bead)
-            tab = .waiting
-        }
+        if case .pane(let ref) = route, !home.hasPane(ref) { await home.reload() }
+        let notice = place.go(to: route, running: home.hasPane, stacked: stacked)
+        home.selection = place.pane
+        inbox.notice = notice
     }
 }
 
@@ -109,24 +98,18 @@ extension MainView {
     /// open(debug:) takes a debug launch to the screen it named.
     func open(debug screen: DebugScreen) {
         switch screen {
-        case .rigs: tab = .rigs
-        case .blockers: tab = .waiting
-        case .progress: tab = .progress
+        case .rigs: place.tab = .rigs
+        case .blockers: place.tab = .waiting
+        case .progress: place.tab = .progress
         case .lock: break // drawn by the app's root, over nothing
         case let .pane(rig, pane): home.open(PaneRef(rig: rig, pane: pane))
         case let .rigsPane(rig, pane):
-            tab = .rigs
+            place.tab = .rigs
             home.open(PaneRef(rig: rig, pane: pane))
         }
     }
 }
 #endif
-
-/// ListTab is a screen of the list side's bottom bar; its name is what the
-/// prompt header shows.
-enum ListTab: String, Equatable {
-    case pinned, rigs, waiting, progress
-}
 
 /// HomeList is the list side of the app, drawn as a terminal would: a prompt
 /// line on top, then one of two screens chosen in the bar of numbered keys at
@@ -180,19 +163,10 @@ struct HomeList: View {
         .animation(.easeOut(duration: 0.15), value: renaming?.ref)
     }
 
-    /// reachLine says the first read of the list has no answer yet and is still
-    /// trying. It takes no room until then, or once anything loaded or failed.
+    /// reachLine says the list's first read is still waiting (StillTrying).
     @ViewBuilder private var reachLine: some View {
-        if let since = home.firstReadSince {
-            TimelineView(.periodic(from: since, by: 1)) { clock in
-                if ReachLine.of(waited: clock.date.timeIntervalSince(since)) == .trying {
-                    Text("cannot reach the mac yet. still trying…")
-                        .font(Theme.mono(.footnote)).foregroundStyle(Theme.orange)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20).padding(.vertical, 12)
-                        .accessibilityIdentifier("reach-line")
-                }
-            }
+        if home.firstReadSince != nil {
+            StillTrying(since: home.firstReadSince).padding(.horizontal, 20).padding(.vertical, 12)
         }
     }
 
@@ -223,6 +197,7 @@ struct HomeList: View {
                     ], enabled: !editMode.isEditing) {
                         PaneRowView(row: row, waiting: home.waiting[row.ref])
                             .padding(.vertical, 9).padding(.horizontal, 20)
+                            .openMark(besideThePane && home.selection == row.ref)
                     }
                     .tag(row.ref)
                     .listRowInsets(EdgeInsets())
@@ -258,7 +233,20 @@ struct HomeList: View {
 
     /// rigsList is the Rigs screen (RigsAccordion). It is a screen of the bottom
     /// bar, like Panes, not a sheet over it.
-    private var rigsList: some View { RigsAccordion(home: home, besideThePane: besideThePane) }
+    private var rigsList: some View {
+        RigsAccordion(home: home, besideThePane: besideThePane)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    reachLine
+                    if let problem = home.problem {
+                        Text(problem).font(Theme.mono(.footnote)).foregroundStyle(Theme.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20).padding(.vertical, 12)
+                    }
+                }
+                .background(Theme.bg)
+            }
+    }
 
     /// header is the prompt line: where he is, and edit on Panes.
     private var header: some View {
@@ -278,6 +266,8 @@ struct HomeList: View {
         .font(Theme.mono(.subheadline))
         .buttonStyle(.plain)
         .foregroundStyle(Theme.red)
+        .lineLimit(1)
+        .dynamicTypeSize(...Theme.largestInHeader)
         .padding(.horizontal, 20).padding(.vertical, 7)
         .frame(minHeight: Theme.headerHeight)
         .background(Theme.bg)
@@ -288,7 +278,7 @@ struct HomeList: View {
 
     /// key is one screen's key in the bottom bar, red while its screen shows.
     private func key(_ screen: ListTab, _ label: String, spoken: String, count: Int = 0) -> some View {
-        Button { tab = screen; editMode = .inactive } label: {
+        Button { tab = screen; editMode = .inactive; inbox.notice = nil } label: {
             HStack(spacing: 5) {
                 Text(label)
                 if count > 0 {
@@ -298,7 +288,7 @@ struct HomeList: View {
             }
             .foregroundStyle(tab == screen ? Theme.red : Theme.soft)
             .fontWeight(tab == screen ? .semibold : .regular)
-            .fixedSize()
+            .minimumScaleFactor(0.6)
         }
         .accessibilityLabel(spoken)
         .accessibilityAddTraits(tab == screen ? .isSelected : [])
@@ -309,16 +299,18 @@ struct HomeList: View {
     private var keys: some View {
         HStack(spacing: 0) {
             key(.pinned, "1 pinned", spoken: "Pinned")
-            Spacer()
+            Spacer(minLength: 6)
             key(.rigs, "2 rigs", spoken: "Rigs")
-            Spacer()
+            Spacer(minLength: 6)
             key(.waiting, "3 waiting", spoken: "Waiting", count: home.blockerCount)
-            Spacer()
+            Spacer(minLength: 6)
             key(.progress, "4 progress", spoken: "Progress")
         }
         // Beside the pane the list is a narrow column: smaller type, so no key is cut short.
         .font(Theme.mono(besideThePane ? .caption2 : .footnote))
         .lineLimit(1)
+        // Four keys share one line of the screen: they grow with his text size only as far as they fit.
+        .dynamicTypeSize(...Theme.largestInBar)
         .buttonStyle(.plain)
         .foregroundStyle(Theme.soft)
         .padding(.horizontal, besideThePane ? 10 : 16)
@@ -383,6 +375,8 @@ struct RenamePrompt: View {
         .background(Theme.bar, in: RoundedRectangle(cornerRadius: 10))
         .overlay { RoundedRectangle(cornerRadius: 10).stroke(Theme.line, lineWidth: 1) }
         .padding(.horizontal, 14)
+        // The prompt and its keys must stay above the keyboard.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .onAppear { typing = true }
     }
 }
@@ -409,6 +403,8 @@ struct PushLineView: View {
 struct PaneRowView: View {
     let row: PaneRow
     var waiting: String?
+    /// At the accessibility text sizes the meter goes under the name, which it would squeeze out.
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -419,13 +415,10 @@ struct PaneRowView: View {
                     .foregroundStyle(row.gone ? Theme.dim : Theme.bright)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                if row.gone {
-                    Text("not running").font(Theme.mono(.caption)).foregroundStyle(Theme.dim)
-                } else if let pct = row.contextPercent {
-                    ContextBarView(percent: pct)
-                    Text("\(pct)%").font(Theme.mono(.caption)).foregroundStyle(Theme.soft)
-                        .frame(minWidth: 36, alignment: .trailing)
-                }
+                if !size.isAccessibilitySize { trailing }
+            }
+            if size.isAccessibilitySize {
+                HStack(spacing: 9) { trailing }.padding(.leading, 19)
             }
             if !row.gone {
                 (Text(row.stateLabel).foregroundColor(color)
@@ -442,6 +435,17 @@ struct PaneRowView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
+    }
+
+    /// trailing is what stands at the end of the row: its context, or that it is not running.
+    @ViewBuilder private var trailing: some View {
+        if row.gone {
+            Text("not running").font(Theme.mono(.caption)).foregroundStyle(Theme.dim).lineLimit(1)
+        } else if let pct = row.contextPercent {
+            ContextBarView(percent: pct)
+            Text("\(pct)%").font(Theme.mono(.caption)).foregroundStyle(Theme.soft).lineLimit(1)
+                .frame(minWidth: 36, alignment: .trailing)
+        }
     }
 
     /// spoken is the row read aloud, and what the UI tests find it by: the

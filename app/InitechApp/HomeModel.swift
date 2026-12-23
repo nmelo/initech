@@ -19,6 +19,8 @@ struct PaneRow: Identifiable, Equatable, Sendable {
     var screen: [String]?
     /// strip is the pane's list strip: what its agent says waits on him.
     var strip: [String] = []
+    /// draft is the text left unsent in the pane's input box, whole, when the service sends it.
+    var draft: String?
     /// gone is true when the rig is not running or no longer has this pane.
     var gone: Bool
 
@@ -75,6 +77,9 @@ final class HomeModel: ObservableObject {
     /// showsNoPinsLine says the list loaded and holds nothing; a list that
     /// failed to load says nothing about what is pinned.
     var showsNoPinsLine: Bool { pinsLoaded && pins.isEmpty }
+    /// rigsLoaded says some status read has answered: until then nothing can be
+    /// said about which rigs run.
+    @Published private(set) var rigsLoaded = false
     private var pinsLoaded = false
     /// firstReadSince is when the list's first read began, while it has no
     /// answer yet: the list says it is still trying once that has gone on (ReachLine).
@@ -116,6 +121,9 @@ final class HomeModel: ObservableObject {
         }
     }
 
+    /// unread says the service could not read this rig at its last try.
+    func unread(_ rig: String) -> Bool { rigs.first { $0.rig == rig }?.unread ?? false }
+
     /// open shows a pane, pinned or not.
     func open(_ ref: PaneRef) { selection = ref }
 
@@ -142,7 +150,7 @@ final class HomeModel: ObservableObject {
 
     private func row(_ ref: PaneRef, name: String, _ a: AgentStatus) -> PaneRow {
         PaneRow(ref: ref, name: name, state: a.state, banner: a.banner, contextPercent: a.contextPercent,
-                bead: a.beads?.first, screen: a.screen, strip: a.strip ?? [], gone: false)
+                bead: a.beads?.first, screen: a.screen, strip: a.strip ?? [], draft: a.draft, gone: false)
     }
 
     // MARK: loading
@@ -150,12 +158,14 @@ final class HomeModel: ObservableObject {
     /// reload reads the pins, the status of every running rig and what waits.
     func reload() async {
         if !pinsLoaded && firstReadSince == nil { firstReadSince = Date() }
+        statusReads += 1
+        defer { endStatusRead() }
         do {
             async let p = service.pins()
             async let s = service.status()
             let (pins, status) = try await (p, s)
             self.pins = pins
-            self.rigs = status.rigs
+            take(status)
             pinsLoaded = true
             problem = nil
         } catch {
@@ -164,6 +174,11 @@ final class HomeModel: ObservableObject {
         firstReadSince = nil
         await refreshWaiting()
     }
+
+    /// waitingModel and progressModel are the two screens' lists. They live as
+    /// long as home does, so a screen opened again shows what it had while it reads.
+    lazy var waitingModel = BlockersModel(source: blockersSource)
+    lazy var progressModel = ProgressModel(source: progressSource)
 
     /// refreshWaiting takes what waits from the blockers list. A read that
     /// fails says nothing about an item leaving, so the rows stay as they are;
@@ -179,12 +194,20 @@ final class HomeModel: ObservableObject {
     }
 
     /// startFeed applies feed events until stop; a reset reloads everything.
+    /// What an event says shows at once; what it asks to be read is read beside
+    /// the feed, so a slow read never holds back the events behind it.
     func startFeed() {
         guard feedTask == nil else { return }
         let stream = service.feed()
         feedTask = Task { [weak self] in
-            for await e in stream { await self?.apply(e) }
+            for await e in stream { self?.hear(e) }
         }
+    }
+
+    private func hear(_ e: FeedEvent) {
+        for l in listeners.values { Task { await l.apply(e) } }
+        let next = fold(e)
+        if next != .nothing { Task { await read(next) } }
     }
 
     func stopFeed() {
@@ -192,85 +215,137 @@ final class HomeModel: ObservableObject {
         feedTask = nil
     }
 
-    /// apply folds one feed event into the model.
+    /// apply folds one feed event into the model and waits for what it asks to be read.
     func apply(_ e: FeedEvent) async {
         for l in listeners.values { await l.apply(e) }
+        await read(fold(e))
+    }
+
+    /// Next is what an event asks to be read again.
+    private enum Next { case nothing, status, waiting, everything }
+
+    /// fold shows what an event says and returns what it asks to be read.
+    private func fold(_ e: FeedEvent) -> Next {
         switch e {
         case let .paneState(rig, pane, _, to, banner):
-            guard let ri = rigs.firstIndex(where: { $0.rig == rig }),
-                  let ai = rigs[ri].agents.firstIndex(where: { $0.role == pane }) else {
-                // A pane or rig the list has not seen yet: read status again.
-                await refreshStatus()
-                return
-            }
-            rigs[ri].agents[ai].state = to
-            rigs[ri].agents[ai].banner = banner
-            if !(rigs[ri].agents[ai].atDialog) { rigs[ri].agents[ai].screen = nil }
-            // The screen lines come with status, not with the event.
-            if rigs[ri].agents[ai].atDialog { await refreshStatus() }
+            if statusReads > 0 { heard.append((rig, pane, to, banner)) }
+            // A pane or rig the list has not seen yet is in status; so are the
+            // screen lines of a pane at a dialog, which the event does not carry.
+            guard let agent = show(rig, pane, to, banner) else { return .status }
+            return agent.atDialog ? .status : .nothing
         case let .waitingItem(rig, pane, text):
             waiting[PaneRef(rig: rig, pane: pane)] = text
+            return .nothing
         case .stuck:
-            await refreshStatus()
+            return .status
         case .blockers:
-            await refreshWaiting()
+            return .waiting
         case .transcript:
-            break // the open pane's own model takes these
+            return .nothing // the open pane's own model takes these
         case .reset:
-            await reload()
+            return .everything
+        case .back:
+            return problem != nil || !pinsLoaded ? .everything : .nothing
         }
     }
 
+    /// read reads what an event asked for; asks that come while a read runs
+    /// become one more read after it.
+    private func read(_ next: Next) async {
+        switch next {
+        case .nothing: break
+        case .status: await statusAsks.run { [self] in await refreshStatus() }
+        case .waiting: await waitingAsks.run { [self] in await refreshWaiting() }
+        case .everything: await reloadAsks.run { [self] in await reload() }
+        }
+    }
+    private let statusAsks = Coalesced(), waitingAsks = Coalesced(), reloadAsks = Coalesced()
+
+    /// statusReads is how many status reads are out; heard is the pane states
+    /// the feed told meanwhile. They are newer than the answer on its way, so
+    /// they are shown again over it.
+    private var statusReads = 0
+    private var heard: [(rig: String, pane: String, state: String?, banner: String?)] = []
+
+    private func endStatusRead() {
+        statusReads -= 1
+        if statusReads == 0 { heard = [] }
+    }
+
     private func refreshStatus() async {
-        do { rigs = try await service.status().rigs } catch { note(error) }
+        statusReads += 1
+        defer { endStatusRead() }
+        do { take(try await service.status()) } catch { note(error) }
+    }
+
+    private func take(_ status: StatusReply) {
+        rigs = status.keeping(rigs)
+        rigsLoaded = true
+        for h in heard { _ = show(h.rig, h.pane, h.state, h.banner) }
+    }
+
+    /// show puts a state on its pane's row; nil when no such pane is listed.
+    @discardableResult
+    private func show(_ rig: String, _ pane: String, _ state: String?, _ banner: String?) -> AgentStatus? {
+        guard let ri = rigs.firstIndex(where: { $0.rig == rig }),
+              let ai = rigs[ri].agents.firstIndex(where: { $0.role == pane }) else { return nil }
+        rigs[ri].agents[ai].state = state
+        rigs[ri].agents[ai].banner = banner
+        if !rigs[ri].agents[ai].atDialog { rigs[ri].agents[ai].screen = nil; rigs[ri].agents[ai].draft = nil }
+        return rigs[ri].agents[ai]
     }
 
     // MARK: editing the pinned list (stored on the Mac)
 
-    func pin(_ ref: PaneRef) async {
-        guard !pins.contains(where: { $0.rig == ref.rig && $0.pane == ref.pane }) else { return }
-        var next = pins.sorted { $0.order < $1.order }
-        next.append(Pin(rig: ref.rig, pane: ref.pane, name: ref.pane, order: 0))
-        await save(next)
-    }
+    func pin(_ ref: PaneRef) async { await edit(.pin(rig: ref.rig, pane: ref.pane)) }
 
-    func unpin(_ ref: PaneRef) async {
-        await save(pins.sorted { $0.order < $1.order }.filter { !($0.rig == ref.rig && $0.pane == ref.pane) })
-    }
+    func unpin(_ ref: PaneRef) async { await edit(.unpin(rig: ref.rig, pane: ref.pane)) }
 
     func rename(_ ref: PaneRef, to name: String) async {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        await save(pins.sorted { $0.order < $1.order }.map {
-            var p = $0
-            if p.rig == ref.rig && p.pane == ref.pane { p.name = trimmed }
-            return p
-        })
+        await edit(.rename(rig: ref.rig, pane: ref.pane, name: trimmed))
     }
 
-    /// move reorders like List's onMove, over the rows as shown.
+    /// move reorders like List's onMove, over the rows as shown. The new order
+    /// shows at once, where he let go of the row, and goes back if it is not stored.
     func move(from: IndexSet, to: Int) async {
+        let before = pins
         var next = pins.sorted { $0.order < $1.order }
         next.move(fromOffsets: from, toOffset: to)
-        await save(next)
+        let order = PinEdit.order(next)
+        pins = order.applied(to: pins)
+        if await !edit(order) { pins = before }
     }
 
-    /// save renumbers the order and replaces the list on the Mac. The screen
-    /// changes only once the Mac has it, so what he sees is what is stored.
-    private func save(_ ordered: [Pin]) async {
-        let next = ordered.enumerated().map { i, p in
-            var p = p
-            p.order = i
-            return p
+    /// edit changes the list the Mac holds: it is read, changed and stored, one
+    /// edit after another. The whole list is what is stored, so an edit of the
+    /// list this device last read would erase a pin made since on another one,
+    /// and an edit of a list never read would erase them all. Two devices that
+    /// store in the same moment can still pass each other: only the service
+    /// could refuse the second. The screen changes once the Mac has it, so what
+    /// he sees is what is stored. False when it was not stored.
+    @discardableResult
+    private func edit(_ change: PinEdit) async -> Bool {
+        let earlier = lastEdit
+        let this = Task { [self] in
+            _ = await earlier?.value
+            do {
+                let next = change.applied(to: try await service.pins())
+                try await service.savePins(next)
+                pins = next
+                pinsLoaded = true
+                problem = nil
+                return true
+            } catch {
+                note(error)
+                return false
+            }
         }
-        do {
-            try await service.savePins(next)
-            pins = next
-            problem = nil
-        } catch {
-            note(error)
-        }
+        lastEdit = this
+        return await this.value
     }
+    private var lastEdit: Task<Bool, Never>?
 
     /// note shows a failure, and logs it; a cancel (the task that asked was
     /// cancelled) is not one and shows nothing.
@@ -280,12 +355,12 @@ final class HomeModel: ObservableObject {
         switch error as? ServiceError {
         case .unauthorized?:
             needsPairing = true
-            problem = "The Mac refused this phone's token. Pair again."
+            problem = "The Mac refused this device's token. Pair again."
         case .certificateRefused?:
             needsPairing = true
-            problem = "The Mac's certificate is not the one this phone paired with. Pair again."
+            problem = "The Mac's certificate is not the one this device paired with. Pair again."
         default:
-            problem = "The Mac did not answer: \(error)"
+            problem = macLine(error)
         }
     }
 }

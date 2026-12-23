@@ -38,10 +38,25 @@ enum Theme {
     /// must end level.
     static let barHeight: CGFloat = 52
 
+    /// largestInHeader and largestInBar are how far a header's line and the
+    /// bottom bar grow with his text size: past them the words would not fit
+    /// beside each other. What he reads grows as far as he set it.
+    static let largestInHeader = DynamicTypeSize.xxxLarge
+    static let largestInBar = DynamicTypeSize.xLarge
+
     /// mono is the app's typeface at a text style, so it follows the text size
     /// he set on the device.
     static func mono(_ style: Font.TextStyle, _ weight: Font.Weight = .regular) -> Font {
         .system(style, design: .monospaced).weight(weight)
+    }
+}
+
+extension View {
+    /// openMark shows that a row's pane is the one open beside the list.
+    func openMark(_ open: Bool) -> some View {
+        frame(maxWidth: .infinity, alignment: .leading)
+            .background(open ? Theme.bar : Theme.bg)
+            .overlay(alignment: .leading) { if open { Rectangle().fill(Theme.red).frame(width: 3) } }
     }
 }
 

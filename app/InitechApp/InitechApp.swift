@@ -45,8 +45,23 @@ struct RootView: View {
     @ObservedObject var lock: AppLock
     @ObservedObject var push: PushRegistrar
     @ObservedObject var inbox: PushInbox
+    /// place is where he is in the app, held here because the lock removes
+    /// MainView every time he leaves. In memory only, wiped with the pairing.
+    @StateObject private var place = Place()
 
     var body: some View {
+        Group { shown }
+            .onChange(of: lock.screen, initial: true) { _, now in
+                switch now {
+                case .pairing: place.wipe()
+                case .locked: break
+                case .unlocked(let pairing): place.belong(to: pairing)
+                }
+            }
+    }
+
+    /// shown is the one screen: while locked, nothing of the app but the lock.
+    @ViewBuilder private var shown: some View {
         switch lock.screen {
         case .pairing:
             PairingView { code in try lock.pair(with: code) }
@@ -57,7 +72,8 @@ struct RootView: View {
             LockView {} // -initech-debug-screen lock: the lock screen to look at; nothing is locked
         #endif
         case .unlocked(let pairing):
-            MainView(home: HomeModel(service: HTTPService(pairing: pairing)), push: push, inbox: inbox) {
+            MainView(home: HomeModel(service: HTTPService(pairing: pairing)), push: push, inbox: inbox, place: place) {
+                place.wipe()
                 Task {
                     await push.unpair()
                     try? lock.forget()
@@ -84,6 +100,7 @@ struct LockView: View {
                     Text(" ❯ locked").font(Theme.mono(.title2)).foregroundStyle(Theme.text)
                     Rectangle().fill(Theme.red).frame(width: 12, height: 24).padding(.leading, 8)
                 }
+                .lineLimit(1).minimumScaleFactor(0.5)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("initech is locked")
                 Text("unlock to see your panes.").font(Theme.mono(.footnote)).foregroundStyle(Theme.dim)
@@ -97,6 +114,7 @@ struct LockView: View {
                 .accessibilityLabel("Unlock")
                 .padding(.top, 14)
             }
+            .padding(.horizontal, 24)
         }
         .preferredColorScheme(.dark)
     }
