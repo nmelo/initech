@@ -44,10 +44,28 @@ func (b *boxText) claudeHolds(p *Pane, f agentFrame) bool {
 	}
 	// A label does not say whose text it stands for: it is ours only in a box
 	// that was read empty before the paste.
-	if collapsedPaste.MatchString(f.draft) && !b.before.free() {
+	if collapsedPaste.MatchString(f.draft) && !b.before.free() && !b.ownLabel(f.draft) {
 		return false
 	}
 	return b.claude.provesSubmit(p, f.screen, false) || b.enters > 0 && stuckBodyProven(p, b.claude)
+}
+
+// ownLabel is the one other way for a label to be ours: we typed before Claude had
+// drawn its box, no person ever pressed a key in this pane, and the label came into
+// a box that had been read empty since. One that stands in the first box we read
+// can be an older draft that a resumed Claude brought back, with the same count
+// when it is a note of our own. A label without a number tells nothing.
+func (b *boxText) ownLabel(draft string) bool {
+	m := collapsedPaste.FindStringSubmatch(draft)
+	return m != nil && m[1] != "" && b.undrawn && b.emptied && b.keys == 0
+}
+
+// noBoxOn reports a screen that was read and shows neither a box, nor a part of
+// one, nor a dialog.
+func noBoxOn(rows []string) bool {
+	_, _, prompt := composerTailFromRows(rows)
+	_, scrolled := scrolledBoxFirstRow(rows)
+	return len(rows) > 0 && !prompt && !scrolled && !screenShowsModal(rows)
 }
 
 // holdsByHand is holdsExactly for an Enter that somebody asks for. On Claude a
@@ -150,6 +168,9 @@ func (p *Pane) newClaudeBoxText(ps *pendingSubmit) *boxText {
 	}
 	if rows := ps.screenBefore; rows != nil {
 		b.turnBefore = bodyShownAbove(rows, ps)
+		p.mu.Lock()
+		b.undrawn = noBoxOn(rows) && time.Since(p.startedAt) < startupGateWindow
+		p.mu.Unlock()
 		shape, _ := submitFrameRows(rows)
 		b.before.box = shape == wholeBox
 		if cols, _ := p.emuSize(); submitHasDraft(rows, cols) {
@@ -278,7 +299,7 @@ func (p *Pane) moveBoxText(to *Pane) {
 	// It has to be seen again there before an Enter, and a box that stays
 	// without it for ten seconds ends it (tendBoxTextLocked).
 	b.known, b.seen, b.moved, b.gone = b.seen || b.known, false, true, time.Time{}
-	b.keys, b.oursReads, b.emptyReads, b.blind = 0, 0, 0, false
+	b.keys, b.oursReads, b.emptyReads, b.blind, b.emptied = 0, 0, 0, false, false
 	b.waitSince, b.boxAt = time.Now(), time.Now()
 	b.claude.keysBeforePaste.Store(0)
 	to.setBoxText(b)

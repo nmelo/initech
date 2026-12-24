@@ -66,6 +66,9 @@ type boxText struct {
 	moved  bool           // Claude: carried to a new pane, and not seen there yet
 	known  bool           // what seen was before the move
 	gone   time.Time      // moved: since when the new pane's box shows no part of it
+	// undrawn: typed into a Claude that had drawn no box yet. emptied: its box was
+	// read empty twice in a row since. Together they let a label be ours (ownLabel).
+	undrawn, emptied bool
 }
 
 // codexFoldedDraft is the label Codex 0.177.3 shows for a paste above 1,000
@@ -432,6 +435,7 @@ func (p *Pane) tendBoxTextLocked() {
 			return
 		}
 		b.count(&b.emptyReads, now)
+		b.emptied = b.emptied || b.emptyReads >= 2 && f.draft == ""
 		if b.emptyReads < 2 || !b.seen && !b.left {
 			break // never seen: it may still be drawn, for the whole wait
 		}
