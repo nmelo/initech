@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // In the mode in which agy asks before it acts, its footer names no mode. A
@@ -45,6 +47,18 @@ func TestAgyAsking_TheFooterNamesNoMode(t *testing.T) {
 			rows[len(rows)-1] = last
 			if f := agyReader.read(rows); f.box {
 				t.Errorf("%s: %q is taken for a footer", name, last)
+			}
+		}
+		// Nor do other words that end where the box ends.
+		for _, last := range []string{"1. Allow · 2. Deny · esc", "Gemini Carb…", "y/n", "Press a key", "enter to choose"} {
+			rows := rowsOf(strings.TrimRight(shot, "\n"))
+			rule := strings.TrimRight(rows[len(rows)-2], " ")
+			if !agyRule(rule) {
+				t.Fatalf("%s: no rule above the footer: %q", name, rule)
+			}
+			rows[len(rows)-1] = fmt.Sprintf("%*s", utf8.RuneCountInString(rule), last)
+			if f := agyReader.read(rows); f.box {
+				t.Errorf("%s: %q at the right edge is taken for a footer", name, last)
 			}
 		}
 	}

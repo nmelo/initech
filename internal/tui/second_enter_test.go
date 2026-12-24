@@ -38,22 +38,31 @@ func TestSecondEnter_NoneBehindACommandNobodyRead(t *testing.T) {
 }
 
 // Once the agent has drawn, a command that still stands in the box gets its
-// second Enter as before.
+// second Enter from the send itself, also when it draws only after a second.
 func TestSecondEnter_ACommandInAnAgentThatDraws(t *testing.T) {
-	eachSeat(t, []string{"codex", "claude"}, func(t *testing.T, s *boxSeat) {
-		s.set(func() { s.ignores = 1 })
-		go func() {
-			for range 40 {
-				time.Sleep(300 * time.Millisecond)
-				s.draw()
-			}
-		}()
-		s.send("/model")
-		s.ticks(20 * time.Second)
-		if s.got("/model") != 1 || s.f.enters.Load() != 2 {
-			t.Fatalf("in %d times with %d Enters", s.got("/model"), s.f.enters.Load())
-		}
-	})
+	for _, first := range []time.Duration{300 * time.Millisecond, 1500 * time.Millisecond} {
+		t.Run(first.String(), func(t *testing.T) {
+			eachSeat(t, []string{"codex", "claude"}, func(t *testing.T, s *boxSeat) {
+				s.set(func() { s.ignores = 1 })
+				time.Sleep(time.Second) // what drew before is before the Enter
+				go func() {
+					time.Sleep(first)
+					for range 20 {
+						s.draw()
+						time.Sleep(300 * time.Millisecond)
+					}
+				}()
+				s.send("/model")
+				if n := s.f.enters.Load(); n != 2 {
+					t.Fatalf("%d Enters by the end of the send, want 2", n)
+				}
+				s.ticks(20 * time.Second)
+				if s.got("/model") != 1 || s.f.enters.Load() != 2 {
+					t.Fatalf("in %d times with %d Enters", s.got("/model"), s.f.enters.Load())
+				}
+			})
+		})
+	}
 }
 
 // Claude's second Enter goes out only on the screen that was read: not behind a
