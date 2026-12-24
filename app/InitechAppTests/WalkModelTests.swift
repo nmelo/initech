@@ -10,7 +10,9 @@ final class StubMac: Service, BlockersSource, ProgressSource, @unchecked Sendabl
     var pages: [Conversation] = [] // newest first
     var waitingNow: [RigBlockers] = []
     var down: Error?
-    private(set) var statusReads = 0, blockerReads = 0
+    private(set) var statusReads = 0, blockerReads = 0, pageReads = 0
+    /// onItsWay runs after a page is read on the Mac and before it reaches the app.
+    var onItsWay: (() async throws -> Void)?
     /// holdStatus keeps every status read waiting until let(go:) is called.
     var holdStatus = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -31,7 +33,10 @@ final class StubMac: Service, BlockersSource, ProgressSource, @unchecked Sendabl
     func savePins(_ pins: [Pin]) async throws { try up(); held = pins }
     func conversation(rig: String, pane: String, before: Int64?, limit: Int) async throws -> Conversation {
         try up()
-        return before == nil ? pages[0] : pages[pages.firstIndex { $0.before == before }! + 1]
+        let page = before == nil ? pages[0] : pages[pages.firstIndex { $0.before == before }! + 1]
+        pageReads += 1
+        try await onItsWay?()
+        return page
     }
     /// answer is what a send gets; sentTexts is every text that reached the Mac.
     var answer: () async throws -> SendResult = { SendResult(verdict: "delivered", words: "") }

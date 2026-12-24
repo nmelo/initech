@@ -65,4 +65,31 @@ final class FollowStateTests: XCTestCase {
         XCTAssertEqual(f.arrived(after, previous: "m10", wasAtBottom: false, own: false), .mark)
         XCTAssertEqual(f.markerText(after), "new below")
     }
+
+    /// He reads further up; the last entry he saw is taken back and another
+    /// written: that one is new, whether both land in one update or in two.
+    func testTheLastEntryHeSaw_TakenBack_TheNextOneIsStillCounted() {
+        for steps in [[["m1", "m2", "next"]], [["m1", "m2"], ["m1", "m2", "next"]]] {
+            var f = FollowState()
+            f.sawBottom("reply")
+            f.leftBottom()
+            var held = ["m1", "m2", "taken", "reply"]
+            for now in steps {
+                f.left(held, to: now)
+                _ = f.arrived(now, previous: held.last, wasAtBottom: false, own: false)
+                held = now
+            }
+            XCTAssertEqual(f.markerText(held), "new below", "\(steps.count) updates")
+        }
+    }
+
+    /// His sent copy gives way to its entry: his own message is not new to him.
+    func testHisSentCopy_ReplacedByItsEntry_IsNotCounted() {
+        var f = FollowState()
+        f.sawBottom("local-1")
+        f.leftBottom()
+        f.left(["m1", "local-1"], to: ["m1", "m2"])
+        _ = f.arrived(["m1", "m2"], previous: "local-1", wasAtBottom: false, own: false)
+        XCTAssertNil(f.markerText(["m1", "m2"]))
+    }
 }

@@ -183,6 +183,9 @@ public enum FeedEvent: Equatable, Sendable {
     case waitingItem(rig: String, pane: String, text: String)
     case stuck(rig: String, pane: String, reason: String)
     case transcript(rig: String, pane: String, message: Message)
+    /// takenBack says these entries are no longer in the pane's conversation:
+    /// he took a message back on the Mac, and with it went all that followed on it.
+    case takenBack(rig: String, pane: String, ids: [String])
     /// blockers says the service's blockers list changed: read it again.
     case blockers
     /// reset says events were missed beyond the replay window: reload everything.

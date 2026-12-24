@@ -364,6 +364,7 @@ extension FeedEvent {
         struct Waiting: Decodable { var rig, pane, text: String }
         struct Stuck: Decodable { var rig, pane, reason: String }
         struct Transcript: Decodable { var rig, pane: String; var message: Message }
+        struct TakenBack: Decodable { var rig, pane: String; var ids: [String] }
         switch type {
         case "pane_state":
             guard let e = try? d.decode(PaneState.self, from: bytes) else { return nil }
@@ -377,6 +378,9 @@ extension FeedEvent {
         case "transcript":
             guard let e = try? d.decode(Transcript.self, from: bytes) else { return nil }
             return .transcript(rig: e.rig, pane: e.pane, message: e.message)
+        case "taken_back":
+            guard let e = try? d.decode(TakenBack.self, from: bytes) else { return nil }
+            return .takenBack(rig: e.rig, pane: e.pane, ids: e.ids)
         case "blockers":
             return .blockers
         case "reset":

@@ -39,6 +39,17 @@ final class Outbox {
         changed[ref]?()
     }
 
+    /// left is told of entries that go from the conversation. A text that counts
+    /// from one of them counts from the nearest before it that is left: else an
+    /// older entry with the same words would stand for it.
+    func left(_ gone: Set<String>, of held: [String], in ref: PaneRef) {
+        let still = Set(held.filter { !$0.hasPrefix("local-") }).subtracting(gone)
+        for i in (texts[ref] ?? []).indices {
+            guard let after = texts[ref]?[i].after, gone.contains(after) else { continue }
+            texts[ref]?[i].after = FollowState.nearest(before: after, in: held, left: still)
+        }
+    }
+
     /// locked keeps only what is still his own unsent text. What is not known is
     /// judged again from a fresh read of the conversation; a send still on its
     /// way ends with its own answer and stays as it is.

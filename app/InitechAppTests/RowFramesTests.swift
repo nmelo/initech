@@ -27,6 +27,21 @@ final class RowFramesTests: XCTestCase {
         } }
     }
 
+    /// Something above what he reads goes (or comes): he is put back where he
+    /// stood. What changes below him moves nothing, so nothing is done.
+    func testWhatChangesAboveHim_PutsHimBack_WhatChangesBelowDoesNot() {
+        let before = ["a", "taken", "reply", "here", "z"], here = Reading(id: "here", y: -40)
+        for (now, put) in [(["a", "here", "z"], true), (["b", "a", "taken", "reply", "here", "z"], true),
+                           (["a", "taken", "reply", "here"], false), (["a", "taken", "reply", "here", "z", "new"], false),
+                           (["a", "z"], false)] {
+            let frames = RowFrames()
+            XCTAssertNil(frames.rearranged(from: before, to: now), "nothing was to be held")
+            frames.stays = here
+            XCTAssertEqual(frames.rearranged(from: before, to: now), put ? here : nil, "\(now)")
+            XCTAssertNil(frames.stays, "held once")
+        }
+    }
+
     func testAWidthIsHeldOnce_AndNeverForTheSameWidth() {
         let frames = RowFrames(), here = Reading(id: "m", y: 10)
         XCTAssertFalse(frames.takes(width: 600, holds: true, reading: here), "the first width is no change")
