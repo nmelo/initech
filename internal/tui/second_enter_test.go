@@ -46,6 +46,9 @@ func TestSecondEnter_ACommandInAnAgentThatDraws(t *testing.T) {
 				s.set(func() { s.ignores = 1 })
 				time.Sleep(time.Second) // what drew before is before the Enter
 				go func() {
+					for s.f.enters.Load() == 0 {
+						time.Sleep(10 * time.Millisecond)
+					}
 					time.Sleep(first)
 					for range 20 {
 						s.draw()
