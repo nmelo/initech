@@ -57,6 +57,8 @@ type sendOrigin struct {
 	// itself (initech send), so a refusal before typing is said once, by the
 	// verdict, not also by a line (ini-w6kr).
 	Waiting bool
+	// Unread: the wait for a readable input box is over, so the message is held.
+	Unread bool
 	// Msg: the message itself, once it is made. A re-send from a queue brings
 	// its own, so it keeps its receipt (ini-yjcy).
 	Msg *Message

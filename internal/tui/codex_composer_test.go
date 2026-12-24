@@ -99,7 +99,7 @@ func TestCodexComposerBoundary(t *testing.T) {
 
 func TestCodexUnreadableSend(t *testing.T) {
 	sendBubble(t, func(t *testing.T) {
-		const msg = "do not queue"
+		const msg = "wait for the box"
 		idle := agentCapture(t, "local-codex-0170-w40-idle")
 		app, p, child, _ := narrowRig(t, "codex", idle, 40)
 		p.startedAt = time.Now()
@@ -132,20 +132,18 @@ func TestCodexUnreadableSend(t *testing.T) {
 		clock.Advance(2*time.Second - time.Nanosecond)
 		synctest.Wait()
 		if len(replies) != 0 {
-			t.Fatal("refused before two seconds")
+			t.Fatal("answered before two seconds")
 		}
 		clock.Advance(time.Nanosecond)
 		// Both polls share the emulator lock. Receive the two verdicts,
 		// allowing a contending read to finish on the bubble clock.
 		for range 2 {
 			v := <-replies
-			if v.OK || v.Delivery != DeliveryNotDelivered || v.Error != "not delivered to "+p.name+": Codex composer unreadable for 2s" {
+			if v.Delivery != DeliveryHeld || !strings.Contains(fmt.Sprint(v), "its input box cannot be read just now") {
 				t.Fatalf("%+v", v)
 			}
 		}
-		child.paint(idle)
-		p.drainAgentQueue()
-		if w, _, _ := child.stream(); w != "" || p.QueueLen() != 0 {
+		if w, _, _ := child.stream(); w != "" || p.QueueLen() != 2 {
 			t.Fatalf("PTY %q, queue %d", w, p.QueueLen())
 		}
 	})

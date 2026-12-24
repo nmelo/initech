@@ -28,6 +28,7 @@ type boxSeat struct {
 	extra   string        // stands in the box behind the paste
 	ignores int           // Enters the agent ignores, from the first
 	working bool          // a turn runs
+	head    string        // Codex: the row above the box in place of its timer
 	silent  bool          // draws nothing of its own, like an idle Grok
 	frozen  bool          // takes bytes and acts on none until it wakes
 	pending int           // Enters a frozen agent has taken
@@ -191,6 +192,9 @@ func (s *boxSeat) render() string {
 		}
 		if s.working {
 			rows = append(rows, "• Working (3s • esc to interrupt)")
+		}
+		if s.head != "" {
+			rows = append(rows, s.head)
 		}
 		rows = append(rows, s.over...)
 		return strings.Join(append(rows, "", "› "+indent(box), "", "  main · 3% used", "  ? for shortcuts"), "\n")

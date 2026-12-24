@@ -486,6 +486,7 @@ type Pane struct {
 	// held mail as of its last write (ini-kbpo). nil: no held file.
 	heldDurable func() bool
 	sendAfter   bool // Only read or written under sendMu.
+	sendUnread  bool // sendOrigin.Unread of the send being typed; under sendMu.
 	byHand      bool // The send being typed is a person's paste. Guarded by sendMu.
 	// sending is the message the send path is typing: a hold inside the send
 	// points at it, and so keeps its sender and receipt. Under mu.
@@ -1452,8 +1453,8 @@ func (p *Pane) deliverCleanLocked(text string, enter, hold bool, o sendOrigin) S
 	if !hold {
 		p.operatorKeys.Add(1) // A viewer paste can now change the composer.
 	}
-	p.sendAfter, p.byHand = o.After, !hold
-	defer func() { p.sendAfter, p.byHand = false, false }()
+	p.sendAfter, p.sendUnread, p.byHand = o.After, o.Unread, !hold
+	defer func() { p.sendAfter, p.sendUnread, p.byHand = false, false, false }()
 	defer p.setSending(o.message(text, enter))() // a hold inside the send points at it (ini-8rkg, ini-yjcy)
 	p.setSendWaited(o.Waiting)
 	defer p.setSendWaited(false)

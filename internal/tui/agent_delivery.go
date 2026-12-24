@@ -26,7 +26,7 @@ func (p *Pane) agentFrameFrom(rows []string) agentFrame {
 		if (f.dialogName == codexApproval || f.dialogName == codexHooksReview) && p.codexBoxPainted() {
 			f = readCodexLiveBox(rows) // the menu's key row is part of a text in the box
 		}
-		if f.box {
+		if f.box || f.codexCut {
 			p.codexBoxSeen.Store(true)
 		}
 		f = p.overCodexQuestion(f)
@@ -34,12 +34,26 @@ func (p *Pane) agentFrameFrom(rows []string) agentFrame {
 	return f
 }
 
+// codexStillAfter is how long a Codex sends nothing before a row that could be a
+// cut timer no longer counts as work. MEASURED on 0.177.3 at 24, 30 and 40
+// columns: a working Codex draws every 1.1 seconds at the latest, one at rest not
+// at all. Silence proves no free box: nothing is typed on it.
+const codexStillAfter = 10 * time.Second
+
+// stillFor reports that the pane has sent nothing for d. False for one that has
+// sent nothing at all yet.
+func (p *Pane) stillFor(d time.Duration) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.lastOutputTime.IsZero() && time.Since(p.lastOutputTime) >= d
+}
+
 func (p *Pane) readAgentFrame() agentFrame {
 	writes := p.writes.Load() // before the read: a later write makes it stale
 	rows, _ := tryMessageRows(p)
 	frame := p.agentFrameFrom(rows)
 	frame.writes = writes
-	frame.dialog = frame.dialog || !frame.box && screenShowsModal(rows)
+	frame.dialog = frame.asks(rows)
 	return frame
 }
 
@@ -51,8 +65,13 @@ func (p *Pane) asksOnScreen(rows []string) bool {
 	if p.agentReader() == noAgentReader {
 		return screenShowsModal(rows)
 	}
-	f := p.agentFrameFrom(rows)
-	return f.dialog || !f.box && screenShowsModal(rows)
+	return p.agentFrameFrom(rows).asks(rows)
+}
+
+// asks reports a question open on rows, which f was read from. A Codex whose
+// timer a narrow pane cuts has its box: what it quotes above is no question.
+func (f agentFrame) asks(rows []string) bool {
+	return f.dialog || !f.box && !f.codexCut && screenShowsModal(rows)
 }
 
 // A send with a waiting caller can observe a repaint without accepting
@@ -64,7 +83,8 @@ func (p *Pane) waitForCodexComposer(text string, enter bool, o sendOrigin) SendV
 	for {
 		left := deadline.Sub(clock.Now())
 		if left <= 0 {
-			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: fmt.Sprintf("%s for %s", codexUnreadable, codexReadBound)}
+			o.Unread = true // held: it goes in once the box can be read
+			return p.deliverClean(text, enter, true, o)
 		}
 		select {
 		case <-p.closingC():
@@ -122,16 +142,17 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 	latched := p.dialogLatched()
 	if waited && !p.sendAfter && p.agentReader() == codexReader && !f.box && !f.dialog && !latched && !p.inputWedged() {
 		if p.codexBoxSeen.Load() {
-			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: codexUnreadable}
-		}
-		if !started.IsZero() && time.Since(started) >= startupGateWindow {
+			if !p.sendUnread {
+				return SendVerdict{Outcome: DeliveryNotDelivered, Reason: codexUnreadable} // to waitForCodexComposer
+			}
+		} else if !started.IsZero() && time.Since(started) >= startupGateWindow {
 			return SendVerdict{Outcome: DeliveryNotDelivered, Reason: codexStartupExpired}
 		}
 	}
 	// An empty composer during a Grok turn cannot distinguish a queued
 	// message from a submission. Hold ordinary sends until idle too.
 	workingSend := f.busy && !p.sendAfter && p.agentReader() != grokReader
-	if workingSend && p.boxText == nil && !f.dialog && !latched && (!f.box || f.draft != "") {
+	if workingSend && p.boxText == nil && !f.dialog && !latched && f.box && f.draft != "" {
 		return SendVerdict{Outcome: DeliveryNotDelivered, Reason: "cannot read an empty composer in the running task; use --after to hold the message"}
 	}
 	unsent, behind := p.boxText, p.mailBehindBox()
@@ -145,6 +166,8 @@ func (p *Pane) agentSendLocked(text string, enter bool) SendVerdict {
 			reason = "its box still holds an unsent message from " + senderName(unsent.msg.From)
 		case p.inputWedged():
 			reason = StuckInputDeferral
+		case !f.box && p.codexBoxSeen.Load():
+			reason = "its input box cannot be read just now"
 		case f.busy:
 			reason = "queued behind a running task"
 		case backlog:

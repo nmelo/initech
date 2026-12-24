@@ -219,7 +219,9 @@ func (p *Pane) noteBoxWait(rows []string, now time.Time) {
 	waiting := false
 	if r != noAgentReader && p.IsAlive() && !p.IsSuspended() && !p.InDND() && !p.dialogLatched() && !p.inputWedged() && !p.asksOnScreen(rows) {
 		f := p.agentFrameFrom(rows)
-		waiting = !f.free() && !f.busy
+		// Mail waits for the end of a turn whose timer is cut. The same row at
+		// rest is the end of an answer: then its sender hears after the bound.
+		waiting = !f.free() && !f.busy && !(f.codexCut && !p.stillFor(codexStillAfter))
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
