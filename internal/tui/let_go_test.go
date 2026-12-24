@@ -133,6 +133,10 @@ func TestHeldMail_TheTickEndsMailAtADialogThatStays(t *testing.T) {
 	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
 		s.f.paint(strings.Join(screens[s.family], "\n"))
 		s.p.writes.Add(1)
+		// The second waits for a free box: at a question its five minutes do not run.
+		free := waitingFrom(newMessage("for a free box", "eng2", true), time.Now())
+		free.HeldForAgent = true
+		s.p.requeueFront(free)
 		s.p.requeueFront(waitingFrom(newMessage("held while it started", "owner", true), time.Now()))
 		app := newTestTUI(s.p)
 		tick := func(d time.Duration) {
@@ -141,11 +145,11 @@ func TestHeldMail_TheTickEndsMailAtADialogThatStays(t *testing.T) {
 			}
 		}
 		tick(heldMessageDeadline - time.Second)
-		if n := s.p.QueueLen(); n != 1 {
-			t.Fatalf("%d waiting before the ten minutes, want 1", n)
+		if n := s.p.QueueLen(); n != 2 {
+			t.Fatalf("%d waiting before the ten minutes, want 2", n)
 		}
 		tick(5 * time.Second)
-		if n, told := s.p.QueueLen(), s.told(); n != 0 || len(told) != 1 || len(s.turns) != 0 {
+		if n, told := s.p.QueueLen(), s.told(); n != 0 || len(told) != 2 || len(s.turns) != 0 {
 			t.Fatalf("after ten minutes: %d waiting, told %+v, typed %q", n, told, s.turns)
 		}
 	})
