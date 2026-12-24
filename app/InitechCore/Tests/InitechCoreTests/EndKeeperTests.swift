@@ -26,6 +26,27 @@ final class EndKeeperTests: XCTestCase {
         XCTAssertFalse(keeper.changed(from: end, to: Shape(room: 600, content: 2000, offset: 1460)))
     }
 
+    /// He took a tall reply back on the Mac, and it stood above the last line: the
+    /// content is shorter, and the view must not stand past its end on nothing.
+    func testContentThatGoes_NeverLeavesHimPastTheEnd() {
+        var keeper = EndKeeper()
+        let shorter = Shape(room: 600, content: 1323, offset: 1400)
+        XCTAssertTrue(keeper.changed(from: end, to: shorter), "he looks at an empty screen")
+        XCTAssertTrue(keeper.atEnd)
+        // The same when he read a little higher up and what stood under him goes.
+        keeper = EndKeeper()
+        let up = Shape(room: 600, content: 2000, offset: 1100)
+        _ = keeper.changed(from: end, to: up)
+        XCTAssertFalse(keeper.atEnd, "control: he reads")
+        XCTAssertTrue(keeper.changed(from: up, to: Shape(room: 600, content: 1500, offset: 1100)), "he looks at an empty screen")
+        // Something goes far from the end while he reads: nothing moves him.
+        keeper = EndKeeper()
+        let far = Shape(room: 600, content: 5000, offset: 1000)
+        _ = keeper.changed(from: Shape(room: 600, content: 5000, offset: 4400), to: far)
+        XCTAssertFalse(keeper.changed(from: far, to: Shape(room: 600, content: 4300, offset: 1000)), "something moved him while he reads")
+        XCTAssertFalse(keeper.atEnd)
+    }
+
     /// As measured on an iPad on its side when the keyboard came up: the room went
     /// to nothing and came back, and the view stood 272 points short of the end.
     func testRoomThatWasGoneForAMoment_BringsHimBackToTheEnd() {

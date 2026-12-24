@@ -27,9 +27,11 @@ public struct EndKeeper: Equatable, Sendable {
         guard new.room > 0, new.content > 0 else { return false }
         if new.below < Self.near {
             atEnd = true
-            // More room under the end is empty: the view goes up with it. Pulled
-            // past the end by a finger the room is the same, and it springs back by itself.
-            return new.below < -1 && new.room > old.room
+            // More room under the end is empty, and so it is when the content gets
+            // shorter (he took a message back on the Mac): the view goes up with it.
+            // Pulled past the end by a finger room and content are the same, and it
+            // springs back by itself.
+            return new.below < -1 && (new.room > old.room || new.content < old.content)
         }
         // Only a person moves the view up: a smaller content or a larger room
         // leaves the end on screen, which the line above has seen.
