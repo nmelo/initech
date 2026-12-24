@@ -660,3 +660,31 @@ func TestClaudeBox_AnEnterByHandNeedsEverySpace(t *testing.T) {
 		}
 	})
 }
+
+// SEEN LIVE: initech's start note went to a Claude four seconds old that had
+// drawn no box. Its Enter was lost, the box came up empty, and the note stood in
+// it a moment later, unsent, while later mail passed it.
+func TestClaudeBox_AStartNoteBeforeTheBoxIsDrawn(t *testing.T) {
+	note := "[from " + initechSender + "] " + BackgroundSessionNotice("claude-code", []string{"claude", "--continue"})
+	claudeSeat(t, func(t *testing.T, s *boxSeat) {
+		s.startedAgo(4 * time.Second)
+		s.set(func() { s.odd, s.late = true, 6*time.Second })
+		s.p.SendTextVerdictFrom(note, true, sendOrigin{From: initechSender})
+		if n := s.f.enters.Load(); n != 1 {
+			t.Fatalf("%d Enters into the undrawn box, want the lost one", n)
+		}
+		s.set(func() { s.odd, s.late = false, 0 })
+		s.send("Then feed the hens again")
+		s.ticks(3 * time.Second)
+		if n := s.p.QueueLen(); n != 1 || s.sent() != "" {
+			t.Fatalf("at the empty box: %d waiting, the agent has %q", n, s.sent())
+		}
+		s.ticks(time.Minute)
+		if got := s.sent(); got != note+"|Then feed the hens again" {
+			t.Fatalf("the agent got %q", got)
+		}
+		if n := s.f.enters.Load(); n != 3 {
+			t.Errorf("%d Enters, want the lost one and one for each", n)
+		}
+	})
+}
