@@ -24,14 +24,14 @@ public struct EndKeeper: Equatable, Sendable {
     public init() {}
 
     /// changed takes a new shape; true asks the view to go to the end.
-    public mutating func changed(from old: Shape, to new: Shape) -> Bool {
+    public mutating func changed(from old: Shape, to new: Shape, gone: Bool = false) -> Bool {
         // A view on its way off the screen has no room or nothing in it: that says nothing of where he is.
         guard new.room > 0, new.content > 0 else { return false }
         if new.below < Self.near {
             atEnd = true
             // More room under the end is empty: the view goes up with it. Pulled
             // past the end by a finger the room is the same, and it springs back by itself.
-            return new.below < -1 && (new.room > old.room || Self.shrinks && new.content < old.content)
+            return new.below < -1 && (new.room > old.room || (Self.shrinks || gone) && new.content < old.content)
         }
         // Only a person moves the view up: a smaller content or a larger room
         // leaves the end on screen, which the line above has seen.

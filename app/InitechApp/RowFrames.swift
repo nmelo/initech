@@ -5,14 +5,19 @@ import SwiftUI
 @MainActor
 enum Trace {
     static var lines: [String] = []
+    static var pulls = 0
     static let start = Date()
+    static var count = 0
     static func argument(_ name: String) -> String? {
         CommandLine.arguments.firstIndex(of: name).flatMap { $0 + 1 < CommandLine.arguments.count ? CommandLine.arguments[$0 + 1] : nil }
     }
     static let path = argument("-trace")
     static func add(_ s: String) {
         guard let path else { return }
-        lines.append("\(Int(Date().timeIntervalSince(start) * 1000)) \(s)")
+        // The first 400 and then every hundredth, so that a circle neither hides nor drowns the app.
+        count += 1
+        guard count < 400 || count % 100 == 0 else { return }
+        lines.append("\(Int(Date().timeIntervalSince(start) * 1000)) n\(count) pulls \(pulls) \(s)")
         try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
     }
 }
@@ -37,6 +42,8 @@ final class RowFrames {
 
     /// stays is where he reads as entries are about to go from the conversation.
     var stays: Reading?
+    /// gone is true from the moment entries go until the content got shorter by it.
+    var gone = false
 
     /// rearranged is the place to put him back to, when rows went or came above
     /// what he reads; nil when nothing above it changed, or it is gone itself.

@@ -188,7 +188,10 @@ struct PaneView: View {
                 } action: { old, now in
                     hold(space.size.width, proxy)
                     guard frames.screen(room: now.room) else { return }
-                    let pull = keeper.changed(from: old, to: now)
+                    let gone = frames.gone && Trace.argument("-variant") == "2"
+                    if now.content < old.content { frames.gone = false }
+                    let pull = keeper.changed(from: old, to: now, gone: gone)
+                    if pull { Trace.pulls += 1 }
                     Trace.add("scroll room \(Int(now.room)) content \(Int(old.content))>\(Int(now.content)) offset \(Int(old.offset))>\(Int(now.offset)) atEnd \(keeper.atEnd) pull \(pull) going \(going)")
                     if pull, !going { proxy.scrollTo(Self.end, anchor: .bottom) }
                     if keeper.atEnd, let last = rows.last?.id { follow.sawBottom(last) } else { follow.leftBottom() }
@@ -275,7 +278,7 @@ struct PaneView: View {
             returning = place.reading
             // Not the view itself: it holds the model, and a closed pane would never go.
             EndKeeper.shrinks = Trace.argument("-variant") == "1"
-            model.leaving = { [frames, place] in frames.stays = frames.holding ? nil : place.reading }
+            model.leaving = { [frames, place] in frames.gone = true; frames.stays = frames.holding ? nil : place.reading }
         }
         .onChange(of: draft) { place.keep(draft, for: model.ref) }
         .background(Theme.bg.ignoresSafeArea())
