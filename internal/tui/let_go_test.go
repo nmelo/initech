@@ -126,6 +126,31 @@ func TestLetGo_AnotherSendersSameWordsAreHisOwn(t *testing.T) {
 	}
 }
 
+// The same through the tick that runs once a second, at a captured question.
+func TestHeldMail_TheTickEndsMailAtADialogThatStays(t *testing.T) {
+	screens := realQuestions(t)
+	screens["claude"] = strings.Split(realPermissionDialog, "\n")
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		s.f.paint(strings.Join(screens[s.family], "\n"))
+		s.p.writes.Add(1)
+		s.p.requeueFront(waitingFrom(newMessage("held while it started", "owner", true), time.Now()))
+		app := newTestTUI(s.p)
+		tick := func(d time.Duration) {
+			for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(time.Second) {
+				app.modalMaintenance(time.Now())
+			}
+		}
+		tick(heldMessageDeadline - time.Second)
+		if n := s.p.QueueLen(); n != 1 {
+			t.Fatalf("%d waiting before the ten minutes, want 1", n)
+		}
+		tick(5 * time.Second)
+		if n, told := s.p.QueueLen(), s.told(); n != 0 || len(told) != 1 || len(s.turns) != 0 {
+			t.Fatalf("after ten minutes: %d waiting, told %+v, typed %q", n, told, s.turns)
+		}
+	})
+}
+
 // quotedQuestion has the words of a question and stands in an agent's answer.
 var quotedQuestion = []string{"The tool asked:", "Would you like to run the following command?", "1. Yes, proceed", "2. No, and tell it what to do", "Press enter to confirm or esc to cancel", ""}
 
