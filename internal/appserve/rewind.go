@@ -134,7 +134,7 @@ func (c *claudeScan) message(f io.ReaderAt, m claudeTyped) {
 	if c.last == nil {
 		c.last = map[string]int{}
 	}
-	if i, ok := c.last[m.Parent]; ok && m.Parent != "" {
+	if i, ok := c.last[m.Parent]; ok {
 		first := c.typed[i]
 		if _, found := lineOf(f, first.at.from, m.Parent); found && first.at.from >= c.start {
 			c.taken = append(c.taken, newClaudeTaken(f, first, m.at.from))
