@@ -62,8 +62,13 @@ func TestLongTitleScrolled_TheBoxIsFound(t *testing.T) {
 		if text, scrolled := submitBox(screen); !scrolled || !strings.HasSuffix(stripSpace(sixHundred()), stripSpace(text)) {
 			t.Errorf("%d columns: scrolled %v, text %q", cols, scrolled, text)
 		}
-		if d := claudeDraft(paneFrame{width: cols, rows: screen, message: screen, ink: make([]rowInk, len(screen))}); d != nil {
-			t.Errorf("%d columns: a scrolled box gave the draft %q, want not known", cols, *d)
+		// In a tall pane the box is below its full height, and only its mark says
+		// that text is hidden.
+		for _, above := range []int{0, 40} {
+			tall := append(make([]string, above), screen...)
+			if d := claudeDraft(textFrame(tall, cols)); d != nil {
+				t.Errorf("%d columns, %d rows: a scrolled box gave the draft %q, want not known", cols, len(tall), *d)
+			}
 		}
 	}
 }
