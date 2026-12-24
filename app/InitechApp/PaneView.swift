@@ -148,7 +148,7 @@ struct PaneView: View {
                                     MessageView(message: m, verdict: model.verdict(of: m.id), sent: model.sent(m.id),
                                                 again: { sending = true; Task { await model.sendAgain(m.id) } },
                                                 remove: { model.remove(m.id) })
-                                case .tools(let run): ToolRunView(tools: run, shown: $shown)
+                                case .tools(let run): ToolRunView(tools: run)
                                 }
                             }
                             .id(row.id)
@@ -455,7 +455,7 @@ struct MessageView: View {
             .background(Theme.bar, in: RoundedRectangle(cornerRadius: 8))
             .overlay(alignment: .leading) { Rectangle().fill(Theme.red).frame(width: 2) }
         case .tool:
-            ToolRunView(tools: [message], shown: .constant([]))
+            ToolRunView(tools: [message])
         case .agent:
             VStack(alignment: .leading, spacing: 8) {
                 BlocksView(text: message.text)
@@ -493,9 +493,10 @@ struct MessageView: View {
 /// line each, and each of those opens in turn.
 struct ToolRunView: View {
     let tools: [Message]
+    init(tools: [Message]) { self.tools = tools }
     /// shown holds what he opened: a run by its first call, and in a longer run
     /// each call whose result is showing.
-    @Binding var shown: Set<String>
+    @State private var shown: Set<String> = []
     private var run: String { "run " + (tools.first?.id ?? "") }
 
     private var names: [String] { tools.map { $0.tool?.name ?? "" } }
