@@ -833,7 +833,7 @@ final class PaneFlowUITests: XCTestCase {
             Message(id: "a1", at: nil, kind: .agent, text: "I look at the shelf.", footer: nil, tool: nil),
             Message(id: "a2", at: nil, kind: .tool, text: "Read shelf.txt", footer: nil, tool: Message.Tool(name: "Read", summary: "shelf.txt", detail: "the shelf is short")),
             Message(id: "a3", at: nil, kind: .agent, text: "It is short.", footer: nil, tool: nil),
-            Message(id: "a4", at: nil, kind: .tool, text: "Read bay.txt", footer: nil, tool: Message.Tool(name: "Read", summary: "bay.txt", detail: "the bay is wide")),
+            Message(id: "a4", at: nil, kind: .tool, text: "Grep bay.txt", footer: nil, tool: Message.Tool(name: "Grep", summary: "bay.txt", detail: "the bay is wide")),
             Message(id: "a5", at: nil, kind: .tool, text: "Bash measure", footer: nil, tool: Message.Tool(name: "Bash", summary: "measure", detail: "four millimetres")),
             Message(id: "a6", at: nil, kind: .agent, text: "Four.", footer: nil, tool: nil)], pageSize: 50)
         launch()
