@@ -7,6 +7,8 @@ import XCTest
 @MainActor
 final class ListFoldTests: XCTestCase {
     func testFolded_OnlyWhileAPaneIsOpen() {
+        let all: [(String, NavigationSplitViewVisibility)] = [("automatic", .automatic), ("all", .all), ("doubleColumn", .doubleColumn), ("detailOnly", .detailOnly)]
+        for (n, x) in all { for (m, y) in all where n < m { print("PROBE columns \(n) == \(m) \(x == y)") } }
         XCTAssertEqual(ListFold.columns(folded: true, paneOpen: true), .detailOnly)
         XCTAssertEqual(ListFold.columns(folded: true, paneOpen: false), .all, "no pane and no list: no way back")
         XCTAssertEqual(ListFold.columns(folded: false, paneOpen: true), .all)

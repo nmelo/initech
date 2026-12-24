@@ -484,6 +484,35 @@ final class WalkTests: XCTestCase {
     }
 
     /// The list folded away on iPad, upright and on its side.
+    func testProbeEnd() throws {
+        for v in 0...1 {
+            let file = NSTemporaryDirectory() + "end-\(v).txt"
+            XCUIDevice.shared.orientation = .portrait
+            launch(["-trace", file, "-variant", "\(v)"])
+            element("Rig A").tap()
+            see("Say cut or move")
+            pause(2)
+            let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
+            func read() -> [Substring] { ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "no trace").split(separator: "\n") }
+            func said(_ what: String) {
+                let last = element("Nothing else changed")
+                print("PROBE end v\(v) \(what) gap \(last.exists ? field.frame.minY - last.frame.maxY : -999) window \(app.windows.firstMatch.frame.size) key \(app.buttons["FoldKey"].frame.minX) pinned exists \(app.buttons["Pinned"].exists) hittable \(app.buttons["Pinned"].exists && app.buttons["Pinned"].isHittable) at \(app.buttons["Pinned"].exists ? app.buttons["Pinned"].frame : .zero)")
+            }
+            said("open")
+            var seen = read().count
+            for (name, act) in [("fold", { self.app.buttons["FoldKey"].tap() }), ("unfold", { self.app.buttons["FoldKey"].tap() }),
+                                ("side", { XCUIDevice.shared.orientation = .landscapeLeft }), ("side-fold", { self.app.buttons["FoldKey"].tap() }),
+                                ("side-unfold", { self.app.buttons["FoldKey"].tap() }), ("upright", { XCUIDevice.shared.orientation = .portrait })] as [(String, () -> Void)] {
+                act()
+                pause(3)
+                said(name)
+                let all = read()
+                for l in all[min(seen, all.count)...].suffix(60) { print("PROBE end v\(v) \(name) | \(l)") }
+                seen = all.count
+            }
+        }
+    }
+
     func testFoldedList() throws {
         try XCTSkipIf(!pad, "iPad only")
         launch()

@@ -58,12 +58,13 @@ final class PaneFlowUITests: XCTestCase {
 
     // MARK: helpers
 
+    private var probe: [String] = []
     private func launch() {
         app = XCUIApplication()
         // The permission answer is given, as in the screenshot test: with none, iOS's own
         // question about notifications comes up on a fresh simulator and stays until answered,
         // and under it the app is not in front, so it stays on its lock screen.
-        app.launchArguments = ["-uitest-pairing", link, "-uitest-push-permission", "allowed"]
+        app.launchArguments = ["-uitest-pairing", link, "-uitest-push-permission", "allowed"] + probe
         app.launch()
         if !app.buttons["Rigs"].waitForExistence(timeout: 30) { XCTFail("home did not open. \(onScreen())") }
     }
@@ -663,6 +664,45 @@ final class PaneFlowUITests: XCTestCase {
     // MARK: the list folded away (iPad)
 
     private var foldKey: XCUIElement { app.buttons["FoldKey"] }
+
+    func testProbeTurn() throws {
+        for v in 0...1 {
+            let file = NSTemporaryDirectory() + "turn-\(v).txt"
+            probe = ["-trace", file, "-variant", "\(v)"]
+            let words = "The rack in bay two is short by four millimetres on its left side, which matters only if the long one goes there. "
+            let long = "START " + String(repeating: words, count: 14)
+            func line(_ n: Int) -> Message { Message(id: "l\(n)", at: nil, kind: .agent, text: "entry \(n) of the transcript", footer: nil, tool: nil) }
+            server?.setTranscript(rig: "initech", pane: paneA, (1...30).map(line)
+                + [Message(id: "long", at: nil, kind: .agent, text: long, footer: nil, tool: nil)] + (31...60).map(line), pageSize: 100)
+            XCUIDevice.shared.orientation = .portrait
+            launch()
+            if v == 0 { unpinAll(); pinFromRigs([paneA]) }
+            row(paneA).tap()
+            XCTAssertTrue(entry(60).waitForExistence(timeout: 15))
+            let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'START '")).firstMatch
+            func share() -> CGFloat { reply.exists ? (conversation.frame.minY - reply.frame.minY) / reply.frame.height : -9 }
+            for _ in 0..<12 where !(0.1...0.8).contains(share()) {
+                let far = !reply.exists || share() > 0.8
+                let from = conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: far ? 0.3 : 0.6))
+                from.press(forDuration: 0.05, thenDragTo: conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: far ? 0.7 : 0.45)),
+                           withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
+            func read() -> [Substring] { ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "no trace").split(separator: "\n") }
+            func said(_ what: String) { print("PROBE turn v\(v) \(what) share \(share()) reply \(reply.exists ? reply.frame : .zero) key \(foldKey.frame)") }
+            var seen = max(0, read().count - 6)
+            said("before")
+            for (name, act) in [("side", { XCUIDevice.shared.orientation = .landscapeLeft }), ("fold", { self.foldKey.tap() }),
+                                ("unfold", { self.foldKey.tap() }), ("upright", { XCUIDevice.shared.orientation = .portrait })] as [(String, () -> Void)] {
+                act()
+                Thread.sleep(forTimeInterval: 3)
+                said(name)
+                let all = read()
+                for l in all[min(seen, all.count)...].suffix(90) { print("PROBE turn v\(v) \(name) | \(l)") }
+                seen = all.count
+            }
+        }
+        probe = []
+    }
 
     /// One tap gives the pane the whole width, one brings the list back, upright
     /// and on its side; the open pane, the half-typed text and the line he reads stay.

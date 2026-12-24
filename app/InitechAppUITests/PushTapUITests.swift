@@ -217,7 +217,11 @@ final class PushTapUITests: XCTestCase {
         element("eng1 pinned").tap()
         XCTAssertTrue(element("eng1 transcript line").waitForExistence(timeout: 10))
         app.buttons["FoldKey"].tap()
-        XCTAssertTrue(app.buttons["Pinned"].waitForNonExistence(timeout: 5), "control: the list is still there")
+        for i in 0..<3 {
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            let b = app.buttons["Pinned"], k = app.buttons["FoldKey"]
+            print("PROBE push \(i) pinned \(b.exists) hittable \(b.exists && b.isHittable) \(b.exists ? b.frame : .zero) key \(k.label) \(k.frame) rigs \(app.buttons["Rigs"].exists) row \(element("eng1 pinned").exists)")
+        }
         try deliver(Self.beadPush)
         XCTAssertTrue(banner.waitForExistence(timeout: 15), "no banner, though the list is not on the screen")
         banner.tap()

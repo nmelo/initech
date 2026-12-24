@@ -148,6 +148,8 @@ struct PaneView: View {
                             }
                             .id(row.id)
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { now in
+                                frames.changes += 1
+                                if row.id == place.reading?.id || row.id == rows.last?.id { Trace.add("row \(row.id) y \(Int(now.minY)) h \(Int(now.height)) w \(Int(now.width)) space \(Int(space.size.width))x\(Int(space.size.height)) holding \(frames.holding)") }
                                 hold(space.size.width, proxy)
                                 frames.of[row.id] = now
                                 keepPlace()
@@ -176,6 +178,8 @@ struct PaneView: View {
                 .onScrollGeometryChange(for: EndKeeper.Shape.self) { g in
                     EndKeeper.Shape(room: g.containerSize.height, content: g.contentSize.height, offset: g.contentOffset.y + g.contentInsets.top)
                 } action: { old, now in
+                    frames.changes += 1; frames.shape = now
+                    Trace.add("scroll room \(Int(now.room)) content \(Int(now.content)) offset \(Int(now.offset)) space \(Int(space.size.width)) holding \(frames.holding) atEnd \(keeper.atEnd)")
                     hold(space.size.width, proxy)
                     guard frames.screen(room: now.room) else { return }
                     let pull = keeper.changed(from: old, to: now)
@@ -304,6 +308,7 @@ extension PaneView {
         for _ in 0..<RowPut.steps {
             do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
             let now = frames.of[id]
+            Trace.add("PUT \(id) wanted \(Int(was.y)) height \(Int(height ?? -1)) seen \(String(describing: now)) room \(Int(frames.room))")
             switch put.next(seen: now.map { Double($0.minY) }, height: Double(now?.height ?? 0), room: Double(frames.room)) {
             case .done: return
             case .again: proxy.scrollTo(id, anchor: .top)
@@ -318,24 +323,36 @@ extension PaneView {
     /// he is put back once the width has come to rest.
     func hold(_ width: CGFloat, _ proxy: ScrollViewProxy) {
         guard frames.takes(width: width, holds: returning == nil && model.loaded, reading: keeper.atEnd ? nil : place.reading) else { return }
+        Trace.add("HOLD width \(Int(width)) was \(String(describing: frames.was))")
         frames.settle?.cancel()
         frames.settle = Task {
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            if Trace.variant == 1 {
+                var last = -1
+                for _ in 0..<20 where last != frames.changes {
+                    last = frames.changes
+                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                }
+            }
+            Trace.add("SETTLED")
             if let was = frames.was {
                 keeper.leaves()
                 await put(was.place, height: was.height, proxy)
             } else {
                 // At the end he stays at the end; looked at more than once, since the
                 // list learns the heights of rows only as it draws them.
-                for _ in 0..<3 where !Task.isCancelled {
+                for i in 0..<(Trace.variant == 1 ? 12 : 3) where !Task.isCancelled {
+                    if Trace.variant == 1, i > 1, abs(frames.shape.content - frames.shape.offset - frames.shape.room) < 2 { break }
                     keeper.goes()
                     proxy.scrollTo(Self.end, anchor: .bottom)
                     try? await Task.sleep(for: .milliseconds(40))
+                    Trace.add("END step \(i) \(frames.shape)")
                 }
             }
             if Task.isCancelled { return } // another width has come: that one goes on from the same place
             frames.rests()
             keepPlace()
+            Trace.add("RESTS")
         }
     }
 

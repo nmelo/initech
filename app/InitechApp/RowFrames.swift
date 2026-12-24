@@ -1,4 +1,22 @@
+import InitechCore
 import SwiftUI
+
+/// Trace writes what the conversation measures to the file a test names (throwaway).
+@MainActor
+enum Trace {
+    static var lines: [String] = []
+    static let start = Date()
+    static func argument(_ name: String) -> String? {
+        CommandLine.arguments.firstIndex(of: name).flatMap { $0 + 1 < CommandLine.arguments.count ? CommandLine.arguments[$0 + 1] : nil }
+    }
+    static let variant = argument("-variant").flatMap(Int.init) ?? 0
+    static let path = argument("-trace")
+    static func add(_ s: String) {
+        guard let path else { return }
+        lines.append("\(Int(Date().timeIntervalSince(start) * 1000)) \(s)")
+        try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+    }
+}
 
 /// RowFrames is where the conversation's rows stand on screen, the screen's
 /// room, and what is held while the pane gets another width. It is measured on
@@ -17,6 +35,8 @@ final class RowFrames {
     private(set) var holding = false
     private(set) var was: (place: Reading, height: CGFloat)?
     var settle: Task<Void, Never>?
+    var changes = 0
+    var shape = EndKeeper.Shape(room: 0, content: 0, offset: 0)
 
     /// screen takes the room; true when what moved says something of where he is.
     func screen(room: CGFloat) -> Bool {
