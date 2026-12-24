@@ -113,7 +113,9 @@ final class PaneModel: ObservableObject {
         let read = reads, asked = Set(messages.map(\.id))
         do {
             var page = try await service.conversation(rig: ref.rig, pane: ref.pane, before: nil, limit: Self.pageSize)
-            let held = Set(messages.map(\.id).filter { !$0.hasPrefix("local-") })
+            // What was held at the asking, not what the feed has brought since: that is on
+            // the newest page already and says nothing of the pages between.
+            let held = asked.filter { !$0.hasPrefix("local-") }
             var pages = 1
             while loaded, !held.isEmpty, !page.startReached, pages < Self.gapPages, !page.messages.contains(where: { held.contains($0.id) }) {
                 let older = try await service.conversation(rig: ref.rig, pane: ref.pane, before: page.before, limit: Self.pageSize)
@@ -129,8 +131,10 @@ final class PaneModel: ObservableObject {
             let onPage = Set(page.messages.map(\.id))
             if whole {
                 // Something went from before the place where the two first meet, and the
-                // page has that place: it is taken whole, with its own way back.
-                messages = page.messages + messages.filter { !onPage.contains($0.id) }
+                // page has that place: it is taken whole, with its own way back. What still
+                // stands before that place is older than the page and comes with paging back.
+                let i = messages.firstIndex { onPage.contains($0.id) } ?? messages.endIndex
+                messages = page.messages + messages[..<i].filter { $0.id.hasPrefix("local-") } + messages[i...].filter { !onPage.contains($0.id) }
                 (before, startReached) = (page.before, page.startReached)
             } else if let i = messages.firstIndex(where: { onPage.contains($0.id) }), let j = page.messages.firstIndex(where: { $0.id == messages[i].id }) {
                 // The page joins where the two first meet; a page that starts before what
@@ -142,9 +146,10 @@ final class PaneModel: ObservableObject {
                 // page, what is held came from the feed and is newer than the page.
                 let replaced = afterReset || loaded && !page.messages.isEmpty
                 let kept = replaced ? messages.filter { $0.id.hasPrefix("local-") } : messages
+                // An empty page beside something held (no transcript found for a moment) says
+                // nothing of where the older messages are.
+                if !page.messages.isEmpty || kept.allSatisfy({ $0.id.hasPrefix("local-") }) { (before, startReached) = (page.before, page.startReached) }
                 messages = page.messages + kept.filter { !onPage.contains($0.id) }
-                before = page.before
-                startReached = page.startReached
             }
             loaded = true
             problem = nil

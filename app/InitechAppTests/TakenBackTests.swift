@@ -113,6 +113,61 @@ final class TakenBackTests: XCTestCase {
         }
     }
 
+    /// More than a page was missed, and the newest entry comes by the feed while
+    /// the page is on its way: the pages between are read all the same, and the
+    /// lines he reads stay.
+    func testAfterALongBreak_AnEntryThatComesMeanwhile_DoesNotEndTheWayBackToHisPlace() async {
+        let mac = StubMac()
+        mac.pages = [page(["a", "b"], start: false, before: 9)]
+        let pane = await opened(mac)
+        mac.pages = [page(["x3", "new"], start: false, before: 30), page(["x1", "x2"], start: false, before: 20), page(["a", "b"], start: false, before: 9)]
+        let new = FeedEvent.transcript(rig: "rig-a", pane: "eng1", message: entry("new"))
+        mac.onItsWay = { await MainActor.run { pane.apply(new) } }
+        await pane.load()
+        XCTAssertEqual(pane.messages.map(\.id), ["a", "b", "x1", "x2", "x3", "new"])
+    }
+
+    /// An older page comes in while the newest is on its way, and a whole turn
+    /// went meanwhile: nothing older stands behind the page.
+    func testAnOlderPageThatCrossesTheNewest_NeverStandsBehindIt() async {
+        let mac = StubMac()
+        let was = [page(["t1", "t2"], start: false, before: 9), page(["o"])]
+        mac.pages = was
+        let pane = await opened(mac)
+        pane.apply(.transcript(rig: "rig-a", pane: "eng1", message: entry("new")))
+        let gate = AsyncStream<Void>.makeStream()
+        let reads = mac.pageReads
+        let now = [page(["c", "new"], start: false, before: 5), page(["o"])]
+        mac.pages = now
+        mac.onItsWay = { for await _ in gate.stream { break } }
+        let first = Task { await pane.load() }
+        for _ in 0..<2000 where mac.pageReads == reads { await Task.yield() }
+        (mac.onItsWay, mac.pages) = (nil, was)
+        await pane.loadOlder()
+        XCTAssertEqual(pane.messages.map(\.id), ["o", "t1", "t2", "new"], "control")
+        mac.pages = now
+        gate.continuation.yield()
+        await first.value
+        XCTAssertEqual(pane.messages.map(\.id), ["c", "new"])
+        await pane.loadOlder()
+        XCTAssertEqual(pane.messages.map(\.id), ["o", "c", "new"], "and comes back at its place")
+    }
+
+    /// The Mac finds no transcript for a moment: what is held stays, and the way to the older messages too.
+    func testAnEmptyPage_LeavesTheWayToTheOlderMessages() async {
+        let mac = StubMac()
+        let was = [page(["b"], start: false, before: 9), page(["a"])]
+        mac.pages = was
+        let pane = await opened(mac)
+        mac.pages = [page([])]
+        await pane.load()
+        XCTAssertEqual(pane.messages.map(\.id), ["b"])
+        XCTAssertFalse(pane.startReached)
+        mac.pages = was
+        await pane.loadOlder()
+        XCTAssertEqual(pane.messages.map(\.id), ["a", "b"])
+    }
+
     /// Two reads run at once after a break. The one asked first answers last:
     /// it is older than what is shown, so nothing of it is taken.
     func testTwoReads_TheOlderAnswerComesLast_AndIsDropped() async {
