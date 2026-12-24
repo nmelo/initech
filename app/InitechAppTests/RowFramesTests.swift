@@ -42,6 +42,17 @@ final class RowFramesTests: XCTestCase {
         }
     }
 
+    /// Entries that go are noted, and the note is good for one change: the first that makes the content shorter.
+    func testEntriesThatGo_CountForOneChange() {
+        let frames = RowFrames()
+        func shape(_ content: Double) -> EndKeeper.Shape { EndKeeper.Shape(room: 600, content: content, offset: 1400) }
+        XCTAssertFalse(frames.takesGone(from: shape(2000), to: shape(1900)), "nothing went")
+        frames.entriesGo()
+        XCTAssertFalse(frames.takesGone(from: shape(2000), to: shape(2100)), "longer: not that change")
+        XCTAssertTrue(frames.takesGone(from: shape(2100), to: shape(1500)))
+        XCTAssertFalse(frames.takesGone(from: shape(1500), to: shape(1400)), "the note is used up")
+    }
+
     func testAWidthIsHeldOnce_AndNeverForTheSameWidth() {
         let frames = RowFrames(), here = Reading(id: "m", y: 10)
         XCTAssertFalse(frames.takes(width: 600, holds: true, reading: here), "the first width is no change")

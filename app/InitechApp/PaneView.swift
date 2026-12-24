@@ -187,7 +187,7 @@ struct PaneView: View {
                 } action: { old, now in
                     hold(space.size.width, proxy)
                     guard frames.screen(room: now.room) else { return }
-                    let pull = keeper.changed(from: old, to: now)
+                    let pull = keeper.changed(from: old, to: now, gone: frames.takesGone(from: old, to: now))
                     if pull, !going { proxy.scrollTo(Self.end, anchor: .bottom) }
                     if keeper.atEnd, let last = rows.last?.id { follow.sawBottom(last) } else { follow.leftBottom() }
                     keepPlace()
@@ -272,7 +272,10 @@ struct PaneView: View {
             draft = place.draft(for: model.ref)
             returning = place.reading
             // Not the view itself: it holds the model, and a closed pane would never go.
-            model.leaving = { [frames, place] in frames.stays = frames.holding ? nil : place.reading }
+            model.leaving = { [frames, place] in
+                frames.entriesGo()
+                frames.stays = frames.holding ? nil : place.reading
+            }
         }
         .onChange(of: draft) { place.keep(draft, for: model.ref) }
         .background(Theme.bg.ignoresSafeArea())

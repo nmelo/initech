@@ -28,6 +28,8 @@ final class PaneFlowUITests: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = false
+        // A test that was cut off leaves the iPad on its side, and the next one would run so.
+        await MainActor.run { XCUIDevice.shared.orientation = .portrait }
         let env = ProcessInfo.processInfo.environment
         if let live = env["LIVE_PAIRING"], !live.isEmpty {
             link = live
@@ -341,16 +343,18 @@ final class PaneFlowUITests: XCTestCase {
         XCTAssertTrue(entry(125).waitForExistence(timeout: 5))
         XCTAssertFalse(entry(124).exists, "what he took back is still there")
 
-        // At the end, a tall one goes from above the last line, which stays: so does the room under it.
-        let tall = (1...14).map { "- shelf \($0) is in place and carries its label" }.joined(separator: "\\n")
+        // At the end, one taller than the screen of any device goes from above the last
+        // line, which stays: so does the room under it. With a line of the conversation
+        // still in sight the system sets the view right by itself, and nothing is tested.
+        let tall = (1...45).map { "- shelf \($0) is in place and carries its label" }.joined(separator: "\\n")
         server?.emit("transcript", #"{"rig":"initech","pane":"\#(paneA)","message":{"id":"tall","kind":"agent","text":"\#(tall)"}}"#)
         emit(1, from: 126)
         XCTAssertTrue(entry(126).waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 2)
         let room = under(entry(126))
-        XCTAssertTrue(element("shelf 14 is in place").exists, "control: the tall one is not there")
+        XCTAssertTrue(element("shelf 45 is in place").exists, "control: the tall one is not there")
         server?.emit("taken_back", #"{"rig":"initech","pane":"\#(paneA)","ids":["tall"]}"#)
-        XCTAssertTrue(element("shelf 14 is in place").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(element("shelf 45 is in place").waitForNonExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(under(entry(126)), room, accuracy: 4, "at the end, something went above him and he is not at the end")
 

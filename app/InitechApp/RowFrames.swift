@@ -1,3 +1,4 @@
+import InitechCore
 import SwiftUI
 
 /// RowFrames is where the conversation's rows stand on screen, the screen's
@@ -20,6 +21,17 @@ final class RowFrames {
 
     /// stays is where he reads as entries are about to go from the conversation.
     var stays: Reading?
+
+    /// went is noted as entries are about to go, until the content is shorter by them.
+    private var went = false
+    func entriesGo() { went = true }
+
+    /// takesGone is true once for that note: for the first change in which the content is shorter.
+    func takesGone(from old: EndKeeper.Shape, to new: EndKeeper.Shape) -> Bool {
+        guard went, new.content < old.content else { return false }
+        went = false
+        return true
+    }
 
     /// rearranged is the place to put him back to, when rows went or came above
     /// what he reads; nil when nothing above it changed, or it is gone itself.

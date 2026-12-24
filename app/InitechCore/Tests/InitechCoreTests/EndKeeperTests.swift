@@ -26,6 +26,35 @@ final class EndKeeperTests: XCTestCase {
         XCTAssertFalse(keeper.changed(from: end, to: Shape(room: 600, content: 2000, offset: 1460)))
     }
 
+    /// He took a tall reply back on the Mac, and it stood above the last line: the
+    /// content is shorter, and the view must not stand past its end on nothing.
+    func testEntriesThatGo_NeverLeaveHimPastTheEnd() {
+        var keeper = EndKeeper()
+        XCTAssertTrue(keeper.changed(from: end, to: Shape(room: 600, content: 1323, offset: 1400), gone: true), "he looks at an empty screen")
+        XCTAssertTrue(keeper.atEnd)
+        // The same when he read a little higher up and what stood under him goes.
+        keeper = EndKeeper()
+        let up = Shape(room: 600, content: 2000, offset: 1100)
+        _ = keeper.changed(from: end, to: up)
+        XCTAssertFalse(keeper.atEnd, "control: he reads")
+        XCTAssertTrue(keeper.changed(from: up, to: Shape(room: 600, content: 1500, offset: 1100), gone: true), "he looks at an empty screen")
+        // They go far from the end while he reads: nothing moves him.
+        keeper = EndKeeper()
+        let far = Shape(room: 600, content: 5000, offset: 1000)
+        _ = keeper.changed(from: Shape(room: 600, content: 5000, offset: 4400), to: far)
+        XCTAssertFalse(keeper.changed(from: far, to: Shape(room: 600, content: 4300, offset: 1000), gone: true), "something moved him while he reads")
+        XCTAssertFalse(keeper.atEnd)
+    }
+
+    /// The list guesses the height of what it has not drawn, and each way to the
+    /// end makes it guess anew: a shorter guess must never ask for the next one.
+    func testAShorterGuessOfTheList_AsksForNothing() {
+        var keeper = EndKeeper()
+        for shorter in [1999.0, 1900, 1323] {
+            XCTAssertFalse(keeper.changed(from: end, to: Shape(room: 600, content: shorter, offset: 1400)), "a circle that never rests: \(shorter)")
+        }
+    }
+
     /// As measured on an iPad on its side when the keyboard came up: the room went
     /// to nothing and came back, and the view stood 272 points short of the end.
     func testRoomThatWasGoneForAMoment_BringsHimBackToTheEnd() {
