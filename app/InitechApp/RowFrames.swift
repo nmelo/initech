@@ -14,6 +14,25 @@ enum Trace {
     }
     static let path = argument("-trace")
     private static var watching = false
+    /// machine is the state of the Mac under the simulator: read only, names and counts, no arguments.
+    static func machine() -> String {
+        var load = [0.0, 0, 0]; getloadavg(&load, 3)
+        var vm = vm_statistics64(), n = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
+        let ok = withUnsafeMutablePointer(to: &vm) { p in p.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &n) } }
+        let gb = { (pages: UInt32) in String(format: "%.1f", Double(pages) * Double(getpagesize()) / 1e9) }
+        var mib = [CTL_KERN, KERN_PROC, KERN_PROC_ALL], size = 0
+        sysctl(&mib, 3, nil, &size, nil, 0)
+        var all = [kinfo_proc](repeating: kinfo_proc(), count: size / MemoryLayout<kinfo_proc>.stride + 50)
+        size = all.count * MemoryLayout<kinfo_proc>.stride
+        let got = sysctl(&mib, 3, &all, &size, nil, 0) == 0 ? size / MemoryLayout<kinfo_proc>.stride : 0
+        var names: [String: Int] = [:]
+        for var p in all.prefix(got) {
+            let name = withUnsafePointer(to: &p.kp_proc.p_comm) { $0.withMemoryRebound(to: CChar.self, capacity: 17) { String(cString: $0) } }
+            if ["eyboard", "kbd", "SpringBoard", "backboardd", "PosterBoard", "launchd_sim", "TextInput"].contains(where: name.contains) { names[name, default: 0] += 1 }
+        }
+        let i = ProcessInfo.processInfo
+        return "\(i.operatingSystemVersionString) up \(Int(i.systemUptime / 3600)) h load \(load.map { String(format: "%.1f", $0) }.joined(separator: " ")) free \(ok == KERN_SUCCESS ? gb(vm.free_count) : "?") GB inactive \(gb(vm.inactive_count)) compressed \(gb(vm.compressor_page_count)) thermal \(i.thermalState.rawValue) processes \(got) \(names.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))"
+    }
     /// watch writes, once a second for 80 s, which layers still have an animation,
     /// and the processor time the app used in that second.
     static func watch() {
@@ -21,7 +40,7 @@ enum Trace {
         watching = true
         func cpu() -> Double { var r = rusage(); getrusage(RUSAGE_SELF, &r); return Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6 }
         Task { @MainActor in
-            var out: [String] = [], used = cpu()
+            var out: [String] = ["machine " + machine()], used = cpu()
             for _ in 0..<80 {
                 try? await Task.sleep(for: .seconds(1))
                 var found: [String: Int] = [:]
@@ -36,6 +55,7 @@ enum Trace {
                 let now = cpu()
                 out.append("\(Int(Date().timeIntervalSince(start) * 1000)) cpu \(String(format: "%.2f", now - used)) measures \(count) pulls \(pulls) animations \(found.isEmpty ? "none" : found.map { "\($0.value)x \($0.key)" }.sorted().joined(separator: " ; "))")
                 used = now
+                if out.count % 20 == 0 { out.append("machine " + machine()) }
                 try? out.joined(separator: "\n").write(toFile: path + ".anim", atomically: true, encoding: .utf8)
             }
         }

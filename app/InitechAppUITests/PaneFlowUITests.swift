@@ -678,7 +678,7 @@ final class PaneFlowUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 4)
             print("PROBE v\(v) r\(round) the tap took \(String(format: "%.1f", took)) s: \(took > 50 ? "NOT AT REST" : "at rest") | \(text(file).last ?? "-")")
             let a = text(file + ".anim")
-            for l in a.prefix(3) + a.suffix(6) { print("PROBE v\(v) r\(round) anim | \(l)") }
+            for l in a.prefix(4) + a.suffix(6) { print("PROBE v\(v) r\(round) anim | \(l)") }
             app.terminate()
         }
         probe = []
