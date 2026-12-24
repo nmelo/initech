@@ -218,10 +218,17 @@ func TestClaudeBox_TheSameWordsAtADialogWaitOnce(t *testing.T) {
 }
 
 // A box initech cannot read must not stop an agent's mail: each message is
-// typed with one Enter, and the next one follows ten seconds later.
+// typed with one Enter, and the next one follows ten seconds later. With no
+// conversation file to say so, each sender hears that it may have arrived.
 func TestClaudeBox_ABoxInAnUnknownShapeDoesNotStopTheMail(t *testing.T) {
+	for _, noFile := range []bool{true, false} {
+		aBoxInAnUnknownShape(t, noFile)
+	}
+}
+
+func aBoxInAnUnknownShape(t *testing.T, noFile bool) {
 	claudeSeat(t, func(t *testing.T, s *boxSeat) {
-		s.set(func() { s.odd = true })
+		s.set(func() { s.odd, s.noFile = true, noFile })
 		s.startedAgo(time.Hour) // in its first minute the mail waits
 		all := []string{boxNote, "Then feed the hens again", "Last, lock the garden gate"}
 		for _, text := range all {
@@ -237,8 +244,8 @@ func TestClaudeBox_ABoxInAnUnknownShapeDoesNotStopTheMail(t *testing.T) {
 			t.Fatalf("%d Enters for three messages", n)
 		}
 		s.ticks(6 * time.Minute)
-		if got := s.told(); len(got) != 3 {
-			t.Fatalf("each sender hears once that it may have arrived: %+v", got)
+		if got := s.told(); noFile && len(got) != 3 || !noFile && len(got) != 0 {
+			t.Fatalf("no file %v: told %+v", noFile, got)
 		}
 	})
 }

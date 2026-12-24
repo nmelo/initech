@@ -38,6 +38,8 @@ type boxSeat struct {
 	read    int           // how much of the input take has used
 	odd     bool          // Claude: a box drawn in a way initech does not know
 	stash   string        // Claude: the draft Ctrl+S put away, back after the next turn
+	noFile  bool          // Claude: what goes in is written to no conversation file
+	only    string        // all that is drawn so far
 }
 
 func newBoxSeat(t *testing.T, family string) *boxSeat {
@@ -93,12 +95,22 @@ func newBoxSeat(t *testing.T, family string) *boxSeat {
 			sent = strings.Replace(sent, s.foldLabel(s.inFold), s.inFold, 1)
 		}
 		s.turns, s.box, s.inFold = append(s.turns, sent), s.stash, ""
+		if s.family == "claude" && !s.noFile {
+			s.write(JournalEntry{Type: "user", Content: sent, Timestamp: time.Now()})
+		}
 		s.stash = ""
 		s.f.after = s.render()
 		return true
 	}
 	s.draw()
 	return s
+}
+
+// write puts an entry into the agent's conversation file, as initech reads it.
+func (s *boxSeat) write(e JournalEntry) {
+	s.p.mu.Lock()
+	s.p.journal = append(s.p.journal, e)
+	s.p.mu.Unlock()
 }
 
 // take puts every whole paste that has arrived since the last call into the
@@ -180,6 +192,9 @@ func (s *boxSeat) set(change func()) {
 }
 
 func (s *boxSeat) render() string {
+	if s.only != "" {
+		return s.only
+	}
 	var rows []string
 	indent := func(text string) string { return strings.ReplaceAll(text, "\n", "\n  ") }
 	switch s.family {
@@ -568,23 +583,36 @@ func TestBoxText_ALongDialogDoesNotEatTheWait(t *testing.T) {
 	})
 }
 
-// The turn shows late, and the same text stands in the box again: the agent
-// had it.
+// The turn shows late, and the same text stands in the box again. The agent may
+// have had it, so no Enter follows; but what stands in the box is not in, so its
+// sender hears that after the wait. Once the box is empty it did go in.
 func TestBoxText_ALateTurnEndsIt(t *testing.T) {
 	for _, family := range []string{"codex", "agy", "claude"} { // Grok's reader has no turns
-		t.Run(family, func(t *testing.T) {
-			sendBubble(t, func(t *testing.T) {
-				s := newBoxSeat(t, family)
-				s.ignores = 99
-				s.send(boxNote)
-				before := s.f.enters.Load()
-				s.set(func() { s.turns = append(s.turns, boxNote) })
-				s.ticks(time.Minute)
-				if n := s.f.enters.Load(); n != before || s.p.boxText != nil {
-					t.Fatalf("%d more Enters behind a turn that is up, record %v", n-before, s.p.boxText)
-				}
+		for _, clears := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, the box clears %v", family, clears), func(t *testing.T) {
+				sendBubble(t, func(t *testing.T) {
+					s := newBoxSeat(t, family)
+					s.ignores = 99
+					v := s.send(boxNote)
+					before := s.f.enters.Load()
+					s.set(func() { s.turns = append(s.turns, boxNote) })
+					s.ticks(time.Minute)
+					if n := s.f.enters.Load(); n != before || s.p.boxText == nil {
+						t.Fatalf("%d more Enters behind a turn that is up, record %v", n-before, s.p.boxText)
+					}
+					want, told := ReceiptTyped, 0
+					if clears {
+						s.set(func() { s.box = "" })
+					} else {
+						want, told = ReceiptUnconfirmed, 1 // "not submitted: your text is in ..."
+					}
+					s.ticks(5 * time.Minute)
+					if state, why := s.end(v); state != want || clears == strings.Contains(why, "not submitted: your text is in") || len(s.told()) != told || s.f.enters.Load() != before {
+						t.Fatalf("ended as %s %q, want %s", state, why, want)
+					}
+				})
 			})
-		})
+		}
 	}
 }
 

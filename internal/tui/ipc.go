@@ -833,6 +833,8 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 		cols, _ := pane.emuSize()
 		paste.hadDraft = paste.hadDraft || !hasComposer || submitHasDraft(rows, cols)
 		paste.screenBefore = rows
+		shape, _ := submitFrameRows(rows)
+		paste.boxOnly = !hasComposer || shape != wholeBox && paste.wordsOn(rows)
 	}
 
 	var wrote childWrite
@@ -909,7 +911,9 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 	// sighting looks for our body in the box during this wait, on its own
 	// goroutine; it is joined only after the Enter, so it cannot move or gate
 	// it (ini-pkin).
-	sighting := startPreEnterSighting(pane, newPendingSubmit(text, mode, ""))
+	sampled := newPendingSubmit(text, mode, "") // its own: the sampler writes into it
+	sampled.boxOnly = paste.boxOnly
+	sighting := startPreEnterSighting(pane, sampled)
 	time.Sleep(bracketedPasteSubmitDelay.Get())
 	// An edit during the paste delay invalidates the earlier echo.
 	if hasComposer && !paste.provesSubmit(pane, emuRowsBlocking(pane.emu), true) {
@@ -1139,6 +1143,10 @@ func submitSample(pane *Pane, ps *pendingSubmit) (tail string, found, held, stab
 		(*h)(pane)
 	}
 	held = submitSighted(pane, tail, found, ps)
+	if held && ps.boxOnly {
+		shape, _ := submitFrameRows(before)
+		held = shape == wholeBox // else it can be an old turn that reads as a prompt
+	}
 	return tail, found, held, sameComposerSpan(before, emuRowsBlocking(pane.emu))
 }
 
@@ -2430,6 +2438,8 @@ type pendingSubmit struct {
 	enteredAt       time.Time     // The last of them.
 	unsure          string        // What the send could not read, for the event log.
 	census          submitCensus  // What this send's samples saw, before the Enter and after, for the UNKNOWN line (ini-s1kd).
+	madeAt          time.Time     // Before anything was typed.
+	boxOnly         bool          // Only a whole box can show our text: before the paste there was no prompt, or an older turn with the same words could pass for one.
 	lastRows        []string      // The screen the last sample read, for the UNKNOWN capture (ini-xl9); written only by the goroutine sampling this pendingSubmit.
 }
 
@@ -2460,6 +2470,7 @@ func newPendingSubmit(text, mode, tailAtWithhold string) *pendingSubmit {
 	}
 	return &pendingSubmit{
 		text:           text,
+		madeAt:         time.Now(),
 		bodyLines:      bodyEvidenceLines(text),
 		bodyFlat:       stripSpace(text),
 		pasteCount:     collapsedPasteCount(text),

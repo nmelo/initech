@@ -69,6 +69,9 @@ type boxText struct {
 	// undrawn: typed into a Claude that had drawn no box yet. emptied: its box was
 	// read empty twice in a row since. Together they let a label be ours (ownLabel).
 	undrawn, emptied bool
+	// unread: Claude showed no whole box before the paste, or it is another pane
+	// now. What stood above the box then is not known.
+	unread bool
 }
 
 // codexFoldedDraft is the label Codex 0.177.3 shows for a paste above 1,000
@@ -386,8 +389,21 @@ func (p *Pane) tendBoxTextLocked() {
 	// Before any Enter a turn with these words is an older one come into view.
 	shown := !b.turnBefore && b.turnShown(p, f)
 	b.above = b.claude != nil && shown
-	if b.enters > 0 && shown {
-		p.endBoxText(b, SendVerdict{Outcome: DeliveryDelivered})
+	in := shown
+	if b.claude != nil && b.unread {
+		in = b.claude.writtenBy(p) // the turn can be an old one that came with the history
+	}
+	if b.enters > 0 && in {
+		if !b.holds(p, f) {
+			p.endBoxText(b, SendVerdict{Outcome: DeliveryDelivered})
+			return
+		}
+		// The words are a turn and stand in the box as well. What stands there is
+		// not in, but another Enter could send it twice: neither, for the wait.
+		b.oursReads = 0
+		if !b.left && now.Sub(b.waitSince) >= emptyBoxHoldBound {
+			p.giveUpBoxText(b)
+		}
 		return
 	}
 	switch {

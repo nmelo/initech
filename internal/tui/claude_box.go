@@ -60,6 +60,40 @@ func (b *boxText) ownLabel(draft string) bool {
 	return m != nil && m[1] != "" && b.undrawn && b.emptied && b.keys == 0
 }
 
+// writtenPrefix bounds the text compared with an entry of the conversation file,
+// which is kept only up to maxContentLen.
+const writtenPrefix = 2000
+
+// writtenBy reports that Claude's conversation file has our text as a turn of a
+// person, written after we began to type it. A resumed history keeps its times, so
+// an older message with the same words is none. An entry that has left the ring, a
+// text taken in the middle of a turn and a command are not found: no proof.
+func (ps *pendingSubmit) writtenBy(p *Pane) bool {
+	want := ps.bodyFlat
+	if len(want) > writtenPrefix {
+		want = strings.ToValidUTF8(want[:writtenPrefix], "")
+	}
+	if want == "" {
+		return false
+	}
+	for _, e := range p.RecentEntries() {
+		if e.Type != "user" || e.Sidechain || e.CompactSummary || !e.Timestamp.After(ps.madeAt) {
+			continue
+		}
+		have := stripSpace(e.Content)
+		// A few letters stand in many messages: they have to be all of it.
+		if have == want || utf8.RuneCountInString(want) >= minProvenRunes && strings.Contains(have, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// wordsOn reports our whole text anywhere on a screen, without spaces.
+func (ps *pendingSubmit) wordsOn(rows []string) bool {
+	return ps.bodyFlat != "" && strings.Contains(stripSpace(strings.Join(rows, "")), ps.bodyFlat)
+}
+
 // noBoxOn reports a screen that was read and shows neither a box, nor a part of
 // one, nor a dialog.
 func noBoxOn(rows []string) bool {
@@ -164,7 +198,7 @@ func (p *Pane) newClaudeBoxText(ps *pendingSubmit) *boxText {
 	b := &boxText{
 		msg: waitingFrom(p.beingSent(ps.text, true), time.Now()), text: ps.text, claude: ps,
 		keys: ps.keysBeforePaste.Load(), typed: true,
-		seen: ps.echoed || ps.seenInBox, enters: ps.enters, lastEnter: ps.enteredAt,
+		seen: ps.echoed && !ps.boxOnly || ps.seenInBox, enters: ps.enters, lastEnter: ps.enteredAt, unread: true,
 	}
 	if rows := ps.screenBefore; rows != nil {
 		b.turnBefore = bodyShownAbove(rows, ps)
@@ -173,6 +207,7 @@ func (p *Pane) newClaudeBoxText(ps *pendingSubmit) *boxText {
 		p.mu.Unlock()
 		shape, _ := submitFrameRows(rows)
 		b.before.box = shape == wholeBox
+		b.unread = !b.before.box
 		if cols, _ := p.emuSize(); submitHasDraft(rows, cols) {
 			b.before.draft, _ = submitBox(rows)
 		}
@@ -300,6 +335,7 @@ func (p *Pane) moveBoxText(to *Pane) {
 	// without it for ten seconds ends it (tendBoxTextLocked).
 	b.known, b.seen, b.moved, b.gone = b.seen || b.known, false, true, time.Time{}
 	b.keys, b.oursReads, b.emptyReads, b.blind, b.emptied = 0, 0, 0, false, false
+	b.unread = true // the new pane shows the history of a resumed conversation
 	b.waitSince, b.boxAt = time.Now(), time.Now()
 	b.claude.keysBeforePaste.Store(0)
 	to.setBoxText(b)
