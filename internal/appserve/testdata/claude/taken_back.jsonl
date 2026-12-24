@@ -23,7 +23,7 @@
 {"type":"api-request-blob"}
 {"type":"api-request-blob"}
 {"type":"api-request"}
-{"type":"last-prompt","leafUuid":"01a2a32f-0000-4000-8000-000000000014"}
+{"type":"last-prompt","lastPrompt":"xxxxxxxxxxxxxxxxxxxxxxx","leafUuid":"01a2a32f-0000-4000-8000-000000000014"}
 {"type":"mode"}
 {"type":"permission-mode"}
 {"type":"session-owner"}
@@ -35,7 +35,7 @@
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000015","isSidechain":false,"attachment":{"type":"prompt_snapshot","text":"masked"},"type":"attachment","uuid":"01a2a32f-0000-4000-8000-000000000016","timestamp":"2026-12-24T00:09:46.872Z"}
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000016","isSidechain":false,"type":"system","subtype":"stop_hook_summary","timestamp":"2026-12-24T00:09:46.879Z","uuid":"01a2a32f-0000-4000-8000-000000000017"}
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000017","isSidechain":false,"type":"system","subtype":"turn_duration","timestamp":"2026-12-24T00:09:46.881Z","uuid":"01a2a32f-0000-4000-8000-000000000018","isMeta":false}
-{"type":"last-prompt","leafUuid":"01a2a32f-0000-4000-8000-000000000018"}
+{"type":"last-prompt","lastPrompt":"xxxxxxxxxxxxxxxxxxxxxxx","leafUuid":"01a2a32f-0000-4000-8000-000000000018"}
 {"type":"ai-title"}
 {"type":"mode"}
 {"type":"permission-mode"}
@@ -88,7 +88,7 @@
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000039","isSidechain":false,"message":{"model":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_01Ud6WZdLa4b4iwZXLCf6bXu","name":"Read","input":{"description":"masked"}}],"usage":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},"type":"assistant","uuid":"01a2a32f-0000-4000-8000-000000000040","timestamp":"2026-12-24T00:10:38.461Z"}
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000040","isSidechain":false,"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"masked","is_error":true,"tool_use_id":"toolu_01Ud6WZdLa4b4iwZXLCf6bXu"}]},"uuid":"01a2a32f-0000-4000-8000-000000000041","timestamp":"2026-12-24T00:10:38.468Z"}
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000041","isSidechain":false,"attachment":{"type":"total_tokens_reminder","text":"masked"},"type":"attachment","uuid":"01a2a32f-0000-4000-8000-000000000042","timestamp":"2026-12-24T00:10:38.476Z"}
-{"type":"last-prompt","leafUuid":"01a2a32f-0000-4000-8000-000000000042"}
+{"type":"last-prompt","lastPrompt":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","leafUuid":"01a2a32f-0000-4000-8000-000000000042"}
 {"type":"ai-title"}
 {"type":"mode"}
 {"type":"permission-mode"}
@@ -129,7 +129,7 @@
 {"type":"api-request-blob"}
 {"type":"api-request-blob"}
 {"type":"api-request"}
-{"type":"last-prompt","leafUuid":"01a2a32f-0000-4000-8000-000000000056"}
+{"type":"last-prompt","lastPrompt":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","leafUuid":"01a2a32f-0000-4000-8000-000000000056"}
 {"type":"ai-title"}
 {"type":"mode"}
 {"type":"permission-mode"}
@@ -165,7 +165,7 @@
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000070","isSidechain":false,"type":"system","subtype":"stop_hook_summary","timestamp":"2026-12-24T00:11:32.807Z","uuid":"01a2a32f-0000-4000-8000-000000000071"}
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000071","isSidechain":false,"type":"system","subtype":"turn_duration","timestamp":"2026-12-24T00:11:32.809Z","uuid":"01a2a32f-0000-4000-8000-000000000072","isMeta":false}
 {"type":"file-history-snapshot"}
-{"type":"last-prompt","leafUuid":"01a2a32f-0000-4000-8000-000000000072"}
+{"type":"last-prompt","lastPrompt":"xxxxxxxxxxxxxxxxxxxxxxx","leafUuid":"01a2a32f-0000-4000-8000-000000000072"}
 {"type":"ai-title"}
 {"type":"mode"}
 {"type":"permission-mode"}
@@ -188,7 +188,7 @@
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000082","isSidechain":false,"attachment":{"type":"environment","text":"masked"},"type":"attachment","uuid":"01a2a32f-0000-4000-8000-000000000083","timestamp":"2026-12-24T00:11:44.652Z"}
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000083","isSidechain":false,"attachment":{"type":"model","text":"masked"},"type":"attachment","uuid":"01a2a32f-0000-4000-8000-000000000084","timestamp":"2026-12-24T00:11:44.652Z"}
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000084","isSidechain":false,"attachment":{"type":"auto_mode","text":"masked"},"type":"attachment","uuid":"01a2a32f-0000-4000-8000-000000000085","timestamp":"2026-12-24T00:11:44.731Z"}
-{"type":"last-prompt","leafUuid":"01a2a32f-0000-4000-8000-000000000085"}
+{"type":"last-prompt","lastPrompt":"xxxxxxxxxxxxxxxxxxxxxxx","leafUuid":"01a2a32f-0000-4000-8000-000000000085"}
 {"type":"ai-title"}
 {"type":"mode"}
 {"type":"permission-mode"}
@@ -211,7 +211,7 @@
 {"type":"api-request-blob"}
 {"type":"api-request-blob"}
 {"type":"api-request"}
-{"type":"last-prompt","leafUuid":"01a2a32f-0000-4000-8000-000000000093"}
+{"type":"last-prompt","lastPrompt":"xxxxxxxxxxxxxxxxxxxxxxx","leafUuid":"01a2a32f-0000-4000-8000-000000000093"}
 {"type":"ai-title"}
 {"type":"mode"}
 {"type":"permission-mode"}
@@ -224,7 +224,7 @@
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000095","isSidechain":false,"attachment":{"type":"prompt_snapshot","text":"masked"},"type":"attachment","uuid":"01a2a32f-0000-4000-8000-000000000096","timestamp":"2026-12-24T00:11:57.493Z"}
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000096","isSidechain":false,"type":"system","subtype":"stop_hook_summary","timestamp":"2026-12-24T00:11:57.499Z","uuid":"01a2a32f-0000-4000-8000-000000000097"}
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000097","isSidechain":false,"type":"system","subtype":"turn_duration","timestamp":"2026-12-24T00:11:57.501Z","uuid":"01a2a32f-0000-4000-8000-000000000098","isMeta":false}
-{"type":"last-prompt","leafUuid":"01a2a32f-0000-4000-8000-000000000098"}
+{"type":"last-prompt","lastPrompt":"xxxxxxxxxxxxxxxxxxxxxxx","leafUuid":"01a2a32f-0000-4000-8000-000000000098"}
 {"type":"ai-title"}
 {"type":"mode"}
 {"type":"permission-mode"}

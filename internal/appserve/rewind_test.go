@@ -99,6 +99,7 @@ func ccCases() map[string]struct {
 		// Sent and lost, or sent again: no end mark, so nobody took it back.
 		"sent again":                      {[]string{ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "b", 2), ccSays("assistant", "a3", "u3", "re b")}, "a | re a | b | b | re b"},
 		"lost, then another agent writes": {[]string{ccUser("u2", "a1", "b", 2), ccNote("n2", "u2"), ccUser("u3", "a1", "[from eng1] c", 2), ccSays("assistant", "a3", "u3", "re c")}, "a | re a | b | c | re c"},
+		"end mark behind a long prompt":   {[]string{ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2), strings.Replace(ccEmptyEnd, `"leafUuid"`, `"lastPrompt":"`+strings.Repeat("戻", 200)+`","leafUuid"`, 1)}, "a | re a | c"},
 		"end mark one message later":      {[]string{ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2), ccUser("u4", "u3", "d", 3), ccEmptyEnd}, "a | re a | b | c | d"},
 		"end mark after the second is answered": {[]string{ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2), ccSays("assistant", "a3", "u3", strings.Repeat("long ", 600)), ccEmptyEnd},
 			"a | re a | b | c | " + strings.TrimSpace(strings.Repeat("long ", 600))},

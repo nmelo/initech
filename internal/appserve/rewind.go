@@ -38,6 +38,7 @@ var (
 	markCompacted = []byte(`"subtype":"compact_boundary"`)
 	markResult    = []byte(`"type":"tool_result"`)
 	markParent    = []byte(`"parentUuid":"`)
+	markLast      = []byte(`"type":"last-prompt"`)
 	// markEmptyEnd is a last-prompt line that says the conversation has no end
 	// yet: the message before it began anew somewhere.
 	markEmptyEnd = []byte(`"leafUuid":"00000000-0000-0000-0000-000000000000"`)
@@ -127,7 +128,7 @@ func (c *claudeScan) grow(f io.ReaderAt, size int64) {
 			c.unended = false
 		case bytes.Contains(head, markCompacted):
 			c.compacted = c.compacted || readClaudeLine(ln).Subtype == "compact_boundary"
-		case bytes.Contains(head, markEmptyEnd):
+		case bytes.Contains(head, markLast) && bytes.Contains(ln, markEmptyEnd): // the prompt can stand before the end
 			c.ended(readClaudeLine(ln))
 		case bytes.Contains(head, markUser), bytes.Contains(head, markQueued):
 			if m, ok := claudeTypedLine(ln); ok {

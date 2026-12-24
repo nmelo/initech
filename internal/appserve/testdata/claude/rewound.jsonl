@@ -23,7 +23,7 @@
 {"type":"api-request-blob"}
 {"type":"api-request-blob"}
 {"type":"api-request"}
-{"type":"last-prompt","leafUuid":"01a2a32f-0000-4000-8000-000000000112"}
+{"type":"last-prompt","lastPrompt":"xxxxxxxxxxxxxxxxxxxxxx","leafUuid":"01a2a32f-0000-4000-8000-000000000112"}
 {"type":"mode"}
 {"type":"permission-mode"}
 {"type":"session-owner"}
@@ -35,7 +35,7 @@
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000114","isSidechain":false,"attachment":{"type":"prompt_snapshot","text":"masked"},"type":"attachment","uuid":"01a2a32f-0000-4000-8000-000000000115","timestamp":"2026-12-24T00:12:15.092Z"}
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000115","isSidechain":false,"type":"system","subtype":"stop_hook_summary","timestamp":"2026-12-24T00:12:15.098Z","uuid":"01a2a32f-0000-4000-8000-000000000116"}
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000116","isSidechain":false,"type":"system","subtype":"turn_duration","timestamp":"2026-12-24T00:12:15.099Z","uuid":"01a2a32f-0000-4000-8000-000000000117","isMeta":false}
-{"type":"last-prompt","leafUuid":"01a2a32f-0000-4000-8000-000000000117"}
+{"type":"last-prompt","lastPrompt":"xxxxxxxxxxxxxxxxxxxxxx","leafUuid":"01a2a32f-0000-4000-8000-000000000117"}
 {"type":"mode"}
 {"type":"permission-mode"}
 {"type":"session-owner"}
@@ -89,7 +89,7 @@
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000138","isSidechain":false,"type":"user","message":{"role":"user","content":"Say only the word six."},"uuid":"01a2a32f-0000-4000-8000-000000000139","timestamp":"2026-12-24T00:13:03.800Z","turnPosition":{"promptIndex":5,"turnIndex":5}}
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000139","isSidechain":false,"attachment":{"type":"total_tokens_reminder","text":"masked"},"type":"attachment","uuid":"01a2a32f-0000-4000-8000-000000000140","timestamp":"2026-12-24T00:13:03.800Z"}
 {"type":"api-request"}
-{"type":"last-prompt","leafUuid":"01a2a32f-0000-4000-8000-000000000140"}
+{"type":"last-prompt","lastPrompt":"xxxxxxxxxxxxxxxxxxxxxx","leafUuid":"01a2a32f-0000-4000-8000-000000000140"}
 {"type":"ai-title"}
 {"type":"mode"}
 {"type":"permission-mode"}
@@ -127,7 +127,7 @@
 {"type":"last-prompt","leafUuid":"00000000-0000-0000-0000-000000000000","explicit":true}
 {"type":"api-request-blob"}
 {"type":"api-request"}
-{"type":"last-prompt","leafUuid":"01a2a32f-0000-4000-8000-000000000162"}
+{"type":"last-prompt","lastPrompt":"xxxxxxxxxxxxxxxxxxxxxxxx","leafUuid":"01a2a32f-0000-4000-8000-000000000162"}
 {"type":"ai-title"}
 {"type":"mode"}
 {"type":"permission-mode"}
@@ -139,7 +139,7 @@
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000163","isSidechain":false,"attachment":{"type":"prompt_snapshot","text":"masked"},"type":"attachment","uuid":"01a2a32f-0000-4000-8000-000000000164","timestamp":"2026-12-24T00:13:40.526Z"}
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000164","isSidechain":false,"type":"system","subtype":"stop_hook_summary","timestamp":"2026-12-24T00:13:40.529Z","uuid":"01a2a32f-0000-4000-8000-000000000165"}
 {"parentUuid":"01a2a32f-0000-4000-8000-000000000165","isSidechain":false,"type":"system","subtype":"turn_duration","timestamp":"2026-12-24T00:13:40.529Z","uuid":"01a2a32f-0000-4000-8000-000000000166","isMeta":false}
-{"type":"last-prompt","leafUuid":"01a2a32f-0000-4000-8000-000000000166"}
+{"type":"last-prompt","lastPrompt":"xxxxxxxxxxxxxxxxxxxxxxxx","leafUuid":"01a2a32f-0000-4000-8000-000000000166"}
 {"type":"ai-title"}
 {"type":"mode"}
 {"type":"permission-mode"}
