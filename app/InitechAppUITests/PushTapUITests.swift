@@ -211,12 +211,16 @@ final class PushTapUITests: XCTestCase {
     /// tapped it brings the list back at the question's row.
     func testATappedBeadPush_BringsAFoldedListBack() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "the iPhone has no list beside the pane")
+        XCUIDevice.shared.orientation = .portrait
         launchAllowingNotifications()
         app.buttons["Waiting"].tap()
         app.buttons["Pinned"].tap()
         element("eng1 pinned").tap()
         XCTAssertTrue(element("eng1 transcript line").waitForExistence(timeout: 10))
-        app.buttons["FoldKey"].tap()
+        let key = app.buttons["FoldKey"]
+        if key.label == "Show the list" { key.tap() } // the choice is stored: a test before may have left it away
+        XCTAssertTrue(app.buttons["Pinned"].waitForExistence(timeout: 5))
+        key.tap()
         XCTAssertTrue(app.buttons["Pinned"].waitForNonExistence(timeout: 5), "control: the list is still there")
         try deliver(Self.beadPush)
         XCTAssertTrue(banner.waitForExistence(timeout: 15), "no banner, though the list is not on the screen")

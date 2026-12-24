@@ -47,7 +47,11 @@ final class PaneFlowUITests: XCTestCase {
         link = s.pairingURL
     }
 
-    override func tearDown() { server?.stop() }
+    override func tearDown() {
+        // Here, not in a defer: a test that fails is cut off, and its defer never runs.
+        if usedTheList { listBack() }
+        server?.stop()
+    }
 
     private func status(a state: String, banner: String, screen: [String]?) -> StatusReply {
         StatusReply(rigs: [RigStatus(rig: "initech", root: "/r/initech", readAt: nil, agents: [
@@ -663,6 +667,27 @@ final class PaneFlowUITests: XCTestCase {
     // MARK: the list folded away (iPad)
 
     private var foldKey: XCUIElement { app.buttons["FoldKey"] }
+    private var usedTheList = false
+    /// listBeside is where every test of the list starts, whatever the one before
+    /// left: the iPad upright, the list beside the open pane.
+    private func listBeside() {
+        usedTheList = true
+        XCTAssertTrue(foldKey.waitForExistence(timeout: 10))
+        listBack()
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertEqual(foldKey.label, "Hide the list", "control: the list is not beside the pane")
+    }
+    /// listBack is how each of them ends, also when it fails (tearDown): the choice is stored.
+    private func listBack() {
+        XCUIDevice.shared.orientation = .portrait
+        if foldKey.exists, foldKey.label == "Show the list" { foldKey.tap() }
+    }
+    /// entryEdge is where a line of the conversation begins, from the left.
+    private func entryEdge(_ label: String) -> CGFloat { app.staticTexts[label].frame.minX }
+    /// under is the empty room between the last line and the message line.
+    private func under(_ last: XCUIElement) -> CGFloat {
+        (app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]).frame.minY - last.frame.maxY
+    }
 
     /// One tap gives the pane the whole width, one brings the list back, upright
     /// and on its side; the open pane, the half-typed text and the line he reads stay.
@@ -673,8 +698,8 @@ final class PaneFlowUITests: XCTestCase {
             XCTAssertFalse(foldKey.exists, "the iPhone has no list beside the pane")
             throw XCTSkip("the rest is the iPad's")
         }
-        defer { XCUIDevice.shared.orientation = .portrait }
         try openPaneA(toReopen: true)
+        listBeside()
         let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
         field.tap()
         field.typeText("move it to bay")
@@ -683,18 +708,25 @@ final class PaneFlowUITests: XCTestCase {
         for side in [UIDeviceOrientation.portrait, .landscapeLeft] {
             XCUIDevice.shared.orientation = side
             Thread.sleep(forTimeInterval: 2)
-            let before = try XCTUnwrap(topEntry(), "no entry on screen"), narrow = conversation.frame.width
+            let before = try XCTUnwrap(topEntry(), "no entry on screen")
+            // The conversation's own frame reaches under the list, so it is as wide with
+            // the list as without it: where the pane's header and its lines begin says how
+            // much the pane has.
+            let edge = foldKey.frame.minX, line = entryEdge(before.label)
+            XCTAssertGreaterThan(edge, 300, "control: the list is not beside the pane")
             XCTAssertNotEqual(before.label, "entry 120 of the transcript", "control: he is still at the end")
             foldKey.tap()
             Thread.sleep(forTimeInterval: 2)
             XCTAssertFalse(app.buttons["Rigs"].exists && app.buttons["Rigs"].isHittable, "the list is still there")
-            XCTAssertEqual(conversation.frame.width, app.windows.firstMatch.frame.width, accuracy: 2, "the pane does not have the whole width")
-            XCTAssertGreaterThan(conversation.frame.width, narrow + 100)
+            XCTAssertLessThan(foldKey.frame.minX, 40, "the pane does not have the whole width")
+            XCTAssertEqual(line - entryEdge(before.label), edge - foldKey.frame.minX, accuracy: 4, "the lines did not come along")
+            XCTAssertEqual(conversation.frame.maxX, app.windows.firstMatch.frame.maxX, accuracy: 2)
             XCTAssertEqual(topEntry()?.label, before.label, "folding moved him")
             XCTAssertEqual(field.value as? String, "move it to bay", "folding lost the half-typed text")
             foldKey.tap()
             Thread.sleep(forTimeInterval: 2)
             XCTAssertTrue(app.buttons["Rigs"].isHittable, "the list did not come back")
+            XCTAssertEqual(foldKey.frame.minX, edge, accuracy: 2, "the pane did not give the list its room")
             XCTAssertEqual(topEntry()?.label, before.label, "bringing it back moved him")
             XCTAssertEqual(field.value as? String, "move it to bay")
         }
@@ -710,23 +742,27 @@ final class PaneFlowUITests: XCTestCase {
         func line(_ n: Int) -> Message { Message(id: "l\(n)", at: nil, kind: .agent, text: "entry \(n) of the transcript", footer: nil, tool: nil) }
         server?.setTranscript(rig: "initech", pane: paneA, (1...30).map(line)
             + [Message(id: "long", at: nil, kind: .agent, text: long, footer: nil, tool: nil)] + (31...60).map(line), pageSize: 100)
-        defer { XCUIDevice.shared.orientation = .portrait }
         launch()
         unpinAll()
         pinFromRigs([paneA])
         row(paneA).tap()
         XCTAssertTrue(entry(60).waitForExistence(timeout: 15))
+        listBeside()
         let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'START '")).firstMatch
         /// share is how much of the reply is above the screen.
         func share() -> CGFloat { reply.exists ? (conversation.frame.minY - reply.frame.minY) / reply.frame.height : -9 }
-        for _ in 0..<12 where !(0.1...0.8).contains(share()) {
-            let far = !reply.exists || share() > 0.8
+        // Upright, part of the reply is above the screen at the end already: there he
+        // stays at the end. He must have scrolled up, with the last line out of sight.
+        func atEnd() -> Bool { entry(60).exists && entry(60).isHittable }
+        for _ in 0..<12 where atEnd() || !(0.1...0.6).contains(share()) {
+            let far = atEnd() || !reply.exists || share() > 0.6
             let from = conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: far ? 0.3 : 0.6))
             from.press(forDuration: 0.05, thenDragTo: conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: far ? 0.7 : 0.45)),
                        withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         let before = share()
-        XCTAssertTrue((0.1...0.8).contains(before), "control: he is not inside the reply: \(before)")
+        XCTAssertTrue((0.1...0.6).contains(before), "control: he is not inside the reply: \(before)")
+        XCTAssertFalse(atEnd(), "control: he never scrolled up")
         for turn in [UIDeviceOrientation.landscapeLeft, .portrait] {
             XCUIDevice.shared.orientation = turn
             Thread.sleep(forTimeInterval: 2)
@@ -744,8 +780,8 @@ final class PaneFlowUITests: XCTestCase {
     func testFoldingTheList_AtTheEnd_StaysAtTheEnd() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "the iPhone has no list beside the pane")
         try XCTSkipIf(server == nil, "fixture only")
-        defer { XCUIDevice.shared.orientation = .portrait }
         try openPaneA()
+        listBeside()
         for tall in [false, true] {
             var last = entry(120)
             if tall {
@@ -759,14 +795,17 @@ final class PaneFlowUITests: XCTestCase {
                 last = app.staticTexts["Noted. Nothing else changed."]
                 XCTAssertTrue(last.waitForExistence(timeout: 15))
             }
+            let room = under(last)
             for side in [UIDeviceOrientation.portrait, .landscapeLeft] {
                 XCUIDevice.shared.orientation = side
                 Thread.sleep(forTimeInterval: 2)
                 XCTAssertTrue(last.isHittable, "turned, tall \(tall): the end is out of sight")
+                XCTAssertEqual(under(last), room, accuracy: 4, "turned, tall \(tall): not at the end, or past it")
                 for step in ["away", "back"] {
                     foldKey.tap()
                     Thread.sleep(forTimeInterval: 2)
                     XCTAssertTrue(last.exists && last.isHittable, "the list \(step), tall \(tall): the end is out of sight")
+                    XCTAssertEqual(under(last), room, accuracy: 4, "the list \(step), tall \(tall): not at the end, or past it")
                 }
             }
         }
@@ -777,6 +816,7 @@ final class PaneFlowUITests: XCTestCase {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "the iPhone has no list beside the pane")
         try XCTSkipIf(server == nil, "fixture only")
         try openPaneA()
+        listBeside()
         foldKey.tap()
         XCTAssertTrue(app.buttons["Rigs"].waitForNonExistence(timeout: 5), "the list is still there")
         app.terminate()

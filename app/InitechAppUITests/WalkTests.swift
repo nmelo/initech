@@ -486,9 +486,11 @@ final class WalkTests: XCTestCase {
     /// The list folded away on iPad, upright and on its side.
     func testFoldedList() throws {
         try XCTSkipIf(!pad, "iPad only")
+        XCUIDevice.shared.orientation = .portrait // the test before may have left it on its side
         launch()
         element("Rig A").tap()
         see("Say cut or move")
+        pause(2)
         try stop("fold-open")
         app.buttons["FoldKey"].tap()
         pause(2)

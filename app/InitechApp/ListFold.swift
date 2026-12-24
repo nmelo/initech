@@ -13,9 +13,11 @@ enum ListFold {
     }
 
     /// folded(by:) is his choice after the system moved the columns, by its own swipe.
+    /// Away is asked first: on an iPad the system's .automatic equals .detailOnly.
     static func folded(by columns: NavigationSplitViewVisibility, was: Bool, paneOpen: Bool) -> Bool {
-        guard paneOpen, columns != .automatic else { return was }
-        return columns == .detailOnly
+        guard paneOpen else { return was }
+        if columns == .detailOnly { return true }
+        return columns == .automatic ? was : false
     }
 
     /// folded(after:) is his choice after a tapped push: a question is shown in the list, so the list comes back.
