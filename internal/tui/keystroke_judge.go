@@ -133,6 +133,8 @@ func keystrokeClassifyRows(p *Pane, rows []string) keystrokeScreenRead {
 		switch {
 		case f.dialog && f.dialogName == agentFolderTrust:
 			return keystrokeScreenRead{kind: kindDialog, why: keystrokeAgentTrustReason}
+		case f.dialog && f.dialogName == codexHooksReview:
+			return keystrokeScreenRead{kind: kindDialog, why: keystrokeAgentHooksReason}
 		case f.dialog || p.dialogLatched():
 			return keystrokeScreenRead{kind: kindDialog}
 		case r == grokReader && !f.box:

@@ -313,6 +313,7 @@ type Pane struct {
 	outputPending         atomic.Bool       // PTY bytes read but not yet applied to the emulator.
 	cursorHidden          atomic.Bool       // The child hid the terminal cursor (watchCursor).
 	overlay               codexOverlayState // A Codex question over its input box, as last read. Guarded by mu.
+	codexUnreadSince      time.Time         // Since when a Codex screen reads as neither dialog nor box (codexDialogNow). Guarded by mu.
 	closingOnce           sync.Once         // Makes closingCh.
 	closedOnce            sync.Once         // Closes closingCh once.
 	closingCh             chan struct{}     // Closed when the pane starts closing; use closingC.
@@ -322,6 +323,7 @@ type Pane struct {
 	teardown              chan struct{}     // Closed when closeOffMain has finished. Guarded by mu.
 	journal               []JournalEntry    // Ring buffer of recent JSONL entries (cap journalRingSize).
 	jsonlDir              string            // Directory to search for session JSONL files.
+	codexThread           string            // The conversation a Codex seat's process was started with, "" for a new one; set before the pane is shown.
 	jsonlRealDir          string            // The same for the pane folder's real path, when a symlink makes it differ; "" otherwise.
 	sessUse               sessionUsage      // The transcript's last context reading (ini-484).
 	claudeCodeVersion     string            // The Claude Code version the pane's own transcript last named; "" before one does (ini-xl9).
@@ -645,8 +647,10 @@ func NewPane(cfg PaneConfig, rows, cols int) (*Pane, error) {
 	// Determine the JSONL session directory for this pane.
 	// Standard Claude: ~/.claude/projects/<encoded-cwd>/
 	// CCS: $CLAUDE_CONFIG_DIR/projects/<encoded-cwd>/
+	// None for a seat known to run another engine: a Claude seat may have run
+	// in the folder, and its transcripts are not this seat's.
 	jsonlDir, jsonlRealDir := "", ""
-	if cfg.Dir != "" {
+	if cfg.Dir != "" && KeepsClaudeTranscript((&Pane{cfg: cfg, agentType: agentType}).Engine()) {
 		jsonlDir = sessionDirFor(cfg.Dir)
 		jsonlRealDir = paneRealSessionDir(cfg.Name, cfg.Dir)
 	}

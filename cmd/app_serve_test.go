@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nmelo/initech/internal/agylog"
 	"github.com/nmelo/initech/internal/appserve"
 	iexec "github.com/nmelo/initech/internal/exec"
 	"github.com/nmelo/initech/internal/progress"
@@ -415,6 +416,47 @@ func TestAppServePanes_FindsTheTranscriptForAnOlderTUI(t *testing.T) {
 	}
 }
 
+// A seat of another engine is never given a Claude conversation: not the one a
+// Claude seat once left in the same folder, and not one that an older TUI
+// names for it. A TUI too old to say the engine is believed, as before, and so
+// is a generic seat of no known engine: it can be a wrapper around Claude.
+func TestAppServePanes_AnotherEnginesSeatIsNotGivenAClaudeTranscript(t *testing.T) {
+	skipWindows(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	dir := shortProjectDir(t)
+	writeBasicConfig(t, dir, "demo")
+	left := func(pane string) string {
+		session := filepath.Join(home, ".claude", "projects", claudeFixtureKey(filepath.Join(dir, pane)))
+		if err := os.MkdirAll(session, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(session, "s1.jsonl")
+		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	claude, codex, grok := left("claude1"), left("codex1"), left("grok1")
+	panes := `[{"name":"claude1","agent_type":"claude-code","alive":true},
+	 {"name":"codex1","agent_type":"codex","alive":true},
+	 {"name":"grok1","agent_type":"generic","engine":"grok","alive":true,"session_file":"` + grok + `"},
+	 {"name":"codex1","alive":true},
+	 {"name":"grok1","agent_type":"generic","alive":true}]`
+	sock := tui.SocketPath(dir, "demo")
+	serveFakeTUI(t, sock, tui.IPCResponse{OK: true, Data: panes})
+	got, err := (&appBackend{runner: &iexec.DefaultRunner{}}).Panes(appserve.Rig{Name: "demo", Root: dir, Socket: sock})
+	if err != nil || len(got) != 5 {
+		t.Fatalf("panes = %+v %v", got, err)
+	}
+	for i, want := range []string{claude, "", "", codex, grok} {
+		if got[i].SessionFile != want || got[i].OtherEngine != (want == "") {
+			t.Errorf("pane %d (%s): session file %q, another engine %v; want %q", i, got[i].Name, got[i].SessionFile, got[i].OtherEngine, want)
+		}
+	}
+}
+
 // A service started from a shell inside a pane drops that pane's identity:
 // its reads are not aimed at that rig and its sends not signed as that agent.
 func TestAppServeLeavePane_DropsThePanesIdentity(t *testing.T) {
@@ -538,5 +580,143 @@ func TestAppServeWaiting_OneBdListInTheRigRoot(t *testing.T) {
 	l.calls = nil
 	if got, err := (&appBackend{runner: l}).Waiting(appserve.Rig{Root: off}); err != nil || len(got) != 0 || len(l.calls) != 0 {
 		t.Errorf("beads off: %v %v, calls %q", got, err, l.calls)
+	}
+}
+
+// A Codex seat has the conversation the TUI names, when it is one of Codex's,
+// and is empty only when the TUI knows it has said nothing.
+func TestAppServePanes_ASeatHasItsOwnEnginesConversation(t *testing.T) {
+	skipWindows(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := shortProjectDir(t)
+	writeBasicConfig(t, dir, "demo")
+	day := filepath.Join(home, ".codex", "sessions", "2026", "12", "01")
+	if err := os.MkdirAll(day, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(day, "rollout-2026-12-01T10-00-00-01a2a32f-0000-7000-8000-000000000001.jsonl")
+	auth := filepath.Join(home, ".codex", "auth.json")
+	grok := filepath.Join(home, ".grok", "sessions", "%2Fwork", "01a2a32f-0000-7000-8000-000000000002", "updates.jsonl")
+	if err := os.MkdirAll(filepath.Dir(grok), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	agy := agylog.Path("01a2a32f-0000-4000-8000-000000000003")
+	if err := os.MkdirAll(filepath.Dir(agy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{own, auth, grok, filepath.Join(home, ".grok", "auth.json"), agy, filepath.Join(agylog.Dir(), "history.jsonl")} {
+		if err := os.WriteFile(f, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	panes := `[{"name":"a","engine":"codex","alive":true,"session_file":"` + own + `","strip":["one"],"draft":"half a"},
+	 {"name":"b","engine":"codex","alive":true,"session_file":"` + auth + `"},
+	 {"name":"c","engine":"codex","alive":true,"session_none":true},
+	 {"name":"d","engine":"grok","alive":true,"session_file":"` + own + `"},
+	 {"name":"e","engine":"grok","alive":true,"session_file":"` + grok + `"},
+	 {"name":"f","engine":"codex","alive":true,"session_file":"` + grok + `"},
+	 {"name":"g","engine":"grok","alive":true,"session_file":"` + filepath.Join(home, ".grok", "auth.json") + `"},
+	 {"name":"h","engine":"agy","alive":true,"session_file":"` + agy + `"},
+	 {"name":"i","engine":"agy","alive":true,"session_file":"` + filepath.Join(agylog.Dir(), "history.jsonl") + `"},
+	 {"name":"j","engine":"grok","alive":true,"session_file":"` + agy + `"}]`
+	sock := tui.SocketPath(dir, "demo")
+	serveFakeTUI(t, sock, tui.IPCResponse{OK: true, Data: panes})
+	got, err := (&appBackend{runner: &iexec.DefaultRunner{}}).PanesFor(appserve.Rig{Name: "demo", Root: dir, Socket: sock}, "a")
+	if err != nil || len(got) != 10 {
+		t.Fatalf("panes = %+v %v", got, err)
+	}
+	for i, want := range []string{own, "", "", "", grok, "", "", agy, "", ""} {
+		if got[i].SessionFile != want || !got[i].OtherEngine || got[i].SaidNothing != (i == 2) {
+			t.Errorf("%s: %+v, want file %q", got[i].Name, got[i], want)
+		}
+	}
+	// What the poll compares for a TUI too old to say whose texts changed.
+	if a, b := got[0], got[1]; a.Strip == nil || len(*a.Strip) != 1 || a.Draft == nil || *a.Draft != "half a" || b.Strip != nil || b.Draft != nil {
+		t.Errorf("texts %v %v and %v %v, want as the list has them", a.Strip, a.Draft, b.Strip, b.Draft)
+	}
+}
+
+// status --json names the engine, null when it is not known.
+func TestStatusJSON_NamesTheEngine(t *testing.T) {
+	stdout, _, _ := l6omStatus(t, `[{"name":"a","alive":true,"agent_type":"generic","engine":"grok"},{"name":"b","alive":true,"agent_type":"codex"},{"name":"c","alive":true,"agent_type":"generic"}]`)
+	got := l6omByRole(t, l6omObjects(t, stdout))
+	if got["a"]["engine"] != "grok" || got["b"]["engine"] != "codex" || got["c"]["engine"] != nil {
+		t.Errorf("engines %v %v %v, want grok, codex and null", got["a"]["engine"], got["b"]["engine"], got["c"]["engine"])
+	}
+}
+
+// The conversation asked for is named in the question to the TUI, by the app
+// service and by initech last; a poll of the pane list names none.
+func TestConversationWanted_IsNamedToTheTUI(t *testing.T) {
+	skipWindows(t)
+	dir := shortProjectDir(t)
+	writeBasicConfig(t, dir, "demo")
+	sock := tui.SocketPath(dir, "demo")
+	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	asked := make(chan string, 8)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			line, _ := bufio.NewReader(c).ReadBytes('\n')
+			var req tui.IPCRequest
+			json.Unmarshal(line, &req)
+			asked <- req.Action + " " + req.Target
+			c.Write([]byte(`{"ok":true,"data":"[]"}` + "\n"))
+			c.Close()
+		}
+	}()
+	b, rig := &appBackend{runner: &iexec.DefaultRunner{}}, appserve.Rig{Name: "demo", Root: dir, Socket: sock}
+	t.Setenv("INITECH_SOCKET", sock)
+	for want, ask := range map[string]func(){
+		"list ":     func() { b.Panes(rig) },
+		"list eng1": func() { b.PanesFor(rig, "eng1") },
+		"list eng2": func() { lastTranscript("eng2") },
+	} {
+		ask()
+		if got := <-asked; got != want {
+			t.Errorf("asked %q, want %q", got, want)
+		}
+	}
+}
+
+// A TUI that does not know the question is asked once, until its socket is
+// another one; the answer of one that does is passed on whole.
+func TestAppServePaneTexts_AnOlderTUIIsAskedOnce(t *testing.T) {
+	skipWindows(t)
+	dir := shortProjectDir(t)
+	writeBasicConfig(t, dir, "demo")
+	sock := tui.SocketPath(dir, "demo")
+	rig := appserve.Rig{Name: "demo", Root: dir, Socket: sock}
+	b := &appBackend{runner: &iexec.DefaultRunner{}}
+	n := serveFakeTUI(t, sock, tui.IPCResponse{Error: `unknown action "pane_text"`})
+	for range 3 {
+		if _, _, err := b.PaneTexts(rig, ""); !errors.Is(err, appserve.ErrNoPaneText) {
+			t.Fatalf("err %v, want ErrNoPaneText", err)
+		}
+	}
+	if n.Load() != 1 {
+		t.Errorf("an older TUI was asked %d times, want once", n.Load())
+	}
+	if err := os.Remove(sock); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.PaneTexts(rig, ""); err == nil || errors.Is(err, appserve.ErrNoPaneText) {
+		t.Errorf("no TUI: %v", err)
+	}
+	serveFakeTUI(t, sock, tui.IPCResponse{OK: true, Data: `{"mark":"m:1","panes":[{"name":"eng1","strip":["a"],"draft":"x\ny"},{"name":"eng2","strip":null,"draft":null}]}`})
+	next, panes, err := b.PaneTexts(rig, "")
+	if err != nil || next != "m:1" || len(panes) != 2 || (*panes[0].Strip)[0] != "a" || *panes[0].Draft != "x\ny" || panes[1].Strip != nil || panes[1].Draft != nil {
+		t.Errorf("mark %q, panes %+v, %v", next, panes, err)
 	}
 }

@@ -111,6 +111,10 @@ const keystrokeDialogReason = "a dialog is open; only the operator may answer it
 // operator's decision, as at Claude Code's.
 const keystrokeAgentTrustReason = "a folder trust prompt is up; only the operator may answer it"
 
+// keystrokeAgentHooksReason is why an agent's key to a Codex seat at its hooks
+// question is not delivered: a hook runs outside the sandbox once it is trusted.
+const keystrokeAgentHooksReason = "the hooks question is up; only the operator may answer it"
+
 // keystrokeUnreadReason is why an agent's key to a Codex, agy or Grok seat whose
 // screen could not be read is not delivered: unread, the screen could be its
 // folder trust prompt.

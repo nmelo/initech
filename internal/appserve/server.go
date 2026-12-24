@@ -30,6 +30,16 @@ type PaneState struct {
 	// SessionFile is the pane's newest transcript, "" for none. Not part of
 	// what the feed compares: a pane's state is its state and banner.
 	SessionFile string
+	// OtherEngine marks a seat known to run an engine other than Claude Code:
+	// with no conversation file initech reads, its screen is its page.
+	OtherEngine bool
+	// SaidNothing marks such a seat known to hold no conversation yet.
+	SaidNothing bool
+	// Strip and Draft are the pane's list strip and unsent text, nil when they
+	// were not read. The poll compares them only for a TUI too old to say itself
+	// whose changed.
+	Strip *[]string
+	Draft *string
 }
 
 // Backend is what the service reads from initech; cmd implements it over
@@ -41,9 +51,16 @@ type Backend interface {
 	// Panes is the TUI's pane list for r over its socket, no bd or git; an
 	// error means no TUI answers there.
 	Panes(r Rig) ([]PaneState, error)
+	// PanesFor is Panes when pane's conversation is wanted: for a stopped Codex
+	// seat not looked for before, the TUI then asks Codex, which takes longer.
+	PanesFor(r Rig, pane string) ([]PaneState, error)
 	// Status is initech status --json's objects for r, bd's bead answer
 	// included.
 	Status(r Rig) ([]map[string]any, error)
+	// PaneTexts is the panes of r whose strip or unsent text changed since mark,
+	// "" for all of them, and the mark to give next time: one short question to
+	// the TUI. ErrNoPaneText for a TUI that does not know it.
+	PaneTexts(r Rig, mark string) (next string, changed []PaneText, err error)
 	// Screen is the last lines of a pane's screen, as initech peek reads
 	// them.
 	Screen(r Rig, pane string, lines int) ([]string, error)
@@ -111,6 +128,8 @@ type Server struct {
 	waiting   map[string][]WaitingBead // by rig root: the beads in waiting_on_nelson at the last bd read
 	firstPoll chan struct{}            // closed when the first poll has finished
 	nextPoll  chan struct{}            // closed when the poll running or next to run finishes, then replaced
+
+	texts paneTextState // what pane_text events last said
 
 	blockersMu   sync.Mutex
 	lastBlockers []byte                  // the list last compared, as JSON; nil before the first
@@ -357,7 +376,8 @@ const MaxPageLimit = 200
 
 // handleConversation is one page of a pane's conversation: the newest one,
 // or the one before ?before=<cursor>, with ?limit=<n> (default 50). A pane
-// with no transcript is an empty page at the start.
+// with no transcript is an empty page at the start, or its screen for another
+// engine's seat (screenPage).
 func (s *Server) handleConversation(w http.ResponseWriter, r *http.Request) {
 	if s.notYetRead(w) {
 		return
@@ -385,7 +405,7 @@ func (s *Server) handleConversation(w http.ResponseWriter, r *http.Request) {
 		if rg.Name != rigName {
 			continue
 		}
-		panes, err := s.cfg.Backend.Panes(rg)
+		panes, err := s.cfg.Backend.PanesFor(rg, paneName)
 		if err != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no running rig " + rigName})
 			return
@@ -394,14 +414,16 @@ func (s *Server) handleConversation(w http.ResponseWriter, r *http.Request) {
 			if ps.Name != paneName {
 				continue
 			}
-			if ps.SessionFile == "" {
-				writeJSON(w, http.StatusOK, Page{Messages: []Message{}, StartReached: true})
-				return
+			pg := Page{Messages: []Message{}, StartReached: true}
+			err := errNoTranscript
+			if ps.SessionFile != "" {
+				var got Page
+				if got, err = ReadPage(ps.SessionFile, before, limit); err == nil {
+					pg = got
+				}
 			}
-			pg, err := ReadPage(ps.SessionFile, before, limit)
-			if err != nil {
-				writeJSON(w, http.StatusOK, Page{Messages: []Message{}, StartReached: true})
-				return
+			if err != nil && ps.OtherEngine && !ps.SaidNothing {
+				pg = s.screenPage(rg, paneName)
 			}
 			writeJSON(w, http.StatusOK, pg)
 			return

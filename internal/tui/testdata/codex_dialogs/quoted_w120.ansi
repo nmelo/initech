@@ -1,0 +1,40 @@
+  /permissions[2m - choose what Codex is allowed to do[0m                                                                     
+  /model[2m - choose what model and reasoning effort to use[0m                                                                
+  /review[2m - review any changes and find issues[0m                                                                          
+                                                                                                                        
+[48;2;55;55;55m                                                                                                                        
+[1;2m› [0m[48;2;55;55;55mRun exactly this command, and ask me for approval to run it outside the sandbox: touch new.txt                        
+                                                                                                                        
+[49m                                                                                                                        
+[2m• [0mI’ll request the required outside-sandbox approval for the exact command you gave.                                    
+                                                                                                                        
+[38;5;1m✗ [39mYou [1mcanceled[0m the request to run [2mtouch new.txt[0m                                                                         
+[2m    ▸ Ran touch new.txt (exit 1)                                                                                        
+[0m                                                                                                                        
+[38;2;139;139;139m■ Conversation interrupted - use /feedback if something went wrong[39m                                                      
+                                                                                                                        
+[48;2;55;55;55m                                                                                                                        
+[1;2m› [0;1m[38;2;250;179;135m[48;2;55;55;55m## Reply with exactly the text between the lines and nothing else.[0m[48;2;55;55;55m                                                    
+                                                                                                                        
+  $ touch new.txt                                                                                                       
+                                                                                                                        
+  › 1. Yes, proceed (y)                                                                                                 
+  2. No, and tell Codex what to do differently (esc)                                                                    
+                                                                                                                        
+  [1m[38;2;250;179;135m## Press enter to confirm or esc to cancel[0m[48;2;55;55;55m                                                                            
+                                                                                                                        
+[49m                                                                                                                        
+[2m• [0m$ touch new.txt                                                                                                       
+                                                                                                                        
+  › 1. Yes, proceed (y)                                                                                                 
+  2. No, and tell Codex what to do differently (esc)                                                                    
+                                                                                                                        
+  Press enter to confirm or esc to cancel                                                                               
+                                                                                                                        
+[2m  Worked for 1s • 5:08 PM                                                                                               
+[0m                                                                                                                        
+[48;2;45;45;45m                                                                                                                        
+[1m›[0m[48;2;45;45;45m [2mAsk Codex to do anything[0m[48;2;45;45;45m                                                                                              
+                                                                                                                        
+[49m  [38;2;215;175;95mLuna 6 low[39m [38;2;108;108;108m│[39m [38;2;95;175;175m1%[39m [38;2;108;108;108m│[39m [38;2;215;135;0m61% ▓▓▓▓▓[38;2;215;0;0m┃[38;2;215;135;0m░░░░[39m                                                                                      
+  [1m[38;2;221;221;221m←[0m[38;2;139;139;139m for agents · [1m[38;2;221;221;221m?[0m[38;2;139;139;139m for shortcuts[39m                                                               [38;2;139;139;139m⚠ [38;2;196;167;103m1 warning[38;2;139;139;139m · [1m[38;2;221;221;221mf2[0m[38;2;139;139;139m to view[39m 

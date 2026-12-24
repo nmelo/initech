@@ -1,0 +1,40 @@
+                    
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.177.3)[0m            
+     [2m/home/user/work/projects/demo[0m      
+                    
+[2m  To get started, describe a task or try one of these commands:[0m                 
+                    
+  /init[2m - create an AGENTS.md file with instructions for Codex[0m                  
+  /status[2m - show current session configuration[0m                                  
+  /permissions[2m - choose what Codex is allowed to do[0m                             
+  /model[2m - choose what model and reasoning effort to use[0m                        
+  /review[2m - review any changes and find issues[0m                                  
+                    
+[48;2;55;55;55m                                                                                
+[1;2m› [0m[48;2;55;55;55mRun exactly this command, and ask me for approval to run it outside the       
+  sandbox: touch new.txt                                                        
+                                                                                
+[49m                    
+[2m• [0mI’ll request the required outside-sandbox approval for the exact command you  
+  gave.             
+                    
+[2m    ▸ Running touch new.txt                                                     
+[0m                    
+                    
+                    
+                    
+[48;2;45;45;45m                                                                                
+  [1mWould you like to run the following command?[0m[48;2;45;45;45m                                  
+                                                                                
+  Environment: [1mlocal[0m[48;2;45;45;45m                                                            
+                                                                                
+  Reason: [3mMay I run exactly `touch new.txt` outside the sandbox as requested?[0m[48;2;45;45;45m   
+                                                                                
+  $ [38;2;137;180;250mtouch[38;2;205;214;244m new.txt[39m                                                               
+                                                                                
+                                                                                
+[1m[38;2;0;0;46m[48;2;99;168;248m› 1. Yes, proceed ([38;2;59;59;59my[38;2;0;0;46m)                                                           
+[0m[48;2;45;45;45m  2. Yes, and don't ask again for commands that start with `touch new.txt` ([1m[38;2;221;221;221mp[0m[48;2;45;45;45m)  
+  3. No, and tell Codex what to do differently ([1m[38;2;221;221;221mesc[0m[48;2;45;45;45m)                            
+                                                                                
+[49m  [2mPress [0;1m[38;2;221;221;221menter[0;2m to confirm or [0;1m[38;2;221;221;221mesc[0;2m to cancel                                       

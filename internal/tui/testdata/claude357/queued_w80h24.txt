@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Haiku 5.5 with medium effort · Claude Ultra
+ ▝▝   ▝▝   /home/user/made/up/demo/files
+
+
+❯ Run the shell command: sleep 12
+
+⏺ Pause for 12 seconds · 9s
+  ⎿  $ sleep 12 (10s)
+     (ctrl+b to run in background)
+
+❯ and then say plum
+  ⎿  Queued · ctrl+enter to send now
+
+
+
+✢ Dilly-dallying… (11s · ↓ 81 tokens)
+
+────────────────────────────────────────────────────────────────────────────────
+❯ [2mPress[22m [2mup[22m [2mto[22m [2medit[22m [2mqueued[22m [2mmessages[22m
+────────────────────────────────────────────────────────────────────────────────
+  Haiku 5.5 medium │ Other │ 6% │ 57% ▓▓┃▓▓▓░░░░
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← 2 agents

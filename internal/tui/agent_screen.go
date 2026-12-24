@@ -46,6 +46,15 @@ func (p *Pane) agentReader() agentReader {
 // prompt: an agent's key is never delivered there (keystrokeAgentTrust).
 const agentFolderTrust = "folder trust"
 
+// codexShortcuts is Codex's own help, which the operator opens and which asks
+// nothing.
+const codexShortcuts = "shortcuts"
+
+// codexHooksReview is Codex's question whether hooks that are new or changed
+// may run, which they do outside its sandbox: the question itself, and the list
+// behind its "Review hooks".
+const codexHooksReview = "hooks review"
+
 type agentFrame struct {
 	screen        []string // the whole screen, for a Claude box only (boxText.frame)
 	box           bool
@@ -268,6 +277,25 @@ func codexTrustShown(rows []string, prompt int) bool {
 	return strings.Contains(compactPromptText(strings.ToLower(strings.Join(rows, "\n"))), codexTrustQuestion)
 }
 
+// codexEndsWith reports a screen whose last words are keys, a menu's key row,
+// which a narrow pane wraps over rows.
+func codexEndsWith(rows []string, keys string) bool {
+	end := ""
+	for i := len(rows) - 1; i >= 0; i-- {
+		row := strings.TrimSpace(rows[i])
+		if row == "" {
+			return false
+		}
+		if end = strings.TrimSpace(row + " " + end); end == keys {
+			return true
+		}
+		if !strings.HasSuffix(keys, end) {
+			return false
+		}
+	}
+	return false
+}
+
 func readCodexFrame(rows []string, bottomBlank bool) agentFrame {
 	last := strings.TrimSpace(rows[len(rows)-1])
 	switch last {
@@ -275,11 +303,37 @@ func readCodexFrame(rows []string, bottomBlank bool) agentFrame {
 		return agentFrame{dialog: true, dialogName: "update picker"}
 	case "enter continue · esc back", "enter continue · esc back · ⌃c quit":
 		return agentFrame{dialog: true, dialogName: agentFolderTrust}
-	case "Press enter to confirm or esc to cancel":
-		return agentFrame{dialog: true, dialogName: "command approval"}
 	case "? / esc close":
-		return agentFrame{dialog: true, dialogName: "shortcuts"}
+		return agentFrame{dialog: true, dialogName: codexShortcuts}
 	}
+	switch {
+	case codexEndsWith(rows, "Press enter to confirm or esc to cancel"):
+		return agentFrame{dialog: true, dialogName: codexApproval}
+	case codexEndsWith(rows, "enter confirm · esc skip"), codexEndsWith(rows, "t trust all · enter review · esc close"):
+		return agentFrame{dialog: true, dialogName: codexHooksReview}
+	}
+	return readCodexBox(rows, bottomBlank)
+}
+
+// readCodexLiveBox reads a screen whose input box is known to be there, so that
+// a menu's key row at its end is text in the box.
+func readCodexLiveBox(rows []string) agentFrame {
+	height := len(rows)
+	for len(rows) > 0 && strings.TrimSpace(rows[len(rows)-1]) == "" {
+		rows = rows[:len(rows)-1]
+	}
+	if len(rows) < 2 {
+		return agentFrame{}
+	}
+	if len(rows) == height {
+		return readCodexBox(rows, false)
+	}
+	// With the blank row that ends the box. Without it, and no status under it,
+	// the last paragraph of the text would be taken for one.
+	return readCodexBox(rows[:len(rows)+1], true)
+}
+
+func readCodexBox(rows []string, bottomBlank bool) agentFrame {
 	if name, ok := codexToolQuestion(rows); ok {
 		return agentFrame{dialog: true, dialogName: name}
 	}

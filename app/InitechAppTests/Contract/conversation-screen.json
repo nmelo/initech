@@ -1,0 +1,21 @@
+{
+  "session": "",
+  "messages": [
+    {
+      "id": "initech-screen-said",
+      "at": "2026-10-31T22:00:00Z",
+      "kind": "system",
+      "text": "initech cannot read this agent's conversation. This is its screen at 22:00; open the pane again for a newer one."
+    },
+    {
+      "id": "initech-screen-text",
+      "at": "2026-10-31T22:00:00Z",
+      "kind": "screen",
+      "text": "Bash command\n\n  make check-fast\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No"
+    }
+  ],
+  "start_reached": true,
+  "before": 0,
+  "skipped_lines": 0
+}
+

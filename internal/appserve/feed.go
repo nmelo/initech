@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -21,7 +22,7 @@ const FeedKeepalive = 15 * time.Second
 type Event struct {
 	ID   int64     `json:"id"`
 	At   time.Time `json:"at"`
-	Type string    `json:"type"` // pane_state, stuck, waiting_item, transcript, blockers
+	Type string    `json:"type"` // pane_state, pane_text, stuck, waiting_item, transcript, blockers
 	Data any       `json:"data"`
 }
 
@@ -35,11 +36,14 @@ type Feed struct {
 	next    int64
 	events  []Event
 	changed chan struct{} // closed and replaced on every publish
+
+	listeners atomic.Int32  // open streams
+	joined    chan struct{} // holds one value after a stream opened
 }
 
 // NewFeed is an empty feed on clock now.
 func NewFeed(now func() time.Time) *Feed {
-	return &Feed{now: now, keepalive: FeedKeepalive, next: 1, changed: make(chan struct{})}
+	return &Feed{now: now, keepalive: FeedKeepalive, next: 1, changed: make(chan struct{}), joined: make(chan struct{}, 1)}
 }
 
 // Publish adds an event and wakes every subscriber.
@@ -87,6 +91,19 @@ func (f *Feed) Since(id int64) (events []Event, wake <-chan struct{}, lost bool)
 	return events, f.changed, lost
 }
 
+// Listeners is how many phones are on the feed now.
+func (f *Feed) Listeners() int { return int(f.listeners.Load()) }
+
+// listen counts a stream in, and out again when the func it returns runs.
+func (f *Feed) listen() (done func()) {
+	f.listeners.Add(1)
+	select {
+	case f.joined <- struct{}{}:
+	default:
+	}
+	return func() { f.listeners.Add(-1) }
+}
+
 // Last is the id of the newest event, 0 for none.
 func (f *Feed) Last() int64 {
 	f.mu.Lock()
@@ -125,6 +142,7 @@ func serveFeed(f *Feed, w http.ResponseWriter, r *http.Request, authorized func(
 	w.WriteHeader(http.StatusOK)
 	fl.Flush()
 
+	defer f.listen()()
 	keep := time.NewTicker(f.keepalive)
 	defer keep.Stop()
 	for {

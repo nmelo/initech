@@ -62,7 +62,7 @@ func TestLongTitleScrolled_TheBoxIsFound(t *testing.T) {
 		if text, scrolled := submitBox(screen); !scrolled || !strings.HasSuffix(stripSpace(sixHundred()), stripSpace(text)) {
 			t.Errorf("%d columns: scrolled %v, text %q", cols, scrolled, text)
 		}
-		if d := claudeDraft(screen, cols); d != nil {
+		if d := claudeDraft(paneFrame{width: cols, rows: screen, message: screen, ink: make([]rowInk, len(screen))}); d != nil {
 			t.Errorf("%d columns: a scrolled box gave the draft %q, want not known", cols, *d)
 		}
 	}

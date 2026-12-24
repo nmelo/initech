@@ -85,10 +85,18 @@ type PaneInfo struct {
 	// asking for detail.
 	ContextSoon *int `json:"context_soon,omitempty"`
 
+	// Engine is the engine the pane's seat runs (EngineClaude and the rest),
+	// sent with detail for a pane this process runs; omitted when not known.
+	Engine string `json:"engine,omitempty"`
+
 	// SessionFile is the pane's newest Claude Code session transcript, the
-	// file its journal reads, sent with detail only (initech app-serve
-	// renders it as the conversation). Empty for a pane with none.
+	// file its journal reads, or the conversation file a Codex seat holds open,
+	// sent with detail only (initech app-serve renders it as the conversation).
+	// Empty for a pane with none.
 	SessionFile string `json:"session_file,omitempty"`
+	// SessionNone says a Codex, Grok or agy seat is known to hold no conversation yet: it
+	// has said nothing. An empty SessionFile without it is not known.
+	SessionNone bool `json:"session_none,omitempty"`
 
 	// Strip is the agent's list strip, its items exactly as set and in its
 	// order, always sent: [] for a pane this process runs that has none (a
@@ -139,9 +147,12 @@ type PaneAccount struct {
 // (paneContext). This waits on the emulator lock and runs on the IPC
 // goroutine. A stopped pane's screen is stale, so it is not read.
 func fillPaneDetail(info *PaneInfo, pv PaneView) {
-	if p, ok := pv.(*Pane); ok && p != nil && p.jsonlDir != "" {
-		// A stopped pane's transcript is still its conversation.
-		info.SessionFile = p.newestTranscript()
+	if p, ok := pv.(*Pane); ok && p != nil {
+		info.Engine = p.Engine()
+		if p.jsonlDir != "" && KeepsClaudeTranscript(info.Engine) {
+			// A stopped pane's transcript is still its conversation.
+			info.SessionFile = p.newestTranscript()
+		}
 	}
 	if pv == nil || !info.Alive {
 		return
@@ -150,15 +161,21 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 	if emu == nil {
 		return
 	}
-	rows := emuRowsBlocking(emu)
 	p, _ := pv.(*Pane)
+	emu.Lock()
+	frame := copyPaneFrame(p, emu.Emulator)
+	emu.Unlock()
+	// The footer and the banner keep a space for each blank column.
+	rows, width := frame.rows, frame.width
 	if p != nil && p.agentReader() == grokReader {
 		info.ContextPercent, info.Banner = grokStatus(rows, info.ModalLatched)
 		return
 	}
-	width := emu.Width()
 	f := parseFooter(rows, width)
 	ctx, user, model := paneContext(f, p)
+	if !KeepsClaudeTranscript(info.Engine) {
+		user = f.User // the account cla has active is Claude's, not this seat's
+	}
 	info.ContextPercent = ctx
 	if f.Shells != nil || f.Monitors != nil || f.Tasks != nil {
 		info.Background = &PaneBackground{Shells: f.Shells, Monitors: f.Monitors, Tasks: f.Tasks}
@@ -166,13 +183,31 @@ func fillPaneDetail(info *PaneInfo, pv PaneView) {
 	if user != nil || model != nil {
 		info.Account = &PaneAccount{User: user, Model: model}
 	}
-	info.Banner = bannerKind(rows, info.ModalLatched)
-	if p != nil && info.Banner == bannerNone && p.agentReader() == codexReader && p.codexQuestionOpen() {
-		info.Banner = bannerPicker
+	info.Banner, info.Draft = paneBannerAndDraft(p, frame, info.ModalLatched)
+}
+
+// paneBannerAndDraft is a live pane's banner and the text left unsent in its
+// box, from one copy of its screen; p is nil for a pane another process runs.
+// The list and the question for changed texts (pane_text.go) both read here.
+func paneBannerAndDraft(p *Pane, f paneFrame, latched bool) (banner string, draft *string) {
+	rows := f.rows
+	if p != nil && p.agentReader() == grokReader {
+		_, banner = grokStatus(rows, latched)
+		return banner, nil
 	}
-	if p != nil && info.Banner == bannerNone {
-		info.Draft = p.statusDraft(rows, width)
+	banner = bannerKind(rows, latched)
+	if p == nil {
+		return banner, nil
 	}
+	if !KeepsClaudeTranscript(p.Engine()) && (banner == bannerNone || banner == bannerUnknown) {
+		if b := agentBanner(p.agentFrameFrom(rows)); b != "" {
+			banner = b
+		}
+	}
+	if banner == bannerNone {
+		draft = p.statusDraft(f)
+	}
+	return banner, draft
 }
 
 // beadStaleOf reports pv's stale-bead mark; false for a pane without one.
@@ -260,6 +295,14 @@ func dispatchIPC(h IPCHost, conn net.Conn, req IPCRequest, rawJSON []byte) {
 			for i := range panes {
 				fillPaneDetail(&panes[i], views[i])
 			}
+			if t, isTUI := h.(*TUI); isTUI {
+				files := t.conversationsOf(views, req.Target)
+				for i := range panes {
+					if f, ok := files[panes[i].Name]; ok {
+						t.fillSeat(&panes[i], f)
+					}
+				}
+			}
 		} else {
 			panes, ok = h.AllPanes()
 		}
@@ -282,6 +325,20 @@ func dispatchIPC(h IPCHost, conn net.Conn, req IPCRequest, rawJSON []byte) {
 			response.Fleet = source.FleetSnapshot()
 		}
 		writeIPCResponse(conn, response)
+
+	case PaneTextAction:
+		t, isTUI := h.(*TUI)
+		if !isTUI {
+			writeIPCResponse(conn, IPCResponse{Error: fmt.Sprintf("unknown action %q", req.Action)})
+			return
+		}
+		answer, ok := t.paneTextsSince(req.Mark)
+		if !ok {
+			writeIPCResponse(conn, IPCResponse{Error: "shutting down"})
+			return
+		}
+		data, _ := json.Marshal(answer)
+		writeIPCResponse(conn, IPCResponse{OK: true, Data: string(data)})
 
 	case "dnd":
 		handleIPCDND(h, conn, req)

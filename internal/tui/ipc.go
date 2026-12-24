@@ -70,6 +70,7 @@ type IPCRequest struct {
 	PaneKey  string   `json:"pane_key,omitempty"`
 	FromApp  bool     `json:"from_app,omitempty"`  // keystroke: app input starts the typing pause, unlike a CLI key.
 	Keys     []string `json:"keys,omitempty"`      // keystroke: the key names, in order
+	Mark     string   `json:"mark,omitempty"`      // pane_text: the mark of the last answer, "" for none.
 	Detail   bool     `json:"detail,omitempty"`    // list: also read each pane's footer and dialog (status --json).
 	ForSec   int      `json:"for_sec,omitempty"`   // dnd on: end after this many seconds, not at turn end.
 	UntilOff bool     `json:"until_off,omitempty"` // dnd on: hold through turn ends until dnd off (ini-pt3j).

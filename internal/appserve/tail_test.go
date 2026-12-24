@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -92,7 +94,7 @@ func TestTail_StartsAtTheEndAndReadsWholeLines(t *testing.T) {
 	}
 
 	next := filepath.Join(t.TempDir(), "sess-2.jsonl")
-	os.WriteFile(next, []byte(tline("user", "s2", t0, "new session")+"\n"), 0o600)
+	os.WriteFile(next, []byte(tline("user", "s2", time.Unix(1_800_000_000, 0), "new session")+"\n"), 0o600)
 	b.mu.Lock()
 	b.panes["/r/alpha"] = []PaneState{{Name: "eng1", State: "idle", SessionFile: next}}
 	b.mu.Unlock()
@@ -129,4 +131,139 @@ func TestTail_NoTranscriptAndAMalformedLineSendNothing(t *testing.T) {
 	if len(got) != 1 || got[0].Data.(TranscriptEvent).Message.Text != "still here" {
 		t.Errorf("events = %+v, want only the good line", got)
 	}
+}
+
+// A pane that goes back to an older conversation (a resume) sends none of its
+// history: only what was written since a pane list last named the other file.
+// The same for a file that flips there and back.
+func TestTail_AResumedConversationIsNotSentAgain(t *testing.T) {
+	at := func(s int) time.Time { return time.Unix(1_800_000_000+int64(s), 0) }
+	cur := writeTranscript(t, []string{tline("user", "c1", at(-50), "current")})
+	old := filepath.Join(t.TempDir(), "old.jsonl")
+	if err := os.WriteFile(old, []byte(tline("user", "o1", at(-900), "old one")+"\n"+tline("assistant", "o2", at(-899), "old two")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clk := &lockedClock{t: at(0)}
+	b := &fakeBackend{rigs: []Rig{{Name: "alpha", Root: "/r/alpha"}}}
+	s := New(Config{Backend: b, Digest: shaToken(), HasToken: true, Now: clk.Now})
+	name := func(path string) {
+		b.mu.Lock()
+		b.panes = map[string][]PaneState{"/r/alpha": {{Name: "eng1", State: "idle", SessionFile: path}}}
+		b.mu.Unlock()
+		s.Poll()
+		s.tailOnce()
+	}
+	name(cur)
+	appendLine(t, old, tline("user", "o3", at(12), "typed after the resume"))
+	clk.Add(30 * time.Second)
+	name(old)
+	clk.Add(30 * time.Second)
+	name(cur)
+	clk.Add(30 * time.Second)
+	name(old)
+	var got []string
+	for _, e := range eventsOf(s, 0, "transcript") {
+		got = append(got, e.Data.(TranscriptEvent).Message.Text)
+	}
+	if strings.Join(got, "; ") != "typed after the resume" {
+		t.Errorf("sent %q, want only what was typed after the resume, once", got)
+	}
+}
+
+// tailTrial is a pane whose file the pane list names, and what the feed got.
+type tailTrial struct {
+	*testing.T
+	s   *Server
+	b   *fakeBackend
+	clk *lockedClock
+}
+
+func newTailTrial(t *testing.T) *tailTrial {
+	clk := &lockedClock{t: time.Unix(1_800_000_000, 0)}
+	b := &fakeBackend{rigs: []Rig{{Name: "alpha", Root: "/r/alpha"}}}
+	return &tailTrial{t, New(Config{Backend: b, Digest: shaToken(), HasToken: true, Now: clk.Now}), b, clk}
+}
+
+// list is a pane list read s seconds in that names file, and the look after.
+func (r *tailTrial) list(s int, file string) {
+	r.clk.Add(time.Unix(1_800_000_000+int64(s), 0).Sub(r.clk.Now()))
+	r.b.mu.Lock()
+	r.b.panes = map[string][]PaneState{"/r/alpha": {{Name: "eng1", State: "idle", SessionFile: file}}}
+	r.b.mu.Unlock()
+	r.s.Poll()
+	r.s.tailOnce()
+}
+
+func (r *tailTrial) want(texts ...string) {
+	r.Helper()
+	var got []string
+	for _, e := range eventsOf(r.s, 0, "transcript") {
+		got = append(got, e.Data.(TranscriptEvent).Message.Text)
+	}
+	if strings.Join(got, "; ") != strings.Join(texts, "; ") {
+		r.Errorf("the feed got %q, want %q", got, texts)
+	}
+}
+
+// ini-k5he, lead2: a pane list can still name the old file after the new
+// conversation began (a list read in between, a Codex seat's file known from
+// up to a minute ago). The first message after a clear is sent all the same.
+func TestTail_ALateListDoesNotLoseTheFirstMessageAfterAClear(t *testing.T) {
+	r := newTailTrial(t)
+	at := func(s int) time.Time { return time.Unix(1_800_000_000+int64(s), 0) }
+	old := writeTranscript(t, []string{tline("user", "o1", at(-50), "old")})
+	r.list(0, old)
+	next := filepath.Join(t.TempDir(), "next.jsonl")
+	if err := os.WriteFile(next, []byte(tline("user", "n1", at(10), "first after the clear")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.list(30, old)
+	r.list(60, old)
+	r.list(90, next)
+	r.want("first after the clear")
+	r.list(120, next)
+	r.want("first after the clear")
+}
+
+// A seat that had said nothing has no file (a Codex seat has none until then).
+// Its first message is sent, and a conversation resumed there is not replayed.
+func TestTail_TheFirstMessageOfASeatThatHadNoFile(t *testing.T) {
+	r := newTailTrial(t)
+	at := func(s int) time.Time { return time.Unix(1_800_000_000+int64(s), 0) }
+	r.list(0, "")
+	r.list(30, "")
+	r.list(60, writeTranscript(t, []string{tline("user", "o1", at(-900), "long ago"), tline("user", "n1", at(40), "hello")}))
+	r.want("hello")
+}
+
+// A conversation with no message yet, then another: nothing old is replayed.
+func TestTail_FromAFileWithNoMessage(t *testing.T) {
+	r := newTailTrial(t)
+	at := func(s int) time.Time { return time.Unix(1_800_000_000+int64(s), 0) }
+	r.list(0, writeTranscript(t, []string{`{"type":"mode"}`}))
+	r.list(30, writeTranscript(t, []string{tline("user", "o1", at(-900), "long ago"), tline("user", "n1", at(20), "hello")}))
+	r.want("hello")
+}
+
+// lead2, ini-k5he: the first read of the file a pane moved to can fail. The
+// next one still sends only what is new, not the resumed conversation.
+func TestTail_AFailedFirstReadOfAResumedFileSendsNoHistory(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs a file that cannot be read")
+	}
+	r := newTailTrial(t)
+	at := func(s int) time.Time { return time.Unix(1_800_000_000+int64(s), 0) }
+	r.list(0, writeTranscript(t, []string{tline("user", "c1", at(-50), "current")}))
+	old := writeTranscript(t, []string{tline("user", "o1", at(-900), "old one"), tline("user", "o2", at(-899), "old two")})
+	if err := os.Chmod(old, 0); err != nil {
+		t.Fatal(err)
+	}
+	r.list(30, old)
+	if err := os.Chmod(old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	appendLine(t, old, tline("user", "o3", at(35), "typed after the resume"))
+	r.s.tailOnce()
+	r.s.tailOnce()
+	r.want("typed after the resume")
 }

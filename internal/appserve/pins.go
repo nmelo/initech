@@ -1,6 +1,7 @@
 package appserve
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,16 +96,36 @@ func validatePins(pins []Pin) error {
 	return nil
 }
 
+// pinsVersion names a pinned list as LoadPins gives it, for the ETag header: a
+// digest of the list, so nothing more is stored and it is the same after a
+// restart.
+func pinsVersion(pins []Pin) string {
+	raw, _ := json.Marshal(pins) // a list of texts and numbers: it cannot fail
+	return fmt.Sprintf(`"%x"`, sha256.Sum256(raw))
+}
+
+// writePins answers with a pinned list and its version.
+func writePins(w http.ResponseWriter, pins []Pin) {
+	w.Header().Set("ETag", pinsVersion(pins))
+	writeJSON(w, http.StatusOK, pins)
+}
+
 func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store") // no device answers itself from an old copy
 	pins, err := LoadPins(s.cfg.StateDir)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, pins)
+	writePins(w, pins)
 }
 
+// handlePutPins replaces the stored list. With an If-Match header it does so
+// only while the stored list is the one that version names, so a save made
+// from an old copy never erases another device's; without one, from an app
+// that knows no versions, always.
 func (s *Server) handlePutPins(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxPinsBodyKB<<10+1))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -121,11 +142,27 @@ func (s *Server) handlePutPins(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body is not a list of pins"})
 		return
 	}
+	if err := validatePins(pins); err != nil { // before its version: refused as ever
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	s.pinsMu.Lock()
 	defer s.pinsMu.Unlock()
+	if from, versioned := r.Header["If-Match"]; versioned {
+		stored, err := LoadPins(s.cfg.StateDir)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if now := pinsVersion(stored); len(from) != 1 || from[0] != now {
+			w.Header().Set("ETag", now)
+			writeJSON(w, http.StatusPreconditionFailed, map[string]string{"error": "the pins changed on another device; read them again"})
+			return
+		}
+	}
 	if err := SavePins(s.cfg.StateDir, pins); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, pins)
+	writePins(w, pins)
 }

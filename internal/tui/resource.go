@@ -985,6 +985,7 @@ func (t *TUI) resumePaneDrain(pane *Pane, senderName string, asyncDrain bool) er
 		// Keep the old pane parked with its mail until we know which
 		// child lives. Never save the one-shot selector for restart.
 		np.cfg.Command = cfg.Command
+		np.codexThread = thread
 		np.safeGo = t.safeGo
 		np.startTerminal()
 		ready := np.codexResumeReady(t.quitCh, deadline)

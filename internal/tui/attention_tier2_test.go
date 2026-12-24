@@ -47,6 +47,17 @@ func codexPane(name string) *Pane {
 	return p
 }
 
+// tier2AfterAWhile looks at p's screen now and again once an unreadable Codex
+// screen may be judged by its words.
+func tier2AfterAWhile(p *Pane) {
+	orig, at := paneClock, time.Now()
+	defer func() { paneClock = orig }()
+	paneClock = func() time.Time { return at }
+	p.refreshTier2WaitingState()
+	at = at.Add(codexUnreadAfter)
+	p.refreshTier2WaitingState()
+}
+
 // ── Detection on the real specimens ─────────────────────────────────
 
 func TestHasTier2Dialog_DetectsTheCapturedCodexDialogs(t *testing.T) {
@@ -84,7 +95,7 @@ func TestRefreshTier2WaitingState_RaisesAtTheSilentTierOnly(t *testing.T) {
 	p := codexPane("qa4")
 	paint(t, p, codexTrustDialog...)
 
-	p.refreshTier2WaitingState()
+	tier2AfterAWhile(p)
 
 	waiting, _, preview := p.WaitingInput()
 	if !waiting {
@@ -106,7 +117,7 @@ func TestRefreshTier2WaitingState_RaisesAtTheSilentTierOnly(t *testing.T) {
 func TestRefreshTier2WaitingState_NeverChimes(t *testing.T) {
 	p := codexPane("qa4")
 	paint(t, p, codexHookReviewDialog...)
-	p.refreshTier2WaitingState()
+	tier2AfterAWhile(p)
 
 	tu, c := chimeTUI(p)
 	start := time.Now()
@@ -123,13 +134,13 @@ func TestRefreshTier2WaitingState_NeverChimes(t *testing.T) {
 func TestRefreshTier2WaitingState_ClearsWhenTheDialogGoes(t *testing.T) {
 	p := codexPane("qa4")
 	paint(t, p, codexTrustDialog...)
-	p.refreshTier2WaitingState()
+	tier2AfterAWhile(p)
 	if waiting, _, _ := p.WaitingInput(); !waiting {
 		t.Fatal("setup: not waiting")
 	}
 
 	paint(t, p, "› ", "codex got on with it")
-	p.refreshTier2WaitingState()
+	tier2AfterAWhile(p)
 
 	if waiting, _, _ := p.WaitingInput(); waiting {
 		t.Error("codex row survived the dialog leaving the screen")
@@ -139,7 +150,10 @@ func TestRefreshTier2WaitingState_ClearsWhenTheDialogGoes(t *testing.T) {
 func TestRefreshTier2WaitingState_DeadPaneClearsTheRow(t *testing.T) {
 	p := codexPane("qa4")
 	paint(t, p, codexTrustDialog...)
-	p.refreshTier2WaitingState()
+	tier2AfterAWhile(p)
+	if waiting, _, _ := p.WaitingInput(); !waiting {
+		t.Fatal("setup: not waiting")
+	}
 
 	p.mu.Lock()
 	p.alive = false
