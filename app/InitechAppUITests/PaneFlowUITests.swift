@@ -807,7 +807,9 @@ final class PaneFlowUITests: XCTestCase {
                 last = app.staticTexts["Noted. Nothing else changed."]
                 XCTAssertTrue(last.waitForExistence(timeout: 15))
             }
+            Thread.sleep(forTimeInterval: 2)
             let room = under(last)
+            XCTAssertLessThan(room, 44, "control: \(tall): the first measure has empty room already (32 is right)")
             for side in [UIDeviceOrientation.portrait, .landscapeLeft] {
                 XCUIDevice.shared.orientation = side
                 Thread.sleep(forTimeInterval: 2)
@@ -830,7 +832,10 @@ final class PaneFlowUITests: XCTestCase {
         server?.setTranscript(rig: "initech", pane: paneA, [
             Message(id: "a1", at: nil, kind: .agent, text: "I look at the shelf.", footer: nil, tool: nil),
             Message(id: "a2", at: nil, kind: .tool, text: "Read shelf.txt", footer: nil, tool: Message.Tool(name: "Read", summary: "shelf.txt", detail: "the shelf is short")),
-            Message(id: "a3", at: nil, kind: .agent, text: "It is short.", footer: nil, tool: nil)], pageSize: 50)
+            Message(id: "a3", at: nil, kind: .agent, text: "It is short.", footer: nil, tool: nil),
+            Message(id: "a4", at: nil, kind: .tool, text: "Read bay.txt", footer: nil, tool: Message.Tool(name: "Read", summary: "bay.txt", detail: "the bay is wide")),
+            Message(id: "a5", at: nil, kind: .tool, text: "Bash measure", footer: nil, tool: Message.Tool(name: "Bash", summary: "measure", detail: "four millimetres")),
+            Message(id: "a6", at: nil, kind: .agent, text: "Four.", footer: nil, tool: nil)], pageSize: 50)
         launch()
         unpinAll()
         pinFromRigs([paneA])
@@ -841,9 +846,19 @@ final class PaneFlowUITests: XCTestCase {
         XCTAssertFalse(element("the shelf is short").exists, "control: it is open already")
         run.tap()
         XCTAssertTrue(element("the shelf is short").waitForExistence(timeout: 5))
+        // A run of several calls: opened, and in it one call.
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tool runs: '")).firstMatch.tap()
+        let call = app.buttons["Tool run Bash"]
+        XCTAssertTrue(call.waitForExistence(timeout: 5))
+        call.tap()
+        XCTAssertTrue(element("four millimetres").waitForExistence(timeout: 5))
         foldKey.tap()
         Thread.sleep(forTimeInterval: 2)
         XCTAssertTrue(element("the shelf is short").exists, "folding closed it")
+        XCTAssertTrue(element("four millimetres").exists, "folding closed the call in the longer run")
+        XCTAssertFalse(element("the bay is wide").exists, "a call he did not open is open")
+        call.tap()
+        XCTAssertTrue(element("four millimetres").waitForNonExistence(timeout: 5), "the call does not close any more")
         run.tap()
         XCTAssertTrue(element("the shelf is short").waitForNonExistence(timeout: 5), "it does not close any more")
     }

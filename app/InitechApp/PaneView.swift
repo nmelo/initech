@@ -157,7 +157,9 @@ struct PaneView: View {
                                 frames.of[row.id] = now
                                 keepPlace()
                             }
-                            .onDisappear { frames.of[row.id] = nil }
+                            // The rows of a list that was built anew go after the new ones
+                            // came, by the same ids: only this list's own may clear a place.
+                            .onDisappear { [number = build] in if number == build { frames.of[row.id] = nil } }
                         }
                     }
                     .scrollTargetLayout()
