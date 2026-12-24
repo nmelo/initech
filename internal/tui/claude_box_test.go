@@ -637,3 +637,26 @@ func TestClaudeBox_TheWordsThatWokeItAreNotTypedTwice(t *testing.T) {
 		}
 	})
 }
+
+// The automatic Enter compares without spaces, because a box can break a line at
+// one. An Enter somebody asks for needs the text exactly: with one space changed
+// it is another text.
+func TestClaudeBox_AnEnterByHandNeedsEverySpace(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		s := newBoxSeat(t, "claude")
+		s.set(func() { s.ignores = 99 })
+		s.send(boxNote)
+		b := s.p.boxText
+		if b == nil || !b.holdsByHand(s.p, b.frame(s.p)) {
+			t.Fatal("our own text in the box is not known")
+		}
+		s.set(func() { s.box = strings.Replace(boxNote, " ", "  ", 1) })
+		f := b.frame(s.p)
+		if !b.claudeHolds(s.p, f) {
+			t.Fatal("the fixture differs in more than a space")
+		}
+		if b.holdsByHand(s.p, f) {
+			t.Fatal("a text with a changed space is taken for ours")
+		}
+	})
+}
