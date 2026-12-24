@@ -86,8 +86,10 @@ func (s *Server) tailOnce() {
 				pos = tailPos{file: ps.SessionFile, newest: pos.newest, moved: true}
 			}
 			moved := pos.moved
-			msgs := s.readNew(&pos, st.Size())
+			msgs, taken := s.readNew(&pos, st.Size())
 			pos.moved = moved && pos.offset == 0
+			// What was sent and taken back between two looks is never told.
+			msgs, taken = apart(msgs, taken)
 			if since := pos.newest; moved {
 				msgs = slices.DeleteFunc(msgs, func(m Message) bool { return !m.At.After(since) })
 			}
@@ -101,6 +103,7 @@ func (s *Server) tailOnce() {
 				}
 			}
 			s.tails[key] = pos
+			s.publishTakenBack(rg.Name, ps.Name, taken)
 			for _, m := range msgs {
 				s.feed.Publish("transcript", TranscriptEvent{Rig: rg.Name, Pane: ps.Name, Message: m})
 			}
@@ -112,7 +115,7 @@ func (s *Server) tailOnce() {
 // when it has none.
 func (s *Server) newestIn(path string) time.Time {
 	at := time.Time{}
-	if pg, err := ReadPage(path, 0, 1); err == nil {
+	if pg, err := readPage(path, 0, 1, nil); err == nil {
 		for _, m := range pg.Messages {
 			if m.At.After(at) {
 				at = m.At
@@ -125,40 +128,59 @@ func (s *Server) newestIn(path string) time.Time {
 	return at
 }
 
+// apart is msgs without those taken back, and taken without those in msgs.
+func apart(msgs []Message, taken []string) ([]Message, []string) {
+	if len(taken) == 0 {
+		return msgs, nil
+	}
+	now := map[string]bool{}
+	for _, m := range msgs {
+		now[m.ID] = true
+	}
+	msgs = slices.DeleteFunc(msgs, func(m Message) bool { return slices.Contains(taken, m.ID) })
+	return msgs, slices.DeleteFunc(taken, func(id string) bool { return now[id] })
+}
+
 // readNew renders the whole lines between pos and size, moving pos past them;
-// a last line with no newline yet waits for the next look.
-func (s *Server) readNew(pos *tailPos, size int64) []Message {
+// a last line with no newline yet waits for the next look. taken are the ids of
+// what these lines took back.
+func (s *Server) readNew(pos *tailPos, size int64) (msgs []Message, taken []string) {
 	if size < pos.offset { // truncated or replaced: nothing to read back
 		pos.offset = size
-		return nil
+		return nil, nil
 	}
 	if size == pos.offset {
-		return nil
+		return nil, nil
 	}
 	if size-pos.offset > tailReadMax {
 		pos.offset = size
-		return nil
+		return nil, nil
 	}
 	f, r, err := openTail(pos.file)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer f.Close()
 	buf := make([]byte, size-pos.offset)
 	if _, err := f.ReadAt(buf, pos.offset); err != nil && err != io.EOF {
-		return nil
+		return nil, nil
 	}
 	end := bytes.LastIndexByte(buf, '\n')
 	if end < 0 {
-		return nil
+		return nil, nil
 	}
+	from := pos.offset
 	pos.offset += int64(end) + 1
 	for _, ln := range bytes.Split(buf[:end], []byte{'\n'}) {
 		if ln = bytes.TrimSpace(ln); len(ln) > 0 {
 			r.line(ln)
 		}
 	}
-	return r.messages()
+	msgs = r.messages()
+	if _, claude := r.(*renderer); claude {
+		taken = claudeNewlyTaken(f, from, pos.offset, msgs, bytes.Contains(buf[:end], markEmptyEnd))
+	}
+	return msgs, taken
 }
 
 // openTail opens the one file at path, without what a forked conversation has

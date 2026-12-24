@@ -338,7 +338,18 @@ func TestAppContract_FixturesAreWhatTheServiceWrites(t *testing.T) {
 	step.once(srv.RunWaiting)
 	step.once(srv.RunTail)
 
-	events := readFeed(t, hs.URL+"/v1/feed?since=0", []string{"pane_state", "stuck", "waiting_item", "transcript", "blockers", "pane_text"})
+	// A message is taken back: the next one hangs on the same line.
+	for _, id := range []string{"u9", "u10"} {
+		f, err := os.OpenFile(session, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.WriteString(`{"parentUuid":"a9","type":"user","uuid":"` + id + `","timestamp":"2026-10-31T21:59:40Z","message":{"role":"user","content":"never mind"}}` + "\n")
+		f.Close()
+		step.once(srv.RunTail)
+	}
+
+	events := readFeed(t, hs.URL+"/v1/feed?since=0", []string{"pane_state", "stuck", "waiting_item", "transcript", "blockers", "pane_text", "taken_back"})
 	for typ, data := range events {
 		got["feed-"+typ] = data
 	}

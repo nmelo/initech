@@ -125,6 +125,7 @@ type Server struct {
 	progressAsked map[string]cachedProgress // reports read on request, by rig root and prefix
 
 	tails     map[string]tailPos       // by rig root and pane; only RunTail's goroutine touches it
+	scans     claudeScans              // what was taken back in the conversations someone reads
 	waiting   map[string][]WaitingBead // by rig root: the beads in waiting_on_nelson at the last bd read
 	firstPoll chan struct{}            // closed when the first poll has finished
 	nextPoll  chan struct{}            // closed when the poll running or next to run finishes, then replaced
@@ -171,7 +172,7 @@ func New(cfg Config) *Server {
 	if cfg.StuckAfter <= 0 {
 		cfg.StuckAfter = DefaultStuckAfter
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), statuses: map[string]cachedStatus{}, progressAsked: map[string]cachedProgress{}, tails: map[string]tailPos{}, firstPoll: make(chan struct{}), nextPoll: make(chan struct{}), feed: NewFeed(cfg.Now)}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), statuses: map[string]cachedStatus{}, progressAsked: map[string]cachedProgress{}, tails: map[string]tailPos{}, firstPoll: make(chan struct{}), nextPoll: make(chan struct{}), feed: NewFeed(cfg.Now), scans: claudeScans{now: cfg.Now}}
 	if cfg.StateDir != "" {
 		if d, err := LoadDevices(cfg.StateDir, cfg.Now); err == nil {
 			s.devices = d
@@ -418,7 +419,7 @@ func (s *Server) handleConversation(w http.ResponseWriter, r *http.Request) {
 			err := errNoTranscript
 			if ps.SessionFile != "" {
 				var got Page
-				if got, err = ReadPage(ps.SessionFile, before, limit); err == nil {
+				if got, err = readPage(ps.SessionFile, before, limit, s.scans.cut); err == nil {
 					pg = got
 				}
 			}

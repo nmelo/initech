@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -131,6 +130,42 @@ type source struct {
 	session string
 	lines   func() lineReader
 	close   func()
+	cut     []span // of the file, left out of these bytes
+}
+
+// without leaves the spans cut out of the source.
+func (s *source) without(cut []span) {
+	if len(cut) == 0 {
+		return
+	}
+	var parts []part
+	parts, s.size = leavingOut(s.ReaderAt, s.size, cut)
+	s.ReaderAt, s.cut = joined(parts), cut
+}
+
+// place is where the byte off of the file stands in the source: a cursor names
+// a place in the file, so that nothing taken back or given back moves it.
+func (s *source) place(off int64) int64 {
+	at := off
+	for _, c := range s.cut {
+		if c.from >= off {
+			break
+		}
+		at -= min(off, c.to) - c.from
+	}
+	return at
+}
+
+// cursor is the place in the file of the source's byte at, behind a cut that
+// ends there.
+func (s *source) cursor(at int64) int64 {
+	for _, c := range s.cut {
+		if c.from > at {
+			break
+		}
+		at += c.to - c.from
+	}
+	return at
 }
 
 // lineReader turns a conversation's lines, oldest first, into messages.
@@ -147,7 +182,9 @@ type lineReader interface {
 // openSource opens the conversation at path: Codex's by its file name, Grok's
 // and Antigravity's by their place, for their names are ones any program may
 // use, else Claude Code's.
-func openSource(path string) (*source, error) {
+// cuts says what was taken back in a Claude Code conversation; nil leaves it in,
+// for who asks only when something was said last.
+func openSource(path string, cuts cutter) (*source, error) {
 	if codexlog.Named(path) {
 		return openCodex(path)
 	}
@@ -157,17 +194,7 @@ func openSource(path string) (*source, error) {
 	if agylog.Within(path) {
 		return openAgy(path)
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	st, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	return &source{ReaderAt: f, size: st.Size(), session: strings.TrimSuffix(st.Name(), ".jsonl"),
-		lines: func() lineReader { return &renderer{} }, close: func() { f.Close() }}, nil
+	return openClaude(path, cuts)
 }
 
 // ReadPage is the page of the conversation in the transcript at path that
@@ -176,16 +203,20 @@ func openSource(path string) (*source, error) {
 // the start is reached, rendered oldest first. A tool run whose result lies
 // after the page gets it from a bounded read forward.
 func ReadPage(path string, before int64, limit int) (Page, error) {
+	return readPage(path, before, limit, claudeCut)
+}
+
+func readPage(path string, before int64, limit int, cuts cutter) (Page, error) {
 	pg := Page{Messages: []Message{}}
-	f, err := openSource(path)
+	f, err := openSource(path, cuts)
 	if err != nil {
 		return pg, err
 	}
 	defer f.close()
 	pg.Session = f.session
 	end := f.size
-	if before > 0 && before < end {
-		end = before
+	if before > 0 {
+		end = min(end, f.place(before))
 	}
 	if limit <= 0 {
 		limit = 50
@@ -241,8 +272,10 @@ func ReadPage(path string, before int64, limit int) (Page, error) {
 		}
 		start = 0
 	}
-	pg.Before = start
 	pg.StartReached = start == 0
+	if !pg.StartReached {
+		pg.Before = f.cursor(start)
+	}
 
 	for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
 		lines[i], lines[j] = lines[j], lines[i]
