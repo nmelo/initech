@@ -399,12 +399,8 @@ func (p *Pane) tendBoxTextLocked() {
 			return
 		}
 		// The words are a turn and stand in the box as well. What stands there is
-		// not in, but another Enter could send it twice: neither, for the wait.
+		// not in, but another Enter could send it twice: neither, until the wait ends.
 		b.oursReads = 0
-		if !b.left && now.Sub(b.waitSince) >= emptyBoxHoldBound {
-			p.giveUpBoxText(b)
-		}
-		return
 	}
 	switch {
 	case b.holdsExactly(p, f):

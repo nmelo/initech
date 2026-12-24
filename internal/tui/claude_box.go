@@ -71,7 +71,7 @@ const writtenPrefix = 2000
 func (ps *pendingSubmit) writtenBy(p *Pane) bool {
 	want := ps.bodyFlat
 	if len(want) > writtenPrefix {
-		want = strings.ToValidUTF8(want[:writtenPrefix], "")
+		want = want[:writtenPrefix] // bytes: half a letter at its end is found as well
 	}
 	if want == "" {
 		return false

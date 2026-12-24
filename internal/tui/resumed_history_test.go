@@ -204,7 +204,7 @@ func TestResumedHistory_AnOldTurnComesIntoView(t *testing.T) {
 // What counts as our text in an entry: it may stand in a longer turn, unless it is
 // so short that it stands in many.
 func TestResumedHistory_WhatAnEntryProves(t *testing.T) {
-	long := strings.Repeat("é", writtenPrefix) // two bytes each: the bound falls inside a letter for an odd start
+	long := strings.Repeat("é", writtenPrefix) // two bytes each: the bound falls inside one
 	for name, tc := range map[string]struct {
 		text, entry string
 		want        bool
