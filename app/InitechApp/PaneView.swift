@@ -41,6 +41,11 @@ struct PaneView: View {
     @State private var sending = false
     /// frames is where the rows stand on screen.
     @State private var frames = RowFrames()
+    /// build numbers the list of the conversation: another number is a new list (hold).
+    @State private var build = 0
+    /// shown is the tool runs and calls he has opened. Kept here, not in the row, so
+    /// that a new list shows them open too.
+    @State private var shown: Set<String> = []
     /// returning is where he was reading when the app locked, until the view is back there.
     @State private var returning: Reading?
     /// held is where the first message stood when he asked for older ones: it
@@ -143,7 +148,7 @@ struct PaneView: View {
                                     MessageView(message: m, verdict: model.verdict(of: m.id), sent: model.sent(m.id),
                                                 again: { sending = true; Task { await model.sendAgain(m.id) } },
                                                 remove: { model.remove(m.id) })
-                                case .tools(let run): ToolRunView(tools: run)
+                                case .tools(let run): ToolRunView(tools: run, shown: $shown)
                                 }
                             }
                             .id(row.id)
@@ -164,6 +169,7 @@ struct PaneView: View {
                     Color.clear.frame(height: 1).id(Self.end)
                   }
                 }
+                .id(build)
                 // A pane opens on its newest entry. No scroll position is held
                 // by id: a held id went stale when an older page came in, and the
                 // next entry then moved the view to it. Without one, an entry
@@ -321,6 +327,12 @@ extension PaneView {
         frames.settle?.cancel()
         frames.settle = Task {
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            // The list guesses how tall the rows off the screen are, from the old
+            // width, and keeps the guess: its end then lies past the last line, or
+            // short of it. A new list has no old guess, and opens at its end.
+            frames.of = [:]
+            build += 1
+            do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
             if let was = frames.was {
                 keeper.leaves()
                 await put(was.place, height: was.height, proxy)
@@ -441,7 +453,7 @@ struct MessageView: View {
             .background(Theme.bar, in: RoundedRectangle(cornerRadius: 8))
             .overlay(alignment: .leading) { Rectangle().fill(Theme.red).frame(width: 2) }
         case .tool:
-            ToolRunView(tools: [message])
+            ToolRunView(tools: [message], shown: .constant([]))
         case .agent:
             VStack(alignment: .leading, spacing: 8) {
                 BlocksView(text: message.text)
@@ -479,15 +491,16 @@ struct MessageView: View {
 /// line each, and each of those opens in turn.
 struct ToolRunView: View {
     let tools: [Message]
-    @State private var expanded = false
-    /// open is the calls of a longer run whose result is showing.
-    @State private var open: Set<String> = []
+    /// shown holds what he opened: a run by its first call, and in a longer run
+    /// each call whose result is showing.
+    @Binding var shown: Set<String>
+    private var run: String { "run " + (tools.first?.id ?? "") }
 
     private var names: [String] { tools.map { $0.tool?.name ?? "" } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Button { expanded.toggle() } label: {
+            Button { shown.formSymmetricDifference([run]) } label: {
                 ToolSummary.parts(names).reduce(Text("")) { line, part in
                     line + Text(part.text).fontWeight(part.number ? .bold : .regular)
                         .foregroundColor(part.number ? Theme.soft : Theme.dim)
@@ -498,22 +511,22 @@ struct ToolRunView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(tools.count == 1 ? "Tool run \(names[0])" : "Tool runs: \(ToolSummary.text(names))")
-            if expanded {
+            if shown.contains(run) {
                 ForEach(tools) { call in
                     if tools.count == 1 {
                         what(call)
                         result(call)
                     } else {
-                        Button { open.formSymmetricDifference([call.id]) } label: {
+                        Button { shown.formSymmetricDifference([call.id]) } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                Text(open.contains(call.id) ? "▾" : "▸").foregroundStyle(Theme.dim)
+                                Text(shown.contains(call.id) ? "▾" : "▸").foregroundStyle(Theme.dim)
                                 what(call)
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Tool run \(call.tool?.name ?? "")")
-                        if open.contains(call.id) { result(call) }
+                        if shown.contains(call.id) { result(call) }
                     }
                 }
             }

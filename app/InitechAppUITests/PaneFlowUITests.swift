@@ -782,13 +782,19 @@ final class PaneFlowUITests: XCTestCase {
         try XCTSkipIf(server == nil, "fixture only")
         try openPaneA()
         listBeside()
-        for tall in [false, true] {
+        // One-line entries, a tall reply, and replies of every height, where the list
+        // guesses wrong how tall the ones off the screen are. Each is taller than the
+        // screen at every width: else there is room under the last line by nature.
+        func said(_ id: String, _ lines: Int) -> Message {
+            let text = (1...lines).map { "- shelf \($0) is in place and carries its label, and the one beside it does too" }.joined(separator: "\n")
+            return Message(id: id, at: nil, kind: .agent, text: lines > 0 ? text : "", footer: nil, tool: nil)
+        }
+        let noted = Message(id: "s9", at: nil, kind: .agent, text: "Noted. Nothing else changed.", footer: nil, tool: nil)
+        let short = Message(id: "s0", at: nil, kind: .agent, text: "Yes.", footer: nil, tool: nil)
+        for (tall, talk) in [("lines", []), ("tall", [said("s1", 40), noted]), ("mixed", [short, said("s2", 2), said("s3", 30), said("s4", 6), said("s5", 1), said("s6", 4), noted])] as [(String, [Message])] {
             var last = entry(120)
-            if tall {
-                let text = (1...40).map { "- shelf \($0) is in place and carries its label, and the one beside it does too" }.joined(separator: "\n")
-                server?.setTranscript(rig: "initech", pane: paneA, [
-                    Message(id: "s1", at: nil, kind: .agent, text: text, footer: nil, tool: nil),
-                    Message(id: "s2", at: nil, kind: .agent, text: "Noted. Nothing else changed.", footer: nil, tool: nil)], pageSize: 50)
+            if !talk.isEmpty {
+                server?.setTranscript(rig: "initech", pane: paneA, talk, pageSize: 50)
                 XCUIDevice.shared.orientation = .portrait
                 launch()
                 row(paneA).tap()
@@ -800,15 +806,40 @@ final class PaneFlowUITests: XCTestCase {
                 XCUIDevice.shared.orientation = side
                 Thread.sleep(forTimeInterval: 2)
                 XCTAssertTrue(last.isHittable, "turned, tall \(tall): the end is out of sight")
-                XCTAssertEqual(under(last), room, accuracy: 4, "turned, tall \(tall): not at the end, or past it")
+                XCTAssertEqual(under(last), room, accuracy: 4, "turned, \(tall): not at the end, or past it")
                 for step in ["away", "back"] {
                     foldKey.tap()
                     Thread.sleep(forTimeInterval: 2)
                     XCTAssertTrue(last.exists && last.isHittable, "the list \(step), tall \(tall): the end is out of sight")
-                    XCTAssertEqual(under(last), room, accuracy: 4, "the list \(step), tall \(tall): not at the end, or past it")
+                    XCTAssertEqual(under(last), room, accuracy: 4, "the list \(step), \(tall): not at the end, or past it")
                 }
             }
         }
+    }
+
+    /// A tool run he opened is open still when the pane gets another width.
+    func testFoldingTheList_LeavesAnOpenToolRunOpen() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "the iPhone has no list beside the pane")
+        try XCTSkipIf(server == nil, "fixture only")
+        server?.setTranscript(rig: "initech", pane: paneA, [
+            Message(id: "a1", at: nil, kind: .agent, text: "I look at the shelf.", footer: nil, tool: nil),
+            Message(id: "a2", at: nil, kind: .tool, text: "Read shelf.txt", footer: nil, tool: Message.Tool(name: "Read", summary: "shelf.txt", detail: "the shelf is short")),
+            Message(id: "a3", at: nil, kind: .agent, text: "It is short.", footer: nil, tool: nil)], pageSize: 50)
+        launch()
+        unpinAll()
+        pinFromRigs([paneA])
+        row(paneA).tap()
+        let run = app.buttons["Tool run Read"]
+        XCTAssertTrue(run.waitForExistence(timeout: 15))
+        listBeside()
+        XCTAssertFalse(element("the shelf is short").exists, "control: it is open already")
+        run.tap()
+        XCTAssertTrue(element("the shelf is short").waitForExistence(timeout: 5))
+        foldKey.tap()
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertTrue(element("the shelf is short").exists, "folding closed it")
+        run.tap()
+        XCTAssertTrue(element("the shelf is short").waitForNonExistence(timeout: 5), "it does not close any more")
     }
 
     /// The choice stays after the app was closed; with no pane open the list is there all the same.
