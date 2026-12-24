@@ -33,7 +33,9 @@ final class StubMac: Service, BlockersSource, ProgressSource, @unchecked Sendabl
     func savePins(_ pins: [Pin]) async throws { try up(); held = pins }
     func conversation(rig: String, pane: String, before: Int64?, limit: Int) async throws -> Conversation {
         try up()
-        let page = before == nil ? pages[0] : pages[pages.firstIndex { $0.before == before }! + 1]
+        let at = before == nil ? 0 : (pages.firstIndex { $0.before == before } ?? pages.count) + 1
+        guard at < pages.count else { throw ServiceError.status(400, "no page before \(before ?? 0)") }
+        let page = pages[at]
         pageReads += 1
         try await onItsWay?()
         return page
