@@ -15,6 +15,8 @@ public struct EndKeeper: Equatable, Sendable {
         var below: Double { content - offset - room }
     }
 
+    /// shrinks is the mend under test; off is the code as it is (throwaway).
+    nonisolated(unsafe) public static var shrinks = false
     public private(set) var atEnd = true
     /// near is how close to the end still counts as the end.
     static let near = 40.0
@@ -29,7 +31,7 @@ public struct EndKeeper: Equatable, Sendable {
             atEnd = true
             // More room under the end is empty: the view goes up with it. Pulled
             // past the end by a finger the room is the same, and it springs back by itself.
-            return new.below < -1 && new.room > old.room
+            return new.below < -1 && (new.room > old.room || Self.shrinks && new.content < old.content)
         }
         // Only a person moves the view up: a smaller content or a larger room
         // leaves the end on screen, which the line above has seen.

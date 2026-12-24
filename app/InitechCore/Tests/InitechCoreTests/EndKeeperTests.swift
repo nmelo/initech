@@ -2,6 +2,16 @@ import XCTest
 @testable import InitechCore
 
 final class EndKeeperTests: XCTestCase {
+    /// At the end, something goes from above the last line: the content is shorter
+    /// and the view stands past its end. It goes back to the end.
+    func testAtTheEnd_WhatGoesAboveTheLastLine_LeavesHimAtTheEnd() {
+        var k = EndKeeper()
+        let before = EndKeeper.Shape(room: 700, content: 2000, offset: 1300)
+        XCTAssertFalse(k.changed(from: before, to: before))
+        XCTAssertTrue(k.changed(from: before, to: EndKeeper.Shape(room: 700, content: 1300, offset: 1300)), "the screen is empty")
+        XCTAssertTrue(k.atEnd)
+    }
+
     private typealias Shape = EndKeeper.Shape
     private let end = Shape(room: 600, content: 2000, offset: 1400)
 

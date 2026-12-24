@@ -155,6 +155,7 @@ struct PaneView: View {
                             .id(row.id)
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { now in
                                 hold(space.size.width, proxy)
+                                if row.id == rows.last?.id { Trace.add("last \(row.id) y \(Int(now.minY)) h \(Int(now.height))") }
                                 frames.of[row.id] = now
                                 keepPlace()
                             }
@@ -188,6 +189,7 @@ struct PaneView: View {
                     hold(space.size.width, proxy)
                     guard frames.screen(room: now.room) else { return }
                     let pull = keeper.changed(from: old, to: now)
+                    Trace.add("scroll room \(Int(now.room)) content \(Int(old.content))>\(Int(now.content)) offset \(Int(old.offset))>\(Int(now.offset)) atEnd \(keeper.atEnd) pull \(pull) going \(going)")
                     if pull, !going { proxy.scrollTo(Self.end, anchor: .bottom) }
                     if keeper.atEnd, let last = rows.last?.id { follow.sawBottom(last) } else { follow.leftBottom() }
                     keepPlace()
@@ -272,6 +274,7 @@ struct PaneView: View {
             draft = place.draft(for: model.ref)
             returning = place.reading
             // Not the view itself: it holds the model, and a closed pane would never go.
+            EndKeeper.shrinks = Trace.argument("-variant") == "1"
             model.leaving = { [frames, place] in frames.stays = frames.holding ? nil : place.reading }
         }
         .onChange(of: draft) { place.keep(draft, for: model.ref) }

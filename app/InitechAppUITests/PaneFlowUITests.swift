@@ -62,12 +62,48 @@ final class PaneFlowUITests: XCTestCase {
 
     // MARK: helpers
 
+    private var probe: [String] = []
+    /// What stands where when a tall one goes from above the last line, at the end:
+    /// v0 the code as it is, v1 the mend; straight after opening, and after scrolling up and back.
+    func testProbeTallGoes() throws {
+        for v in 0...1 { for scrolled in [false, true] {
+            let file = NSTemporaryDirectory() + "tall-\(v)-\(scrolled).txt"
+            probe = ["-trace", file, "-variant", "\(v)"]
+            server?.setTranscript(rig: "initech", pane: paneA, (1...120).map { Message(id: "m\($0)", at: nil, kind: .agent, text: "entry \($0) of the transcript", footer: nil, tool: nil) }, pageSize: 50)
+            launch()
+            if v == 0, !scrolled { unpinAll(); pinFromRigs([paneA]) }
+            row(paneA).tap()
+            XCTAssertTrue(entry(120).waitForExistence(timeout: 15))
+            Thread.sleep(forTimeInterval: 1)
+            if scrolled {
+                conversation.swipeDown(velocity: .slow)
+                emit(1, from: 125)
+                XCTAssertTrue(element("new below").waitForExistence(timeout: 10))
+                element("new below").tap()
+                Thread.sleep(forTimeInterval: 1)
+            }
+            let tall = (1...14).map { "- shelf \($0) is in place and carries its label" }.joined(separator: "\\n")
+            server?.emit("transcript", #"{"rig":"initech","pane":"\#(paneA)","message":{"id":"tall","kind":"agent","text":"\#(tall)"}}"#)
+            emit(1, from: 126)
+            XCTAssertTrue(entry(126).waitForExistence(timeout: 10))
+            Thread.sleep(forTimeInterval: 2)
+            func read() -> [Substring] { ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "no trace").split(separator: "\n") }
+            let seen = read().count
+            print("PROBE v\(v) scrolled \(scrolled) before under \(under(entry(126)))")
+            for l in read().suffix(4) { print("PROBE v\(v) scrolled \(scrolled) before | \(l)") }
+            server?.emit("taken_back", #"{"rig":"initech","pane":"\#(paneA)","ids":["tall"]}"#)
+            Thread.sleep(forTimeInterval: 2)
+            print("PROBE v\(v) scrolled \(scrolled) after under \(under(entry(126)))")
+            for l in read()[min(seen, read().count)...].prefix(40) { print("PROBE v\(v) scrolled \(scrolled) after | \(l)") }
+        } }
+        probe = []
+    }
     private func launch() {
         app = XCUIApplication()
         // The permission answer is given, as in the screenshot test: with none, iOS's own
         // question about notifications comes up on a fresh simulator and stays until answered,
         // and under it the app is not in front, so it stays on its lock screen.
-        app.launchArguments = ["-uitest-pairing", link, "-uitest-push-permission", "allowed"]
+        app.launchArguments = ["-uitest-pairing", link, "-uitest-push-permission", "allowed"] + probe
         app.launch()
         if !app.buttons["Rigs"].waitForExistence(timeout: 30) { XCTFail("home did not open. \(onScreen())") }
     }
