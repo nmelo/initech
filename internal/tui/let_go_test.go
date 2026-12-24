@@ -137,6 +137,23 @@ func realQuestions(t *testing.T) map[string][]string {
 	}
 }
 
+// Nor do the same words let him pass the mail that already waits behind the box.
+func TestLetGo_AnotherSendersSameWordsWaitTheirTurn(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		if s.family != "claude" {
+			return // holdBehindBox is Claude's
+		}
+		earlier := waitingFrom(newMessage("an earlier one", "eng3", true), time.Now())
+		earlier.behindBox = true
+		s.p.requeueFront(earlier)
+		s.p.beginRedelivery(waitingFrom(newMessage(boxNote, "eng1", true), time.Now()))
+		v := s.p.SendTextVerdictFrom(boxNote, true, sendOrigin{From: "eng2"})
+		if s.got(boxNote) != 0 || s.p.QueueLen() != 2 {
+			t.Fatalf("%+v: typed %d times, %d waiting", v, s.got(boxNote), s.p.QueueLen())
+		}
+	})
+}
+
 // A question an agent quotes while it works is no dialog: its mail waits for the
 // turn. The real one ends the mail after ten minutes.
 func TestHeldMail_AQuotedQuestionStartsNoClock(t *testing.T) {
