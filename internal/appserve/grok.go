@@ -18,8 +18,8 @@ import (
 // that describes it and one with its result; a run cut off never gets the last.
 
 // openGrok opens the conversation at path. A fork's file is a whole copy, so
-// nothing is laid before it.
-func openGrok(path string) (*source, error) {
+// nothing is laid before it. With cut, the turns a rewind took back are left out.
+func openGrok(path string, cut bool) (*source, error) {
 	head, err := groklog.HeadOf(path)
 	if err != nil {
 		return nil, err
@@ -36,16 +36,21 @@ func openGrok(path string) (*source, error) {
 		f.Close()
 		return nil, err
 	}
-	parts, size := grokParts(f, st.Size())
-	return &source{ReaderAt: joined(parts), size: size, session: groklog.ID(path),
-		lines: func() lineReader { return &grokLines{} }, close: func() { f.Close() }}, nil
+	src := &source{ReaderAt: f, size: st.Size(), session: groklog.ID(path),
+		lines: func() lineReader { return &grokLines{} }, close: func() { f.Close() }}
+	if cut {
+		src.without(grokCut(f, st.Size()))
+	}
+	return src, nil
 }
 
-// grokParts is a conversation of size bytes without the turns a rewind took
-// back, which the agent no longer knows, and the size of what is left. Grok
-// leaves them in the file, and a mark after them says before which prompt the
-// conversation goes on.
-func grokParts(f io.ReaderAt, size int64) ([]part, int64) {
+// markRewind is in the line Grok writes at a rewind.
+var markRewind = []byte(`"rewind_marker"`)
+
+// grokCut are the turns a rewind took back in the first size bytes of a
+// conversation, which the agent no longer knows. Grok leaves them in the file,
+// and a mark after them says before which prompt the conversation goes on.
+func grokCut(f io.ReaderAt, size int64) []span {
 	type prompt struct{ number, at int64 }
 	var prompts []prompt // still in the conversation
 	var cut []span
@@ -57,7 +62,7 @@ func grokParts(f io.ReaderAt, size int64) ([]part, int64) {
 		}
 		start := at
 		at += int64(len(ln))
-		if !bytes.Contains(ln, []byte(`"user_message_chunk"`)) && !bytes.Contains(ln, []byte(`"rewind_marker"`)) {
+		if !bytes.Contains(ln, []byte(`"user_message_chunk"`)) && !bytes.Contains(ln, markRewind) {
 			continue
 		}
 		var ev struct {
@@ -84,7 +89,7 @@ func grokParts(f io.ReaderAt, size int64) ([]part, int64) {
 			prompts = prompts[:i]
 		}
 	}
-	return leavingOut(f, size, cut)
+	return cut
 }
 
 // grokEvent is a line of a Grok conversation.

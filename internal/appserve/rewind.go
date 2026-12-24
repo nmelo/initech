@@ -329,8 +329,13 @@ func claudeNewlyTaken(f io.ReaderAt, from, to int64) []string {
 	c.grow(f, from)
 	before := c.cut()
 	c.grow(f, to)
-	r := &renderer{}
-	for _, s := range c.cut() {
+	return takenSince(f, before, c.cut(), &renderer{})
+}
+
+// takenSince are the ids of the messages, by r, in the lines of f that after
+// leaves out and before did not.
+func takenSince(f io.ReaderAt, before, after []span, r lineReader) []string {
+	for _, s := range after {
 		eachLine(f, s.from, s.to, func(ln []byte, at span) {
 			if !slices.ContainsFunc(before, func(b span) bool { return b.from <= at.from && at.to <= b.to }) {
 				r.line(ln)
@@ -338,7 +343,7 @@ func claudeNewlyTaken(f io.ReaderAt, from, to int64) []string {
 		})
 	}
 	var ids []string
-	for _, m := range r.msgs {
+	for _, m := range r.messages() {
 		ids = append(ids, m.ID)
 	}
 	return ids

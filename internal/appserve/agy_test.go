@@ -182,14 +182,13 @@ func TestAgy_AResultGoesToItsTool(t *testing.T) {
 	}
 }
 
-// The steps a rewind took back are not on the page: the numbers go on from where
-// the conversation went back to.
-func TestAgy_ARewoundStepIsLeftOut(t *testing.T) {
-	c := newCx(t)
+// agRewinds are conversations with rewinds or steps that overlap, and what is
+// left of each.
+func agRewinds() map[string]struct{ log, want string } {
 	turn := func(s, n int, text string) string { return agUser(s, n, text) + agSays(s+1, n+1, "re "+text) }
 	abc := turn(1, 0, "a") + turn(3, 2, "b") + turn(5, 4, "c")
 	note := func(s, n int) string { return agLine(s, n, "SYSTEM_MESSAGE", nil) }
-	for name, w := range map[string]struct{ log, want string }{
+	return map[string]struct{ log, want string }{
 		"none":               {abc, "a | re a | b | re b | c | re c"},
 		"the last":           {abc + turn(9, 4, "d"), "a | re a | b | re b | d | re d"},
 		"two":                {abc + turn(9, 2, "d"), "a | re a | d | re d"},
@@ -205,7 +204,14 @@ func TestAgy_ARewoundStepIsLeftOut(t *testing.T) {
 		"a broken line between":     {turn(1, 0, "a") + turn(3, 2, "b") + "{\n" + turn(9, 2, "c"), "a | re a | c | re c"},
 		"results out of order": {agUser(1, 0, "a") + agSays(2, 1, "", "x", "y") + agResult(3, 3, "DONE", "") + agResult(3, 2, "DONE", "") + agSays(4, 4, "re a"),
 			"a | Bash: x | Bash: y | re a"},
-	} {
+	}
+}
+
+// The steps a rewind took back are not on the page: the numbers go on from where
+// the conversation went back to.
+func TestAgy_ARewoundStepIsLeftOut(t *testing.T) {
+	c := newCx(t)
+	for name, w := range agRewinds() {
 		path := c.putAgy(1, w.log)
 		if got := texts(c.page(path, 0, 50)); got != w.want {
 			t.Errorf("%s: %q, want %q", name, got, w.want)

@@ -182,17 +182,17 @@ type lineReader interface {
 // openSource opens the conversation at path: Codex's by its file name, Grok's
 // and Antigravity's by their place, for their names are ones any program may
 // use, else Claude Code's.
-// cuts says what was taken back in a Claude Code conversation; nil leaves it in,
-// for who asks only when something was said last.
+// cuts says what was taken back in a Claude Code conversation; nil leaves in what
+// was, in any, for who asks only when something was said last.
 func openSource(path string, cuts cutter) (*source, error) {
 	if codexlog.Named(path) {
 		return openCodex(path)
 	}
 	if groklog.Within(path) {
-		return openGrok(path)
+		return openGrok(path, cuts != nil)
 	}
 	if agylog.Within(path) {
-		return openAgy(path)
+		return openAgy(path, cuts != nil)
 	}
 	return openClaude(path, cuts)
 }
