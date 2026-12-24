@@ -119,8 +119,8 @@ func TestFeed_PaneChangeReachesASubscriberWithinASecondOfThePoll(t *testing.T) {
 		panes: map[string][]PaneState{"/r/alpha": {{Name: "eng1", State: "running", Banner: "none"}}}}
 	s, hs := feedServer(t, b, clk)
 	s.Poll()
-	if s.Feed().Last() != 0 {
-		t.Fatalf("the baseline poll published %d events", s.Feed().Last())
+	if events, _, _ := s.Feed().Since(0); len(events) != 0 {
+		t.Fatalf("the baseline poll published %d events", len(events))
 	}
 	ch := subscribe(t, hs.URL, "")
 
@@ -174,34 +174,36 @@ func TestFeed_ReconnectReplaysTheLastTenMinutes(t *testing.T) {
 	clk := &lockedClock{t: time.Unix(1_800_000_000, 0)}
 	s, hs := feedServer(t, &fakeBackend{}, clk)
 	f := s.Feed()
-	for i := 0; i < 3; i++ { // ids 1..3, at t0
+	start := f.Last()
+	id := func(n int) string { return strconv.FormatInt(start+int64(n), 10) } // of the nth event
+	for i := 0; i < 3; i++ {                                                  // events 1..3, at t0
 		f.Publish("pane_state", PaneEvent{Pane: "old"})
 	}
 	clk.Add(6 * time.Minute)
-	for i := 0; i < 3; i++ { // ids 4..6, at t0+6m
+	for i := 0; i < 3; i++ { // events 4..6, at t0+6m
 		f.Publish("pane_state", PaneEvent{Pane: "new"})
 	}
 
-	ch := subscribe(t, hs.URL, "2")
+	ch := subscribe(t, hs.URL, id(2))
 	for want := 3; want <= 6; want++ {
-		if e := next(t, ch, time.Second); e.ID != itoa(want) {
-			t.Fatalf("replay from 2: got id %s, want %d", e.ID, want)
+		if e := next(t, ch, time.Second); e.ID != id(want) {
+			t.Fatalf("replay from the 2nd: got id %s, want %s", e.ID, id(want))
 		}
 	}
 
-	clk.Add(5 * time.Minute) // ids 1..3 are now over ten minutes old
-	ch = subscribe(t, hs.URL, "2")
+	clk.Add(5 * time.Minute) // events 1..3 are now over ten minutes old
+	ch = subscribe(t, hs.URL, id(2))
 	if e := next(t, ch, time.Second); e.Type != "reset" {
 		t.Fatalf("reconnect after its events were dropped: %+v, want reset", e)
 	}
-	if e := next(t, ch, time.Second); e.ID != "4" {
-		t.Fatalf("after reset: id %s, want 4 (the oldest kept)", e.ID)
+	if e := next(t, ch, time.Second); e.ID != id(4) {
+		t.Fatalf("after reset: id %s, want the 4th (the oldest kept)", e.ID)
 	}
 
 	ch = subscribe(t, hs.URL, "")
 	f.Publish("stuck", StuckEvent{Pane: "x"})
-	if e := next(t, ch, time.Second); e.ID != "7" || e.Type != "stuck" {
-		t.Errorf("a new subscriber: %+v, want only the new event 7", e)
+	if e := next(t, ch, time.Second); e.ID != id(7) || e.Type != "stuck" {
+		t.Errorf("a new subscriber: %+v, want only the new event, the 7th", e)
 	}
 }
 
@@ -252,9 +254,72 @@ func TestPoll_NoRigPublishesNothing(t *testing.T) {
 		s := New(Config{Backend: b, Digest: shaToken(), HasToken: true, Now: clk.Now})
 		s.Poll()
 		s.Poll()
-		if s.Feed().Last() != 0 || len(s.running()) != 0 {
-			t.Errorf("no rig: %d events, %d running", s.Feed().Last(), len(s.running()))
+		if events, _, _ := s.Feed().Since(0); len(events) != 0 || len(s.running()) != 0 {
+			t.Errorf("no rig: %d events, %d running", len(events), len(s.running()))
 		}
+	}
+}
+
+// A service that starts again keeps nothing of the feed before it. A subscriber
+// with an id of that feed is told to reload, whether it heard much of it or
+// little and whatever the clock did, and then hears what comes.
+func TestFeed_AnIdOfTheServiceBeforeItsRestartIsLost(t *testing.T) {
+	at := time.Unix(1_800_000_000, 0)
+	for name, c := range map[string]struct {
+		before int           // events of the old feed
+		later  time.Duration // when the new one starts
+		now    int           // events of the new one before the subscriber is back
+	}{
+		"at once, after few":           {1, time.Second, 0},
+		"the new one has as many":      {3, time.Second, 3},
+		"after many":                   {5000, time.Minute, 2},
+		"the clock was set back":       {3, -time.Hour, 0},
+		"set back, and has gone on":    {3, -time.Hour, 2},
+		"a day later, with events now": {40, 24 * time.Hour, 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clk := &lockedClock{t: at}
+			old := NewFeed(clk.Now)
+			for range c.before {
+				old.Publish("pane_state", "of the old feed")
+			}
+			s, hs := feedServer(t, &fakeBackend{}, &lockedClock{t: at.Add(c.later)})
+			for range c.now {
+				s.Feed().Publish("pane_state", "before it is back")
+			}
+			ch := subscribe(t, hs.URL, strconv.FormatInt(old.Last(), 10))
+			if e := next(t, ch, time.Second); e.Type != "reset" {
+				t.Fatalf("the first it hears is %+v, want a reset", e)
+			}
+			last := s.Feed().Publish("pane_state", "after")
+			for e := next(t, ch, time.Second); e.ID != strconv.FormatInt(last.ID, 10); e = next(t, ch, time.Second) {
+				if e.Type == "reset" {
+					t.Fatal("a second reset")
+				}
+			}
+		})
+	}
+}
+
+// An id of this feed is not lost: its first, its last, and one before anything
+// was sent.
+func TestFeed_AnIdOfItsOwnIsNotLost(t *testing.T) {
+	f := NewFeed(func() time.Time { return time.Unix(1_800_000_000, 0) })
+	ids := []int64{0, f.Last()}
+	for range 3 {
+		ids = append(ids, f.Publish("pane_state", nil).ID)
+	}
+	for i, id := range ids {
+		want := max(0, 4-i)
+		if i == 0 {
+			want = 3
+		}
+		if events, _, lost := f.Since(id); lost || len(events) != want {
+			t.Errorf("id %d: %d events, lost %v; want %d", id, len(events), lost, want)
+		}
+	}
+	if _, _, lost := f.Since(f.Last() + 1); !lost {
+		t.Error("an id above the last is not lost")
 	}
 }
 

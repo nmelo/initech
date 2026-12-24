@@ -41,9 +41,11 @@ type Feed struct {
 	joined    chan struct{} // holds one value after a stream opened
 }
 
-// NewFeed is an empty feed on clock now.
+// NewFeed is an empty feed on clock now. Its ids begin at the millisecond it
+// starts, so that every id of a feed before it, which is gone, is too old here
+// (Since).
 func NewFeed(now func() time.Time) *Feed {
-	return &Feed{now: now, keepalive: FeedKeepalive, next: 1, changed: make(chan struct{}), joined: make(chan struct{}, 1)}
+	return &Feed{now: now, keepalive: FeedKeepalive, next: max(1, now().UnixMilli()), changed: make(chan struct{}), joined: make(chan struct{}, 1)}
 }
 
 // Publish adds an event and wakes every subscriber.
@@ -73,7 +75,8 @@ func (f *Feed) dropOld() {
 
 // Since is every kept event after id, a channel closed on the next publish,
 // and whether events after id were already forgotten (the subscriber missed
-// some and must reload).
+// some and must reload). An id above the newest one is of an earlier run of the
+// service, whose clock was ahead of this one's: its events are gone too.
 func (f *Feed) Since(id int64) (events []Event, wake <-chan struct{}, lost bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -82,7 +85,7 @@ func (f *Feed) Since(id int64) (events []Event, wake <-chan struct{}, lost bool)
 	if len(f.events) > 0 {
 		first = f.events[0].ID
 	}
-	lost = id > 0 && id < first-1
+	lost = id > 0 && (id < first-1 || id >= f.next)
 	for _, e := range f.events {
 		if e.ID > id {
 			events = append(events, e)
@@ -113,11 +116,11 @@ func (f *Feed) Last() int64 {
 
 // serveFeed streams the feed as server-sent events from the id the
 // subscriber last saw (Last-Event-ID, or ?since=), replaying what it missed
-// in the last FeedKeep. A subscriber with no id starts from now. One whose
-// id is older than what is kept gets a reset event first. authorized is asked
-// before anything is written and on every wake and keepalive: the stream ends
-// once its token is no longer the current one, so revoking a device also ends
-// what it has open.
+// in the last FeedKeep. A subscriber with no id starts from now. One whose id
+// is older than what is kept, or of an earlier run, gets a reset event first.
+// authorized is asked before anything is written and on every wake and
+// keepalive: the stream ends once its token is no longer the current one, so
+// revoking a device also ends what it has open.
 func serveFeed(f *Feed, w http.ResponseWriter, r *http.Request, authorized func() bool) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
