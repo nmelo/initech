@@ -41,13 +41,11 @@ var (
 // claudeLine is what a rewind is read from. Only what stands at the top of the
 // line counts: people quote such lines in their messages.
 type claudeLine struct {
-	Type      string `json:"type"`
-	UUID      string `json:"uuid"`
-	Parent    string `json:"parentUuid"`
-	Sidechain bool   `json:"isSidechain"`
-	Subtype   string `json:"subtype"`
-	Leaf      string `json:"leafUuid"`
-	Turn      struct {
+	Type    string `json:"type"`
+	UUID    string `json:"uuid"`
+	Parent  string `json:"parentUuid"`
+	Subtype string `json:"subtype"`
+	Turn    struct {
 		Prompt int `json:"promptIndex"`
 	} `json:"turnPosition"`
 }
@@ -156,7 +154,7 @@ func (c *claudeScan) ended(l claudeLine) {
 	if l.Type != "last-prompt" || !c.unended || n < 2 || c.compacted || c.typed[n-1].Turn.Prompt != 1 {
 		return
 	}
-	c.start, c.taken = c.typed[n-1].at.from, nil
+	c.start = c.typed[n-1].at.from
 }
 
 // cut is what was taken back, in order.
@@ -260,7 +258,7 @@ func claudeTypedLine(ln []byte) (claudeLine, bool) {
 		return claudeLine{}, false
 	}
 	l := readClaudeLine(ln)
-	return l, l.UUID != "" && !l.Sidechain
+	return l, l.UUID != ""
 }
 
 func isTyped(m Message) bool { return m.Kind == KindNelson || m.Kind == KindMessage }

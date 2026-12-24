@@ -88,6 +88,8 @@ func ccCases() map[string]struct {
 			"a | re a | Read: x.go | read | c"},
 		"the very start": {[]string{ccUser("u2", "a1", "b", 2), ccSays("assistant", "a2", "u2", "re b"), ccUser("u3", "a2", "c", 1), ccNote("n3", "u3"), ccEmptyEnd,
 			ccSays("assistant", "a3", "n3", "re c"), ccUser("u4", "a3", "d", 2), ccSays("assistant", "a4", "u4", "re d"), ccUser("u5", "a4", "e", 3)}, "c | re c | d | re d | e"},
+		"after the start, one on an old line": {[]string{ccUser("u2", "a1", "b", 2), ccSays("assistant", "a2", "u2", "re b"), ccUser("u3", "a2", "c", 1), ccEmptyEnd,
+			ccSays("assistant", "a3", "u3", "re c"), ccUser("u4", "a1", "d", 2)}, "c | re c | d"},
 		"the start twice": {[]string{ccUser("u2", "a1", "b", 1), ccEmptyEnd, ccSays("assistant", "a2", "u2", "re b"), ccUser("u3", "a2", "c", 1), ccEmptyEnd}, "c"},
 
 		"interrupted only": {[]string{ccUser("u2", "a1", "b", 2), ccSays("assistant", "a2", "u2", "half"), ccSays("user", "i2", "a2", "[Request interrupted by user]"), ccUser("u3", "i2", "c", 3)},
@@ -345,7 +347,7 @@ func TestRewind_ACursorFromBefore(t *testing.T) {
 			}
 			whole, _ := ReadPage(path, 0, 50)
 			for _, m := range whole.Messages {
-				if at := slices.IndexFunc(whole.Messages, func(x Message) bool { return x.ID == m.ID }); !held[m.ID] && !first.StartReached && at < len(whole.Messages)-len(newest.Messages) && beforeCursor(path, m.ID, first.Before) {
+				if !held[m.ID] && !first.StartReached && standsBefore(path, m.ID, first.Messages[0].ID) {
 					t.Errorf("%s, %d a page: %q is missing on the way back", name, limit, m.Text)
 				}
 			}
@@ -353,10 +355,10 @@ func TestRewind_ACursorFromBefore(t *testing.T) {
 	}
 }
 
-// beforeCursor reports that the line of id stands in front of the cursor.
-func beforeCursor(path, id string, cursor int64) bool {
+// standsBefore reports that the line of id stands in front of that of other.
+func standsBefore(path, id, other string) bool {
 	raw, _ := os.ReadFile(path)
-	return int64(strings.Index(string(raw), `"uuid":"`+id+`"`)) < cursor
+	return strings.Index(string(raw), `"uuid":"`+id+`"`) < strings.Index(string(raw), `"uuid":"`+other+`"`)
 }
 
 // The service keeps what it knows of a conversation and reads on; its page is
@@ -384,10 +386,30 @@ func TestRewind_ReadingOnIsReadingAfresh(t *testing.T) {
 	if len(k.kept) != 1 {
 		t.Errorf("%d kept after ten minutes, want the one asked for", len(k.kept))
 	}
-	// A file written anew is read anew.
-	os.WriteFile(path, []byte(ccUser("z1", "", "z", 1)+"\n"), 0o600)
-	if pg, _ := readPage(path, 0, 50, k.cut); texts(pg) != "z" {
+	// A file written anew, and shorter, is read anew.
+	appendLine(t, path, ccUser("u2", "a1", "b", 1)+"\n"+ccEmptyEnd+"\n"+ccUser("u3", "u2", strings.Repeat("long ", 200), 2))
+	readPage(path, 0, 50, k.cut)
+	os.WriteFile(path, []byte(strings.Join(ccStart(), "\n")+"\n"), 0o600)
+	if pg, _ := readPage(path, 0, 50, k.cut); texts(pg) != "a | re a" {
 		t.Errorf("a file written anew reads %q", texts(pg))
+	}
+}
+
+// What an agent said before anyone typed is not taken back by the first message.
+func TestRewind_TheFirstMessageTakesNothingBack(t *testing.T) {
+	path := writeTranscript(t, []string{ccSays("assistant", "a0", "", "hello"), ccUser("u1", "a0", "a", 1), ccEmptyEnd, ccSays("assistant", "a1", "u1", "re a")})
+	if pg, err := ReadPage(path, 0, 50); err != nil || texts(pg) != "hello | a | re a" {
+		t.Errorf("%q, %v", texts(pg), err)
+	}
+}
+
+// A line hangs where its own parent says, not one named inside it.
+func TestRewind_OnlyALinesOwnParentCounts(t *testing.T) {
+	own := ccSays("assistant", "a2", "u2", "x")
+	inside := `{"origin":{"parentUuid":"u2"},"parentUuid":"a9","type":"assistant","uuid":"a3"}`
+	taken := &claudeTaken{under: map[string]bool{"u2": true}}
+	if !taken.hangs([]byte(own)) || taken.hangs([]byte(inside)) || !taken.under["a2"] || taken.under["a3"] {
+		t.Errorf("under it: %v", taken.under)
 	}
 }
 
@@ -396,7 +418,7 @@ func TestRewind_ReadingOnIsReadingAfresh(t *testing.T) {
 func TestRewind_TheParentIsFoundHoweverFar(t *testing.T) {
 	for _, size := range []int{0, 60 << 10, 70 << 10, 3 << 20, 20 << 20} {
 		long := ccSays("assistant", "long", "p", strings.Repeat("x", size))
-		quote := ccSays("assistant", "q", "p", `see "uuid":"p" there`)
+		quote := ccLine("attachment", "q", "p", `"attachment":{"type":"file","uuid":"p"}`)
 		raw := strings.NewReader(strings.Join([]string{ccUser("first", "", "a", 1), ccUser("p", "first", "b", 2), long, quote, ccUser("m", "p", "c", 3)}, "\n") + "\n")
 		at, found := lineOf(raw, raw.Size(), "p")
 		if b := int64(len(ccUser("first", "", "a", 1)) + 1); !found || at.from != b || at.to != b+int64(len(ccUser("p", "first", "b", 2))+1) {
