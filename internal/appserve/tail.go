@@ -177,8 +177,8 @@ func (s *Server) readNew(pos *tailPos, size int64) (msgs []Message, taken []stri
 		}
 	}
 	msgs = r.messages()
-	if _, claude := r.(*renderer); claude {
-		taken = claudeNewlyTaken(f, from, pos.offset, msgs, bytes.Contains(buf[:end], markEmptyEnd))
+	if _, claude := r.(*renderer); claude && bytes.Contains(buf[:end], markEmptyEnd) {
+		taken = claudeNewlyTaken(f, from, pos.offset)
 	}
 	return msgs, taken
 }

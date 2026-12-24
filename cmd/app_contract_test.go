@@ -338,13 +338,15 @@ func TestAppContract_FixturesAreWhatTheServiceWrites(t *testing.T) {
 	step.once(srv.RunWaiting)
 	step.once(srv.RunTail)
 
-	// A message is taken back: the next one hangs on the same line.
-	for _, id := range []string{"u9", "u10"} {
+	// A message is taken back: the next one hangs on the same line, and an empty
+	// end follows it.
+	const emptyEnd = `{"type":"last-prompt","leafUuid":"00000000-0000-0000-0000-000000000000"}` + "\n"
+	for _, ln := range []struct{ id, end string }{{"u9", ""}, {"u10", emptyEnd}} {
 		f, err := os.OpenFile(session, os.O_APPEND|os.O_WRONLY, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.WriteString(`{"parentUuid":"a9","type":"user","uuid":"` + id + `","timestamp":"2026-10-31T21:59:40Z","message":{"role":"user","content":"never mind"}}` + "\n")
+		f.WriteString(`{"parentUuid":"a9","type":"user","uuid":"` + ln.id + `","timestamp":"2026-10-31T21:59:40Z","message":{"role":"user","content":"never mind"}}` + "\n" + ln.end)
 		f.Close()
 		step.once(srv.RunTail)
 	}

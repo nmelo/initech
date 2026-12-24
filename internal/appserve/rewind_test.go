@@ -15,8 +15,9 @@ import (
 // testdata/claude holds two real conversations of Claude Code 2.1.357, line for
 // line; their words are made up, and what is not shown is masked.
 
-// ccLine is a line of a Claude Code conversation, its parent first and its type
-// near the front, as Claude Code writes them.
+// ccLine is a line of a Claude Code conversation, its parent first, as Claude
+// Code writes them. Its type stands near the front, but in an answer behind the
+// message: no answer of the real files has it before byte 1,200.
 func ccLine(typ, id, parent, more string) string {
 	p := "null"
 	if parent != "" {
@@ -24,6 +25,9 @@ func ccLine(typ, id, parent, more string) string {
 	}
 	if more != "" {
 		more = "," + more
+	}
+	if typ == "assistant" {
+		return fmt.Sprintf(`{"parentUuid":%s,"isSidechain":false%s,"requestId":%q,"type":%q,"uuid":%q,"timestamp":"2026-12-01T10:00:00Z"}`, p, more, strings.Repeat("x", 1200), typ, id)
 	}
 	return fmt.Sprintf(`{"parentUuid":%s,"isSidechain":false,"type":%q%s,"uuid":%q,"timestamp":"2026-12-01T10:00:00Z"}`, p, typ, more, id)
 }
@@ -74,23 +78,35 @@ func ccCases() map[string]struct {
 		want  string
 	}{
 		"taken back":          {[]string{ccUser("u2", "a1", "b", 2), ccNote("n2", "u2"), ccUser("u3", "a1", "c", 2), ccNote("n3", "u3"), ccEmptyEnd, ccSays("assistant", "a3", "n3", "re c")}, "a | re a | c | re c"},
-		"without an end mark": {[]string{ccUser("u2", "a1", "b", 2), ccNote("n2", "u2"), ccUser("u3", "a1", "c", 2), ccSays("assistant", "a3", "u3", "re c")}, "a | re a | c | re c"},
+		"without an end mark": {[]string{ccUser("u2", "a1", "b", 2), ccNote("n2", "u2"), ccUser("u3", "a1", "c", 2), ccSays("assistant", "a3", "u3", "re c")}, "a | re a | b | c | re c"},
 		"twice":               {[]string{ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2), ccEmptyEnd, ccUser("u4", "a1", "d", 2), ccEmptyEnd}, "a | re a | d"},
 		"only taken back":     {[]string{ccUser("u2", "a1", "b", 2), ccNote("n2", "u2")}, "a | re a | b"},
 		"several turns": {[]string{ccUser("u2", "a1", "b", 2), ccTool("t2", "u2", "x.go"), ccResult("r2", "t2", "x.go"), ccSays("assistant", "a2", "r2", "re b"), ccSystem("s2", "a2"),
 			ccUser("u3", "s2", "c", 3), ccSays("assistant", "a3", "u3", "re c"), ccUser("u4", "a1", "d", 2), ccEmptyEnd, ccSays("assistant", "a4", "u4", "re d")}, "a | re a | d | re d"},
 		"several, one taken back among them": {[]string{ccUser("u2", "a1", "b", 2), ccSays("assistant", "a2", "u2", "re b"), ccUser("u3", "a2", "c", 3), ccUser("u4", "a2", "d", 3), ccEmptyEnd,
 			ccUser("u5", "a1", "e", 2), ccEmptyEnd}, "a | re a | e"},
-		"one queued": {[]string{ccQueued("q2", "a1", "b"), ccUser("u3", "a1", "c", 2)}, "a | re a | c"},
+		"one queued": {[]string{ccQueued("q2", "a1", "b"), ccUser("u3", "a1", "c", 2), ccEmptyEnd}, "a | re a | c"},
 		"housekeeping under it later": {[]string{ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2), ccEmptyEnd, ccNote("n2", "u2"), ccSystem("s2", "n2"),
 			ccSays("assistant", "a3", "u3", "re c")}, "a | re a | c | re c"},
-		"another's result between": {[]string{ccTool("t1", "a1", "x.go"), ccUser("u2", "a1", "b", 2), ccResult("r1", "t1", "x.go"), ccSays("assistant", "a2", "r1", "read"), ccUser("u3", "a1", "c", 2)},
+		"another's result between": {[]string{ccTool("t1", "a1", "x.go"), ccUser("u2", "a1", "b", 2), ccResult("r1", "t1", "x.go"), ccSays("assistant", "a2", "r1", "read"), ccUser("u3", "a1", "c", 2), ccEmptyEnd},
 			"a | re a | Read: x.go | read | c"},
 		"the very start": {[]string{ccUser("u2", "a1", "b", 2), ccSays("assistant", "a2", "u2", "re b"), ccUser("u3", "a2", "c", 1), ccNote("n3", "u3"), ccEmptyEnd,
 			ccSays("assistant", "a3", "n3", "re c"), ccUser("u4", "a3", "d", 2), ccSays("assistant", "a4", "u4", "re d"), ccUser("u5", "a4", "e", 3)}, "c | re c | d | re d | e"},
 		"after the start, one on an old line": {[]string{ccUser("u2", "a1", "b", 2), ccSays("assistant", "a2", "u2", "re b"), ccUser("u3", "a2", "c", 1), ccEmptyEnd,
-			ccSays("assistant", "a3", "u3", "re c"), ccUser("u4", "a1", "d", 2)}, "c | re c | d"},
+			ccSays("assistant", "a3", "u3", "re c"), ccUser("u4", "a1", "d", 2), ccEmptyEnd}, "c | re c | d"},
 		"the start twice": {[]string{ccUser("u2", "a1", "b", 1), ccEmptyEnd, ccSays("assistant", "a2", "u2", "re b"), ccUser("u3", "a2", "c", 1), ccEmptyEnd}, "c"},
+
+		// Sent and lost, or sent again: no end mark, so nobody took it back.
+		"sent again":                      {[]string{ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "b", 2), ccSays("assistant", "a3", "u3", "re b")}, "a | re a | b | b | re b"},
+		"lost, then another agent writes": {[]string{ccUser("u2", "a1", "b", 2), ccNote("n2", "u2"), ccUser("u3", "a1", "[from eng1] c", 2), ccSays("assistant", "a3", "u3", "re c")}, "a | re a | b | c | re c"},
+		"end mark one message later":      {[]string{ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2), ccUser("u4", "u3", "d", 3), ccEmptyEnd}, "a | re a | b | c | d"},
+		"end mark after the second is answered": {[]string{ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2), ccSays("assistant", "a3", "u3", strings.Repeat("long ", 600)), ccEmptyEnd},
+			"a | re a | b | c | " + strings.TrimSpace(strings.Repeat("long ", 600))},
+		"a result of the first before the end mark": {[]string{ccUser("u2", "a1", "b", 2), ccTool("t2", "u2", "x.go"), ccUser("u3", "a1", "c", 2), ccResult("r2", "t2", "x.go"), ccEmptyEnd}, "a | re a | b | Read: x.go | c"},
+		"a record that names an empty end":          {[]string{ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2), ccLine("attachment", "n3", "u3", `"attachment":{"type":"total_tokens_reminder","leafUuid":"00000000-0000-0000-0000-000000000000"}`)}, "a | re a | b | c"},
+		"end mark after the first is answered":      {[]string{ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2), ccSays("assistant", "a2", "u2", "re b"), ccEmptyEnd}, "a | re a | b | c | re b"},
+		"a record that names the role between": {[]string{ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2), ccLine("attachment", "n3", "u3", `"attachment":{"type":"total_tokens_reminder","role":"assistant"}`), ccEmptyEnd,
+			ccSays("assistant", "a3", "u3", "re c")}, "a | re a | c | re c"},
 
 		"interrupted only": {[]string{ccUser("u2", "a1", "b", 2), ccSays("assistant", "a2", "u2", "half"), ccSays("user", "i2", "a2", "[Request interrupted by user]"), ccUser("u3", "i2", "c", 3)},
 			"a | re a | b | half | [Request interrupted by user] | c"},
@@ -102,7 +118,7 @@ func ccCases() map[string]struct {
 		"a parent that is missing":    {[]string{ccUser("u2", "gone", "b", 2), ccUser("u3", "gone", "c", 2), ccEmptyEnd}, "a | re a | b | c"},
 		"without a parent":            {[]string{ccUser("u2", "", "b", 2), ccUser("u3", "", "c", 2), ccEmptyEnd}, "a | re a | b | c"},
 		"the first goes on after all": {[]string{ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2), ccEmptyEnd, ccNote("n2", "u2"), ccSays("assistant", "a2", "n2", "re b")}, "a | re a | b | c | re b"},
-		"a result gives it back":      {[]string{ccUser("u2", "a1", "b", 2), ccTool("t2", "u2", "x.go"), ccUser("u3", "a1", "c", 2), ccResult("r2", "t2", "x.go")}, "a | re a | b | Read: x.go | c"},
+		"a result gives it back":      {[]string{ccUser("u2", "a1", "b", 2), ccTool("t2", "u2", "x.go"), ccUser("u3", "a1", "c", 2), ccEmptyEnd, ccResult("r2", "t2", "x.go")}, "a | re a | b | Read: x.go | c"},
 		"a compaction in between": {[]string{ccUser("u2", "a1", "b", 2), ccCompacted("k"), ccUser("u3", "k", "c", 1), ccEmptyEnd, ccSays("assistant", "a3", "u3", "re c")},
 			"a | re a | b | c | re c"},
 		"first prompt, no end mark":   {[]string{ccUser("u2", "a1", "b", 1), ccSays("assistant", "a2", "u2", "re b")}, "a | re a | b | re b"},
@@ -264,25 +280,31 @@ func TestRewind_AnOpenPaneFollows(t *testing.T) {
 	}
 }
 
-// Nelson's steps: what goes is told before the message that takes its place.
-func TestRewind_TheEventComesBeforeTheNextMessage(t *testing.T) {
-	r := newTailTrial(t)
-	path := writeTranscript(t, ccStart())
-	r.list(0, path)
-	appendLine(t, path, ccUser("u2", "a1", "b", 2))
-	r.s.tailOnce()
-	if got := takenOf(t, r.s); len(got) != 0 {
-		t.Fatalf("told at once: %q", got)
-	}
-	appendLine(t, path, ccUser("u3", "a1", "c", 2)+"\n"+ccEmptyEnd)
-	r.s.tailOnce()
-	events, _, _ := r.s.Feed().Since(0)
-	var types []string
-	for _, e := range events {
-		types = append(types, e.Type)
-	}
-	if got := takenOf(t, r.s); len(got) != 1 || !slices.Equal(got[0], []string{"u2"}) || strings.Join(types, " ") != "transcript taken_back transcript" {
-		t.Errorf("taken back %q, in the order %q", got, types)
+// The owner's steps: what goes is told once the empty end mark is there, before
+// the message that takes its place when one look finds both.
+func TestRewind_TheEventComesWithTheEndMark(t *testing.T) {
+	for want, looks := range map[string][]string{
+		"transcript taken_back transcript": {ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2) + "\n" + ccEmptyEnd},
+		"transcript transcript taken_back": {ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2), ccEmptyEnd},
+	} {
+		r := newTailTrial(t)
+		path := writeTranscript(t, ccStart())
+		r.list(0, path)
+		for i, ln := range looks {
+			if got := takenOf(t, r.s); len(got) != 0 {
+				t.Fatalf("told after look %d: %q", i, got)
+			}
+			appendLine(t, path, ln)
+			r.s.tailOnce()
+		}
+		events, _, _ := r.s.Feed().Since(0)
+		var types []string
+		for _, e := range events {
+			types = append(types, e.Type)
+		}
+		if got := takenOf(t, r.s); len(got) != 1 || !slices.Equal(got[0], []string{"u2"}) || strings.Join(types, " ") != want {
+			t.Errorf("taken back %q, in the order %q, want %q", got, types, want)
+		}
 	}
 }
 
@@ -297,7 +319,7 @@ func TestRewind_ManyGoInSeveralEvents(t *testing.T) {
 	}
 	path := writeTranscript(t, lines)
 	r.list(0, path)
-	appendLine(t, path, ccUser("u3", "a1", "c", 2))
+	appendLine(t, path, ccUser("u3", "a1", "c", 2)+"\n"+ccEmptyEnd)
 	r.s.tailOnce()
 	var sizes []int
 	for _, ids := range takenOf(t, r.s) {
@@ -433,7 +455,7 @@ func TestRewind_TheParentIsFoundHoweverFar(t *testing.T) {
 // Who asks only when something was said last reads no whole file.
 func TestRewind_TheTimeOfTheNewestReadsNoSpans(t *testing.T) {
 	r := newTailTrial(t)
-	path := writeTranscript(t, append(ccStart(), ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2)))
+	path := writeTranscript(t, append(ccStart(), ccUser("u2", "a1", "b", 2), ccUser("u3", "a1", "c", 2), ccEmptyEnd))
 	r.list(0, path)
 	if len(r.s.scans.kept) != 0 {
 		t.Error("the first look at a pane read its conversation whole")

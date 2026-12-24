@@ -14,22 +14,27 @@ import (
 // rewind.go says which parts of a Claude Code conversation were taken back.
 // Claude Code never removes a line, and writes nothing when a message is taken
 // back (Escape at once, or its rewind menu). MEASURED on 2.1.357: only the next
-// message tells. It hangs on the same parent as the first one taken back; after
-// a rewind to the very start it hangs on the last old line instead, counts as
-// the first prompt again, and a last-prompt line with an empty end follows it.
+// message tells. A last-prompt line with an empty end follows it, before it is
+// answered. It hangs on the same parent as the first one taken back; after a
+// rewind to the very start it hangs on the last old line instead, and counts as
+// the first prompt again.
 //
-// In doubt nothing is taken back: a parent that is not found, a compaction in
-// between, a branch that goes on after all. Everything else that branches in a
-// file, tool calls side by side above all, hides nothing.
+// In doubt nothing is taken back. Without the empty end two messages on one
+// parent both stay: the first can have been sent and lost. So does all when a
+// parent is not found or a branch goes on after all, and what is before a
+// compaction when the count begins anew. Everything else that branches in a file,
+// tool calls side by side above all, hides nothing.
 
-// claudeHead is how far into a line its type is looked for. In 13 versions it
-// stood within the first 300 bytes.
+// claudeHead is how far into a line its marks are looked for. In 13 versions
+// they stood within the first 300 bytes.
 const claudeHead = 400
 
 var (
-	markUser      = []byte(`"type":"user"`)
-	markQueued    = []byte(`"type":"queued_command"`)
-	markAssistant = []byte(`"type":"assistant"`)
+	markUser   = []byte(`"type":"user"`)
+	markQueued = []byte(`"type":"queued_command"`)
+	// markAnswer stands in the message, which in an answer comes before the
+	// type. Other lines can carry it too, so the type decides.
+	markAnswer    = []byte(`"role":"assistant"`)
 	markCompacted = []byte(`"subtype":"compact_boundary"`)
 	markResult    = []byte(`"type":"tool_result"`)
 	markParent    = []byte(`"parentUuid":"`)
@@ -70,7 +75,8 @@ type claudeScan struct {
 	typed     []claudeTyped
 	last      map[string]int // of a parent: its last typed child, in typed
 	taken     []*claudeTaken
-	start     int64 // all before it was taken back by a rewind to the very start
+	noted     *claudeTaken // taken back if an empty end follows the last typed message
+	start     int64        // all before it was taken back by a rewind to the very start
 	compacted bool
 	unended   bool // nothing answered the last typed message yet
 }
@@ -112,9 +118,12 @@ func (c *claudeScan) grow(f io.ReaderAt, size int64) {
 		for _, t := range c.taken {
 			t.follow(ln)
 		}
+		if c.noted != nil {
+			c.noted.follow(ln)
+		}
 		head := ln[:min(len(ln), claudeHead)]
 		switch {
-		case bytes.Contains(head, markAssistant):
+		case c.unended && bytes.Contains(head, markAnswer) && readClaudeLine(ln).Type == "assistant":
 			c.unended = false
 		case bytes.Contains(head, markCompacted):
 			c.compacted = c.compacted || readClaudeLine(ln).Subtype == "compact_boundary"
@@ -129,15 +138,16 @@ func (c *claudeScan) grow(f io.ReaderAt, size int64) {
 }
 
 // message adds a typed message. The last one before it on the same parent was
-// taken back.
+// taken back if an empty end follows.
 func (c *claudeScan) message(f io.ReaderAt, m claudeTyped) {
 	if c.last == nil {
 		c.last = map[string]int{}
 	}
+	c.noted = nil
 	if i, ok := c.last[m.Parent]; ok {
 		first := c.typed[i]
 		if _, found := lineOf(f, first.at.from, m.Parent); found && first.at.from >= c.start {
-			c.taken = append(c.taken, newClaudeTaken(f, first, m.at.from))
+			c.noted = newClaudeTaken(f, first, m.at.from)
 		}
 	}
 	c.last[m.Parent] = len(c.typed)
@@ -145,16 +155,22 @@ func (c *claudeScan) message(f io.ReaderAt, m claudeTyped) {
 	c.unended = true
 }
 
-// ended takes a last-prompt line without an end. After a message that counts as
-// the first prompt and is not the first, it says that all before was taken
-// back. That message hangs on the last old line, so this cut is by place: what
-// hangs there later gives nothing back.
+// ended takes a last-prompt line without an end. After a typed message nothing
+// has answered yet it says that the message began anew somewhere: at the parent
+// of the one noted, or, when it counts as the first prompt and is not the first,
+// at the very start. It then hangs on the last old line, so that cut is by place:
+// what hangs there later gives nothing back.
 func (c *claudeScan) ended(l claudeLine) {
-	n := len(c.typed)
-	if l.Type != "last-prompt" || !c.unended || n < 2 || c.compacted || c.typed[n-1].Turn.Prompt != 1 {
+	if l.Type != "last-prompt" || !c.unended {
 		return
 	}
-	c.start = c.typed[n-1].at.from
+	if c.noted != nil {
+		c.taken, c.noted = append(c.taken, c.noted), nil
+		return
+	}
+	if n := len(c.typed); n > 1 && !c.compacted && c.typed[n-1].Turn.Prompt == 1 {
+		c.start = c.typed[n-1].at.from
+	}
 }
 
 // cut is what was taken back, in order.
@@ -305,25 +321,11 @@ func lineOf(f io.ReaderAt, end int64, uuid string) (at span, found bool) {
 }
 
 // claudeNewlyTaken are the ids of the messages that the lines of f between from
-// and to took back, by the page's own reader. msgs is what those lines show.
-func claudeNewlyTaken(f io.ReaderAt, from, to int64, msgs []Message, emptyEnd bool) []string {
-	base := to
-	if emptyEnd {
-		base = 0 // a rewind to the very start can only be told from there
-	} else if slices.ContainsFunc(msgs, isTyped) {
-		eachLine(f, from, to, func(ln []byte, at span) {
-			if m, ok := claudeTypedLine(ln); ok && m.Parent != "" {
-				if p, found := lineOf(f, at.from, m.Parent); found {
-					base = min(base, p.from)
-				}
-			}
-		})
-	}
-	if base == to {
-		return nil
-	}
-	c := &claudeScan{read: base}
-	c.grow(f, max(base, from))
+// and to took back, by the page's own reader. It reads f from its start, so it is
+// asked only when those lines hold an empty end.
+func claudeNewlyTaken(f io.ReaderAt, from, to int64) []string {
+	c := &claudeScan{}
+	c.grow(f, from)
 	before := c.cut()
 	c.grow(f, to)
 	r := &renderer{}
