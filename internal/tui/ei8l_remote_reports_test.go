@@ -127,13 +127,14 @@ func TestServeSend_HeldSendIsAnsweredDeferred(t *testing.T) {
 }
 
 // The positive twin: no dialog, OK, not deferred, now carrying the send's
-// verdict (ini-69fy): this pane draws no box, so it cannot confirm.
+// verdict (ini-69fy): this pane draws no box, so initech goes on with the text.
+// No line can reach the sender from here, and the answer says so.
 func TestServeSend_WithoutADialogTheAnswerIsOKWithItsVerdict(t *testing.T) {
 	p := daemonPane(t)
 	d := &Daemon{serve: true, panes: []*Pane{p}, clients: map[string]net.Conn{}, clientCtrlMu: map[string]*sync.Mutex{}}
 	client, server := ei8lConnect(t, d, "hub")
-	if resp := ei8lSend(t, d, client, server); !resp.OK || resp.Error != "" || resp.Delivery != DeliveryUnconfirmed || resp.Data != "no composer visible" {
-		t.Fatalf("answer %+v, want OK, could not confirm, no composer visible", resp)
+	if resp := ei8lSend(t, d, client, server); !resp.OK || resp.Error != "" || resp.Delivery != DeliveryHeld || !strings.HasPrefix(resp.Data, "held: typed to eng1, not seen yet; initech keeps looking. "+noLine) {
+		t.Fatalf("answer %+v, want OK, held, typed and not seen, no line promised", resp)
 	}
 }
 

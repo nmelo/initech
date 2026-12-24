@@ -103,7 +103,24 @@ func (p *Pane) waitForCodexComposer(text string, enter bool, o sendOrigin) SendV
 
 // heldWords end every answer about a message that waits untyped. No news is
 // good news: only a message that fails is reported to its sender.
-const heldWords = "nothing typed; it goes in when that ends. You hear only if it fails; do not send it again"
+const heldWords = "nothing typed; it goes in when that ends. " + hearsOnly
+
+// The promise in every held answer, in its two forms, and what stands in its
+// place where no line reaches the sender (noLineBack).
+const (
+	hearsOnly = "You hear only if it fails; do not send it again"
+	tellsOnly = " and tells you only if it fails; do not send it again"
+	noLine    = "No line comes back to you, also if it fails: look at its pane before you send it again"
+)
+
+// noLineBack takes the promise out of an answer whose sender never hears of a late
+// end. The panes of a serve daemon report to the event log of the connected
+// initech alone, and a window has no pane for a sender on another machine.
+func noLineBack(r ControlResp) ControlResp {
+	r.Data = strings.Replace(r.Data, hearsOnly, noLine, 1)
+	r.Data = strings.Replace(r.Data, tellsOnly, ". "+noLine, 1)
+	return r
+}
 
 // holdAgentMessage returns the receipt and queue position from the same lock
 // that appends the message. The native queue has already been typed.

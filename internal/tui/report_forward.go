@@ -174,9 +174,9 @@ func servedSend(p *Pane, text string, enter bool, o sendOrigin) ControlResp {
 		return ControlResp{Error: err.Error()}
 	}
 	if p.startingNow(time.Now()) {
-		return verdictControlResp(p.holdWhileStarting(text, enter, o), "") // held until it is up (ini-krly)
+		return noLineBack(verdictControlResp(p.holdWhileStarting(text, enter, o), "")) // held until it is up (ini-krly)
 	}
-	return verdictSend(p, text, enter, o)
+	return noLineBack(verdictSend(p, text, enter, o))
 }
 
 // verdictSend delivers and answers with the send's verdict (ini-69fy), as

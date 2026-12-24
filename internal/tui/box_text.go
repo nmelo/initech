@@ -223,9 +223,9 @@ func (p *Pane) setBoxText(b *boxText) {
 // heldBoxVerdict is what a sender hears while initech goes on with his text.
 func (p *Pane) heldBoxVerdict(b *boxText) SendVerdict {
 	if b.seen {
-		return SendVerdict{Outcome: DeliveryHeld, Receipt: b.msg.Receipt, Reason: fmt.Sprintf("held: your text is in %s's box, not submitted yet; initech submits it and tells you only if it fails; do not send it again (receipt %s)", p.name, b.msg.Receipt)}
+		return SendVerdict{Outcome: DeliveryHeld, Receipt: b.msg.Receipt, Reason: fmt.Sprintf("held: your text is in %s's box, not submitted yet; initech submits it%s (receipt %s)", p.name, tellsOnly, b.msg.Receipt)}
 	}
-	return SendVerdict{Outcome: DeliveryHeld, Receipt: b.msg.Receipt, Reason: fmt.Sprintf("held: typed to %s, not seen yet; initech keeps looking and tells you only if it fails; do not send it again (receipt %s)", p.name, b.msg.Receipt)}
+	return SendVerdict{Outcome: DeliveryHeld, Receipt: b.msg.Receipt, Reason: fmt.Sprintf("held: typed to %s, not seen yet; initech keeps looking%s (receipt %s)", p.name, tellsOnly, b.msg.Receipt)}
 }
 
 func (p *Pane) typedAfterVerdict() SendVerdict {

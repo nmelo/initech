@@ -375,14 +375,15 @@ func TestDND_TheOperatorsPasteGoesIn(t *testing.T) {
 }
 
 // A pane on another machine answers from its own process with the same
-// words: the serve daemon's send and the window server's both pass through
-// the same primitive.
+// words, but for the line it cannot promise: the serve daemon's send and the
+// window server's both pass through the same primitive.
 func TestDND_AServedPaneAnswersWithTheSameWords(t *testing.T) {
 	p, _, typed := dndPane(t, "a")
 	p.startDND()
 	for i, resp := range []ControlResp{servedSend(p, "[from b] far", true, sendOrigin{}), verdictSend(p, "[from b] near", true, sendOrigin{})} {
 		want := []string{"0 messages ahead", "1 message ahead"}[i]
-		if !resp.OK || resp.Delivery != DeliveryHeld || !dndLineIs(resp.Data, "a", want) {
+		end := []string{noLine, hearsOnly}[i]
+		if !resp.OK || resp.Delivery != DeliveryHeld || !strings.Contains(resp.Data, end) || !dndLineIs(strings.Replace(resp.Data, end, hearsOnly, 1), "a", want) {
 			t.Errorf("reply %+v, want held with %q", resp, want)
 		}
 	}

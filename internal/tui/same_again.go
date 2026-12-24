@@ -42,7 +42,7 @@ func (p *Pane) joinRunningLocked(mail *newestMail, text, from string) (SendVerdi
 	}
 	m.joined = true
 	return SendVerdict{Outcome: DeliveryHeld, Receipt: m.Receipt,
-		Reason: fmt.Sprintf("held: the same message is on its way to %s and goes in once. You hear only if it fails; do not send it again (receipt %s)", p.name, m.Receipt)}, true
+		Reason: fmt.Sprintf("held: the same message is on its way to %s and goes in once. %s (receipt %s)", p.name, hearsOnly, m.Receipt)}, true
 }
 
 // endSend records how the send answered. A resend that joined it was promised
@@ -150,7 +150,7 @@ func (p *Pane) joinWaiting(text string, o *sendOrigin) (v SendVerdict, joined bo
 // waitsOnce answers a resend of m, which waits behind ahead others.
 func (p *Pane) waitsOnce(m QueuedMessage, ahead int) SendVerdict {
 	return SendVerdict{Outcome: DeliveryHeld, Receipt: m.Receipt,
-		Reason: fmt.Sprintf("held for %s: the same message already waits, %d ahead, and goes in once. You hear only if it fails; do not send it again (receipt %s)", p.name, ahead, m.Receipt)}
+		Reason: fmt.Sprintf("held for %s: the same message already waits, %d ahead, and goes in once. %s (receipt %s)", p.name, ahead, hearsOnly, m.Receipt)}
 }
 
 // putBack returns a waiting message to its place in the queue.
@@ -261,7 +261,7 @@ func (p *Pane) sendersEnter(b *boxText, o sendOrigin) SendVerdict {
 	b.msg.told = time.Time{}
 	mail.mu.Unlock()
 	return SendVerdict{Outcome: DeliveryHeld, Receipt: b.msg.Receipt,
-		Reason: fmt.Sprintf("held: your text stood in %s's box, Enter is pressed on it now. You hear only if it fails; do not send it again (receipt %s)", p.name, b.msg.Receipt)}
+		Reason: fmt.Sprintf("held: your text stood in %s's box, Enter is pressed on it now. %s (receipt %s)", p.name, hearsOnly, b.msg.Receipt)}
 }
 
 // senderCheck finds out whether a sender is who it says. A pointer, so that

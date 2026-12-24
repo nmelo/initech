@@ -146,7 +146,7 @@ func (pm *peerManager) answerForwardSend(peerName string, req ControlResp) Contr
 	if err != nil {
 		return ControlResp{Error: err.Error()}
 	}
-	return verdictControlResp(v, "deferred to "+req.Target+" — modal open")
+	return noLineBack(verdictControlResp(v, "deferred to "+req.Target+" — modal open"))
 }
 
 // newPeerManager creates a manager and starts a goroutine per remote peer.

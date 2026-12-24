@@ -62,6 +62,7 @@ needs a retry), prints one line and exits with:
      (--after waits for idle on Codex and agy. Grok Build always waits for idle.)
   0  held: your text is in <agent>'s box, not submitted yet; initech submits it and
      tells you only if it fails; do not send it again (receipt <id>)
+     (for an agent on another machine: "No line comes back to you, also if it fails")
   0  held: <agent> is at a dialog (<name>), N ahead, nothing typed; it goes in
      when that ends. You hear only if it fails; do not send it again
      (receipt <id>)
