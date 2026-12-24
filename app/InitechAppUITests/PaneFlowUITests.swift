@@ -749,8 +749,14 @@ final class PaneFlowUITests: XCTestCase {
         XCTAssertTrue(entry(60).waitForExistence(timeout: 15))
         listBeside()
         let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'START '")).firstMatch
-        /// share is how much of the reply is above the screen.
-        func share() -> CGFloat { reply.exists ? (conversation.frame.minY - reply.frame.minY) / reply.frame.height : -9 }
+        /// edge is where he begins to see the conversation: under the pane's header,
+        /// 7 points below its second line. The conversation itself begins at the
+        /// window's top, so a share counted from there changes with every turn.
+        let second = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "\(paneA)@initech"))
+        func edge() -> CGFloat { (second.allElementsBoundByIndex.map { $0.frame }.first { $0.minX > foldKey.frame.minX - 10 && $0.maxY < 100 }?.maxY ?? -999) + 7 }
+        XCTAssertGreaterThan(edge(), 60, "control: the header's second line is not found")
+        /// share is how much of the reply is above that edge: the same share, the same words at the edge.
+        func share() -> CGFloat { reply.exists ? (edge() - reply.frame.minY) / reply.frame.height : -9 }
         // Upright, part of the reply is above the screen at the end already: there he
         // stays at the end. He must have scrolled up, with the last line out of sight.
         func atEnd() -> Bool { entry(60).exists && entry(60).isHittable }
