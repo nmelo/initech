@@ -354,7 +354,7 @@ func (p *Pane) typeBoxText(b *boxText, text string, enter bool, before agentFram
 		time.Sleep(composerEchoPoll)
 	}
 	entered := time.Now()
-	retried := false
+	retried, waited := false, false
 	deadline = entered.Add(submitConfirmWindow)
 	proofLastSample := false
 	fullLastSample := false
@@ -432,6 +432,15 @@ func (p *Pane) typeBoxText(b *boxText, text string, enter bool, before agentFram
 					}
 					if retried {
 						return notSubmitted()
+					}
+					// As on Claude: no second Enter behind a command that the
+					// agent may not have read yet.
+					if strings.HasPrefix(want, "/") && !p.drewSince(b.lastEnter) {
+						if waited {
+							return notSubmitted()
+						}
+						waited, deadline = true, time.Now().Add(submitConfirmWindow)
+						continue
 					}
 					switch pressed := p.enterBoxText(b, f); {
 					case pressed == enterStale && time.Since(deadline) < submitConfirmWindow:

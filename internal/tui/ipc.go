@@ -3,6 +3,7 @@ package tui
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"github.com/charmbracelet/x/vt"
@@ -1359,7 +1360,20 @@ func confirmAndRetrySubmit(pane *Pane, ps *pendingSubmit) SendVerdict {
 		ps.unsure = why
 		return pane.keepClaudeText(ps)
 	}
-	ps.echoed = true // it was read in the box after the Enter
+	ps.echoed, ps.seenInBox = true, true // it was read in the box after the Enter
+	// A COMMAND CAN OPEN A MENU. An agent that has drawn nothing may not have
+	// read the first Enter yet, and a second one behind it would choose from that
+	// menu. So it is watched for the same second, and no key goes out.
+	if strings.HasPrefix(ps.text, "/") && !pane.drewSince(ps.enteredAt) {
+		outcome, why := watchSubmit(pane, ps, time.Now())
+		if outcome == submitTaken {
+			return taken()
+		}
+		if outcome == submitUnknown || !pane.drewSince(ps.enteredAt) {
+			ps.unsure = cmp.Or(why, "nothing drawn since Enter on a command")
+			return pane.keepClaudeText(ps)
+		}
+	}
 	// NEVER INTO A DIALOG (ini-ytxc): the verdict above rests on a sample up to
 	// one poll old, and a permission prompt that opened since would take this
 	// Enter and select its highlighted option. Checked at the moment of
@@ -1370,17 +1384,43 @@ func confirmAndRetrySubmit(pane *Pane, ps *pendingSubmit) SendVerdict {
 		return pane.keepClaudeText(ps)
 	}
 	LogInfo("inject", "submit retry: Enter not taken, resending once", "pane", pane.Name(), "mode", ps.mode, "text", ps.preview)
-	sendSubmitKey(pane.emu, pane.submitKey)
-	ps.enters, ps.enteredAt = 2, time.Now()
+	notTaken := "Enter not taken twice"
+	switch pane.secondClaudeEnter(ps) {
+	case enterPressed:
+		ps.enters, ps.enteredAt = 2, time.Now()
+	case enterStale:
+		notTaken = "the screen moved until the second Enter was due no more"
+	default:
+		ps.unsure = "a key or a dialog came before the second Enter"
+		return pane.keepClaudeText(ps)
+	}
 	outcome, why := watchSubmit(pane, ps, time.Now())
 	switch outcome {
 	case submitTaken:
 		return taken()
 	case submitNotTaken:
-		why = "Enter not taken twice"
+		why = notTaken
 	}
 	ps.unsure = why
 	return pane.keepClaudeText(ps)
+}
+
+// secondClaudeEnter presses the send's second Enter on the very screen that
+// still shows our text. When the screen moves before the key it looks again, for
+// one window; then the record goes on with the text.
+func (p *Pane) secondClaudeEnter(ps *pendingSubmit) enterResult {
+	for until := time.Now().Add(submitConfirmWindow); ; time.Sleep(composerEchoPoll) {
+		f := agentFrame{writes: p.writes.Load()} // before the read: a later write makes it stale
+		_, found, held, stable := submitSample(p, ps)
+		if stable && held {
+			if r := p.pressClaudeEnter(f, ps.keysBeforePaste.Load()); r != enterStale {
+				return r
+			}
+		}
+		if stable && found && !held || !time.Now().Before(until) {
+			return enterStale // it left the box, or the screen never held still
+		}
+	}
 }
 
 // submitStillHeld reports whether the composer still shows our body after an

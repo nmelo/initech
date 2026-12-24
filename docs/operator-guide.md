@@ -1056,10 +1056,10 @@ dialog on screen does not. When the message was never seen in the box (the scree
 resume or a resize), it still counts as sent when, from 200 ms after the Enter, two samples in a row show an
 empty box with the message's first and last lines above it that the screen before the Enter did not show; the
 log line is then `submitted: composer empty, our body above the prompt`. If the message is still there after one second, initech
-presses Enter once more; if it is still there after that, it is reported as `NOT delivered (...)`. That
-second Enter is never pressed while a dialog is open: initech checks at the moment it would press, and
-under a dialog it presses nothing and reports `could not confirm delivery (...)` with the reason
-`dialog open at the retry`. If
+presses Enter once more, but only on the very screen it has just read: not under a dialog, not after a key of
+a person, and not while the screen moves. A message that begins with `/` can open a menu, so it gets this
+second Enter only when the agent has drawn something since the first. A message that still stands in the box
+is then answered `held: your text is in <agent>'s box, not submitted yet`, and initech goes on with it. If
 initech could not recognise the message in the box at all (no input box on screen, a placeholder with a
 different count, or other text only), it presses nothing and reports
 `could not confirm delivery (...)` in the event log, with the reason. When the
