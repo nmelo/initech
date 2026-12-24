@@ -3,6 +3,7 @@ package tui
 import (
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -530,6 +531,17 @@ func TestSameAgain_AskedForTwiceItIsTypedOnce(t *testing.T) {
 		v := s.resend(boxNote, "eng1", true, false)
 		if all, _, _ := s.f.stream(); strings.Count(all, boxNote) != 1 || v.Outcome != DeliveryHeld {
 			t.Fatalf("typed %d times, the last answer %+v", strings.Count(all, boxNote), v)
+		}
+		s.p.mu.Lock()
+		second := slices.ContainsFunc(s.p.messageQueue, func(m QueuedMessage) bool { return m.Text == boxNote })
+		s.p.mu.Unlock()
+		if second {
+			t.Fatal("a second copy waits: it would go in once the box is empty")
+		}
+		s.set(func() { s.turns, s.box = append(s.turns, boxNote), "" }) // the agent acts on the Enter after all
+		s.ticks(20 * time.Second)
+		if s.got(boxNote) != 1 {
+			t.Fatalf("the agent has it %d times", s.got(boxNote))
 		}
 	})
 }
