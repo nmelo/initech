@@ -115,6 +115,7 @@ struct PaneView: View {
                         if model.loaded && !model.startReached {
                             Button {
                                 loadingOlder = true
+                                frames.stays = nil // the older page has its own way to keep his place
                                 held = rows.first.flatMap { r in frames.of[r.id].flatMap { f in model.messages.first.map { Reading(id: $0.id, y: f.minY) } } }
                                 Task {
                                     await model.loadOlder()
@@ -185,8 +186,9 @@ struct PaneView: View {
                 }
                 // The older page is in: the message he was on stays where it stood.
                 .onChange(of: rows.first?.id) {
-                    guard let was = held, ConversationRow.id(holding: was.id, in: rows) != nil else { return }
+                    guard let was = held else { return }
                     held = nil
+                    guard ConversationRow.id(holding: was.id, in: rows) != nil else { return } // taken back meanwhile
                     keeper.leaves()
                     Task { await put(was, proxy) }
                 }
@@ -199,16 +201,22 @@ struct PaneView: View {
                 // he just sent from here. His own words coming in any other way (the
                 // pane's copy of them, a line he typed on the Mac) are an entry like
                 // any other; scrolled up, the new-below line counts what came.
-                .onChange(of: rows.last?.id) { old, last in
-                    guard let last else { return }
-                    guard let old else {
+                .onChange(of: rows.map(\.id)) { before, ids in
+                    follow.left(before, to: ids)
+                    // What he took back on the Mac stood above what he reads here.
+                    if let was = frames.rearranged(from: before, to: ids), held == nil, returning == nil {
+                        keeper.leaves()
+                        Task { await put(was, proxy) }
+                    }
+                    guard let last = ids.last, last != before.last else { return }
+                    guard let old = before.last else {
                         proxy.scrollTo(Self.end, anchor: .bottom)
                         follow.sawBottom(last)
                         return
                     }
                     let own = sending && last.hasPrefix("local-")
                     if own { sending = false }
-                    if follow.arrived(rows.map(\.id), previous: old, wasAtBottom: keeper.atEnd, own: own) == .follow { goToEnd(proxy) }
+                    if follow.arrived(ids, previous: old, wasAtBottom: keeper.atEnd, own: own) == .follow { goToEnd(proxy) }
                 }
                 .overlay(alignment: .bottom) {
                     if let line = follow.markerText(rows.map(\.id)) {
@@ -255,6 +263,8 @@ struct PaneView: View {
         .onAppear {
             draft = place.draft(for: model.ref)
             returning = place.reading
+            // Not the view itself: it holds the model, and a closed pane would never go.
+            model.leaving = { [frames, place] in frames.stays = frames.holding ? nil : place.reading }
         }
         .onChange(of: draft) { place.keep(draft, for: model.ref) }
         .background(Theme.bg.ignoresSafeArea())

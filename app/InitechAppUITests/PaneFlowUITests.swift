@@ -301,6 +301,57 @@ final class PaneFlowUITests: XCTestCase {
         XCTAssertFalse(element("new below").exists, "a line showed at the bottom")
     }
 
+    /// He takes a message back on the Mac with the pane open here: it goes with
+    /// its reply, without a tap. At the end he stays at the end; further up the
+    /// line he reads stays where it is, and the next message is still announced.
+    func testAMessageTakenBackOnTheMac_GoesFromTheOpenPane_AndHisPlaceStays() throws {
+        try XCTSkipIf(server == nil, "fixture only")
+        try openPaneA()
+        func takenBack(_ ids: ClosedRange<Int>) {
+            let list = ids.map { "\"m\($0)\"" }.joined(separator: ",")
+            server?.emit("taken_back", #"{"rig":"initech","pane":"\#(paneA)","ids":[\#(list)]}"#)
+        }
+        emit(2, from: 121)
+        XCTAssertTrue(entry(122).waitForExistence(timeout: 10))
+        takenBack(121...122)
+        XCTAssertTrue(entry(122).waitForNonExistence(timeout: 10), "what he took back is still there")
+        XCTAssertFalse(entry(121).exists)
+        emit(2, from: 123)
+        XCTAssertTrue(entry(124).waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(entry(124).isHittable, "he was at the end and is not any more")
+        XCTAssertTrue(entry(120).exists, "an entry he did not take back went too")
+
+        conversation.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
+        Thread.sleep(forTimeInterval: 1)
+        let before = try XCTUnwrap(topEntry(), "no entry on screen further up")
+        XCTAssertFalse(entry(124).isHittable, "control: he is still at the end")
+        takenBack(123...124)
+        emit(1, from: 125)
+        XCTAssertTrue(element("new below").waitForExistence(timeout: 10), "nothing says that a message came after the one taken back")
+        let after = try XCTUnwrap(topEntry())
+        XCTAssertEqual(after.label, before.label, "the first line he was reading changed")
+        XCTAssertEqual(after.y, before.y, accuracy: 4, "the line he was reading moved")
+        element("new below").tap()
+        XCTAssertTrue(entry(125).waitForExistence(timeout: 5))
+        XCTAssertFalse(entry(124).exists, "what he took back is still there")
+
+        // It goes from above what he reads: the same line stays at the same height.
+        emit(60, from: 126)
+        XCTAssertTrue(entry(185).waitForExistence(timeout: 10))
+        conversation.swipeDown(velocity: .slow)
+        Thread.sleep(forTimeInterval: 1)
+        let reading = try XCTUnwrap(topEntry())
+        let first = Int(reading.label.split(separator: " ")[1]) ?? 0
+        XCTAssertGreaterThan(first, 130, "control: what goes must stand above him")
+        takenBack((first - 4)...(first - 2))
+        Thread.sleep(forTimeInterval: 2)
+        let then = try XCTUnwrap(topEntry())
+        XCTAssertEqual(then.label, reading.label, "what went above him moved him")
+        XCTAssertEqual(then.y, reading.y, accuracy: 4, "what went above him moved him")
+    }
+
     /// Scrolling back to the bottom by hand clears the line; a burst of 50 is
     /// one line with its count, and the view stays put.
     func testABurstOf50_IsOneLine_AndScrollingDownClearsIt() throws {

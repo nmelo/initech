@@ -31,6 +31,19 @@ public struct FollowState: Equatable {
         return .mark
     }
 
+    /// left is told when the entries change. When the last one he saw is gone
+    /// (taken back on the Mac), the count goes on from the nearest before it that
+    /// is left. His sent copy gives way to its entry: that is no loss.
+    public mutating func left(_ old: [String], to now: [String]) {
+        guard let was = seen, !was.hasPrefix("local-"), !now.contains(was), old.contains(was) else { return }
+        seen = Self.nearest(before: was, in: old, left: Set(now))
+    }
+
+    /// nearest is the last entry before id that is left, nil when none is.
+    public static func nearest(before id: String, in old: [String], left: Set<String>) -> String? {
+        old.lastIndex(of: id).flatMap { i in old[..<i].last(where: left.contains) }
+    }
+
     /// sawBottom records that the newest entry, last, is in view.
     public mutating func sawBottom(_ last: String) {
         atBottom = true

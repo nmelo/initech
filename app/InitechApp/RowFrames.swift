@@ -18,6 +18,18 @@ final class RowFrames {
     private(set) var was: (place: Reading, height: CGFloat)?
     var settle: Task<Void, Never>?
 
+    /// stays is where he reads as entries are about to go from the conversation.
+    var stays: Reading?
+
+    /// rearranged is the place to put him back to, when rows went or came above
+    /// what he reads; nil when nothing above it changed, or it is gone itself.
+    func rearranged(from before: [String], to ids: [String]) -> Reading? {
+        defer { stays = nil }
+        guard let stays, let was = before.firstIndex(of: stays.id), let now = ids.firstIndex(of: stays.id),
+              before[..<was] != ids[..<now] else { return nil }
+        return stays
+    }
+
     /// screen takes the room; true when what moved says something of where he is.
     func screen(room: CGFloat) -> Bool {
         if room > 0 { self.room = room } // also while he is held: he is put back by the screen's height now

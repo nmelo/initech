@@ -253,6 +253,8 @@ final class HomeModel: ObservableObject {
         case let .waitingItem(rig, pane, text):
             waiting[PaneRef(rig: rig, pane: pane)] = text
             return .nothing
+        case .takenBack:
+            return .nothing // the open pane's own model takes them out
         case .stuck:
             return .status
         case .blockers:

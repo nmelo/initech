@@ -30,6 +30,15 @@ final class PaneModel: ObservableObject {
     /// more, so a second cancel in a row stops there instead of looping.
     private var rereading = false
     private var rereadingOlder = false
+    /// reads counts the pages asked for; takenBack is, for each entry the Mac
+    /// said was taken back, the newest of them by then: a page asked for before
+    /// that may still carry it, a later one is the truth.
+    private var reads = 0
+    private var takenBack: [String: Int] = [:]
+    /// taken is the newest read whose page is shown: an answer to an older one is dropped.
+    private var taken = 0
+    /// leaving is told just before entries go, so that the view can keep his place.
+    var leaving: (() -> Void)?
     static let pageSize = 50
     /// gapPages is how many pages are read to join a new page to what is held.
     static let gapPages = 20
@@ -87,6 +96,11 @@ final class PaneModel: ObservableObject {
     /// he just sent) stays after it. With no overlap more than a page was missed:
     /// the pages between are read too, so what he is reading stays under him.
     /// Only a conversation that no longer holds it replaces it.
+    ///
+    /// What was held before the page was asked for, and is not on it where the
+    /// page has the place, was taken back meanwhile: it goes (gone). The time of an
+    /// entry says nothing here, and it need not stand between two others: after a
+    /// break in the connection it is the last one held.
     func load() async { await load(afterReset: false) }
 
     /// load(afterReset:) is load; with no overlap after a feed reset, or once a
@@ -95,6 +109,8 @@ final class PaneModel: ObservableObject {
     private func load(afterReset: Bool) async {
         if !loaded && firstReadSince == nil { firstReadSince = Date() }
         defer { firstReadSince = nil }
+        reads += 1
+        let read = reads, asked = Set(messages.map(\.id))
         do {
             var page = try await service.conversation(rig: ref.rig, pane: ref.pane, before: nil, limit: Self.pageSize)
             let held = Set(messages.map(\.id).filter { !$0.hasPrefix("local-") })
@@ -104,9 +120,19 @@ final class PaneModel: ObservableObject {
                 page = Conversation(session: page.session, messages: older.messages + page.messages, startReached: older.startReached, before: older.before)
                 pages += 1
             }
+            guard read > taken else { return } // a page asked for later is shown already
+            taken = read
+            page.messages.removeAll { left($0.id, since: read) }
+            let (gone, whole) = gone(from: page, asked: asked, replaced: afterReset || loaded && !page.messages.isEmpty)
+            drop(gone)
             settleSent(on: page.messages)
             let onPage = Set(page.messages.map(\.id))
-            if let i = messages.firstIndex(where: { onPage.contains($0.id) }), let j = page.messages.firstIndex(where: { $0.id == messages[i].id }) {
+            if whole {
+                // Something went from before the place where the two first meet, and the
+                // page has that place: it is taken whole, with its own way back.
+                messages = page.messages + messages.filter { !onPage.contains($0.id) }
+                (before, startReached) = (page.before, page.startReached)
+            } else if let i = messages.firstIndex(where: { onPage.contains($0.id) }), let j = page.messages.firstIndex(where: { $0.id == messages[i].id }) {
                 // The page joins where the two first meet; a page that starts before what
                 // is held is taken from there on, its older entries come with paging back.
                 messages = Array(messages[..<i]) + page.messages[j...] + messages[i...].filter { !onPage.contains($0.id) }
@@ -125,22 +151,51 @@ final class PaneModel: ObservableObject {
         } catch is CancellationError {
             // Not a failure: the task that asked was cancelled. Nothing shows;
             // while this task is live the page is read once more.
-            guard !rereading, !Task.isCancelled else { return }
+            guard !rereading, !Task.isCancelled, read > taken else { return }
             rereading = true
             defer { rereading = false }
             await load()
         } catch {
+            guard read > taken else { return }
             show("Could not read the conversation: \(plainWords(error))", error)
         }
+    }
+
+    /// gone is what was held as a page was asked for and is not on it, though it
+    /// has the place. From where the two first meet the page has every place;
+    /// before that only when it begins earlier itself, or at the conversation's
+    /// start: what is held is one unbroken run, so a true older entry would be on
+    /// it (whole says something goes from there). Never what he sent from here.
+    private func gone(from page: Conversation, asked: Set<String>, replaced: Bool) -> (Set<String>, whole: Bool) {
+        let onPage = Set(page.messages.map(\.id))
+        func gone(_ held: ArraySlice<Message>) -> Set<String> {
+            Set(held.map(\.id).filter { !$0.hasPrefix("local-") && asked.contains($0) && !onPage.contains($0) })
+        }
+        guard let i = messages.firstIndex(where: { onPage.contains($0.id) }) else { return (replaced ? gone(messages[...]) : [], false) }
+        let first = page.messages.first?.id == messages[i].id
+        let before = !first || page.startReached ? gone(messages[..<i]) : []
+        return (before.union(gone(messages[i...])), !before.isEmpty)
+    }
+
+    /// drop takes entries off the screen that are no longer in the conversation.
+    private func drop(_ ids: Set<String>) {
+        guard messages.contains(where: { ids.contains($0.id) }) else { return }
+        leaving?()
+        outbox.left(ids, of: messages.map(\.id), in: ref)
+        messages.removeAll { ids.contains($0.id) }
     }
 
     /// loadOlder prepends the next older page; nothing once the start is reached.
     func loadOlder() async {
         guard loaded, !startReached else { return }
+        reads += 1
+        let read = reads
         do {
             let page = try await service.conversation(rig: ref.rig, pane: ref.pane, before: before, limit: Self.pageSize)
+            // Read again meanwhile: where the older page begins may be gone, so it is asked for anew.
+            if taken > read { return await loadOlder() }
             let known = Set(messages.map(\.id))
-            messages = page.messages.filter { !known.contains($0.id) } + messages
+            messages = page.messages.filter { !known.contains($0.id) && !left($0.id, since: read) } + messages
             before = page.before
             startReached = page.startReached
             problem = nil
@@ -153,6 +208,9 @@ final class PaneModel: ObservableObject {
             show("Could not read older messages: \(plainWords(error))", error)
         }
     }
+
+    /// left says the Mac took this entry back after page number read was asked for.
+    private func left(_ id: String, since read: Int) -> Bool { takenBack[id].map { $0 >= read } ?? false }
 
     /// reach pages back until the message is held, for his return to where he
     /// was reading; false when it is not in the last `pages` pages.
@@ -232,14 +290,23 @@ final class PaneModel: ObservableObject {
     /// back from the transcript replaces the copy shown when he sent it, and
     /// keeps its verdict. A reset means entries were missed past the replay
     /// window: the newest page is read again and merged in (see load), so the
-    /// reader keeps their place.
+    /// reader keeps their place. So it is after every break in the connection:
+    /// what was taken back meanwhile may have left no event. What the Mac says
+    /// was taken back goes, and only that; what he sent from here never does.
     func apply(_ e: FeedEvent) {
         if case .reset = e {
             Task { await load(afterReset: true) }
             return
         }
         if case .back = e {
-            if problem != nil || !loaded || (outbox.texts[ref] ?? []).contains(where: { $0.state == .lost }) { Task { await load() } }
+            Task { await load() }
+            return
+        }
+        if case let .takenBack(rig, pane, ids) = e {
+            guard rig == ref.rig, pane == ref.pane else { return }
+            let gone = Set(ids.filter { !$0.hasPrefix("local-") })
+            for id in gone { takenBack[id] = reads }
+            drop(gone)
             return
         }
         guard case let .transcript(rig, pane, m) = e, rig == ref.rig, pane == ref.pane,

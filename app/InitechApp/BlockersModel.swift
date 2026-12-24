@@ -103,6 +103,7 @@ final class BlockersModel: ObservableObject {
             await asks.run { [self] in await reload() }
         case let .transcript(_, pane, message):
             if pane == "super", message.kind == .agent { await asks.run { [self] in await reload() } }
+        case .takenBack: break // what waits on him changes with the blockers event
         case .back:
             if problem != nil || !loaded { await asks.run { [self] in await reload() } }
         }
