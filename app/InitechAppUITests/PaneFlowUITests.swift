@@ -649,56 +649,68 @@ final class PaneFlowUITests: XCTestCase {
         XCTAssertEqual(after.y, before.y, accuracy: 2)
     }
 
-    /// The steps of the test above with the trace, three times each, by turns:
-    /// v0 the code of d1041ecb, v1 the rule of 6877a07f ("content shorter"), v2 only when entries went.
-    func testProbeSideways() throws {
+    /// The steps of the test above, each rule a test of its own: v0 the code of d1041ecb,
+    /// v1 the rule of 6877a07f, v2 only when entries went. One tap is timed: over 50 s means not at rest.
+    func testProbeSidewaysV0() throws { try sideways(0) }
+    func testProbeSidewaysV1() throws { try sideways(1) }
+    func testProbeSidewaysV2() throws { try sideways(2) }
+    private func text(_ f: String) -> [Substring] { ((try? String(contentsOfFile: f, encoding: .utf8)) ?? "no trace").split(separator: "\n") }
+    private func sideways(_ v: Int) throws {
+        executionTimeAllowance = 600
         var s = status(a: "waiting", banner: "permission_prompt", screen: (1...8).map { "line \($0) of the dialog" } + Self.promptLines)
         s.rigs[0].agents[0].strip = (1...6).map { "#\($0) Renew the signing certificate? It runs out in nine days. Recommend yes" }
         server?.status = s
         XCUIDevice.shared.orientation = .landscapeLeft
         try openPaneA(toReopen: true)
         app.terminate()
-        for round in 1...3 { for v in 0...2 {
+        for round in 1...2 {
             let file = NSTemporaryDirectory() + "side-\(round)-\(v).txt"
             probe = ["-trace", file, "-variant", "\(v)"]
-            func read() -> [Substring] { ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "no trace").split(separator: "\n") }
-            var seen = 0
-            func said(_ what: String) {
-                let all = read()
-                print("PROBE r\(round) v\(v) \(what): \(all.last ?? "-")")
-                if round == 1 { for l in all[min(seen, all.count)...].suffix(14) { print("PROBE r1 v\(v) \(what) | \(l)") } }
-                seen = all.count
-            }
             launch()
             row(paneA).tap()
             XCTAssertTrue(entry(120).waitForExistence(timeout: 15))
-            said("open")
             let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
             field.tap()
             Thread.sleep(forTimeInterval: 2)
-            said("keyboard")
+            let from = Date()
             row(paneB).tap()
-            Thread.sleep(forTimeInterval: 2)
-            said("other pane")
-            Thread.sleep(forTimeInterval: 3)
-            said("3 s later")
-            if v != 1, round == 1 {
-                row(paneA).tap()
-                Thread.sleep(forTimeInterval: 2)
-                conversation.swipeDown(velocity: .slow)
-                Thread.sleep(forTimeInterval: 1.5)
-                let before = topEntry()
-                XCUIDevice.shared.press(.home)
-                Thread.sleep(forTimeInterval: 2)
-                app.activate()
-                XCTAssertTrue(field.waitForExistence(timeout: 15))
-                Thread.sleep(forTimeInterval: 2)
-                print("PROBE r1 v\(v) RETURN before \(String(describing: before)) after \(String(describing: topEntry()))")
-            }
+            let took = Date().timeIntervalSince(from)
+            Thread.sleep(forTimeInterval: 4)
+            print("PROBE v\(v) r\(round) the tap took \(String(format: "%.1f", took)) s: \(took > 50 ? "NOT AT REST" : "at rest") | \(text(file).last ?? "-")")
+            let a = text(file + ".anim")
+            for l in a.prefix(3) + a.suffix(6) { print("PROBE v\(v) r\(round) anim | \(l)") }
             app.terminate()
-        } }
+        }
         probe = []
-        XCUIDevice.shared.orientation = .portrait
+    }
+
+    /// His place after leaving and coming back, on its side, with the height.
+    func testProbeReturnOnItsSide() throws {
+        executionTimeAllowance = 600
+        XCUIDevice.shared.orientation = .landscapeLeft
+        try openPaneA(toReopen: true)
+        app.terminate()
+        for v in [0, 2, 1] {
+            probe = ["-trace", NSTemporaryDirectory() + "ret-\(v).txt", "-variant", "\(v)"]
+            launch()
+            row(paneA).tap()
+            XCTAssertTrue(entry(120).waitForExistence(timeout: 15))
+            let field = app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"]
+            field.tap()
+            field.typeText("move it to bay")
+            conversation.swipeDown(velocity: .slow)
+            conversation.swipeDown(velocity: .slow)
+            Thread.sleep(forTimeInterval: 1)
+            let before = topEntry()
+            XCUIDevice.shared.press(.home)
+            Thread.sleep(forTimeInterval: 2)
+            app.activate()
+            XCTAssertTrue(field.waitForExistence(timeout: 15))
+            Thread.sleep(forTimeInterval: 2)
+            print("PROBE return v\(v) before \(before.map { "\($0.label) y \($0.y)" } ?? "-") after \(topEntry().map { "\($0.label) y \($0.y)" } ?? "-")")
+            app.terminate()
+        }
+        probe = []
     }
 
     /// openOther opens the other pinned pane, which puts the keyboard away.

@@ -277,6 +277,7 @@ struct PaneView: View {
             draft = place.draft(for: model.ref)
             returning = place.reading
             // Not the view itself: it holds the model, and a closed pane would never go.
+            Trace.watch()
             EndKeeper.shrinks = Trace.argument("-variant") == "1"
             model.leaving = { [frames, place] in frames.gone = true; frames.stays = frames.holding ? nil : place.reading }
         }

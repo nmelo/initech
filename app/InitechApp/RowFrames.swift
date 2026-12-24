@@ -1,3 +1,4 @@
+import UIKit
 import InitechCore
 import SwiftUI
 
@@ -12,6 +13,33 @@ enum Trace {
         CommandLine.arguments.firstIndex(of: name).flatMap { $0 + 1 < CommandLine.arguments.count ? CommandLine.arguments[$0 + 1] : nil }
     }
     static let path = argument("-trace")
+    private static var watching = false
+    /// watch writes, once a second for 80 s, which layers still have an animation,
+    /// and the processor time the app used in that second.
+    static func watch() {
+        guard let path, !watching else { return }
+        watching = true
+        func cpu() -> Double { var r = rusage(); getrusage(RUSAGE_SELF, &r); return Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6 }
+        Task { @MainActor in
+            var out: [String] = [], used = cpu()
+            for _ in 0..<80 {
+                try? await Task.sleep(for: .seconds(1))
+                var found: [String: Int] = [:]
+                func look(_ l: CALayer, _ window: String) {
+                    for k in l.animationKeys() ?? [] {
+                        let a = l.animation(forKey: k), who = l.delegate.map { String(describing: type(of: $0)) } ?? String(describing: type(of: l))
+                        found["\(window) / \(who.prefix(70)) / \(k) dur \(String(format: "%.2f", a?.duration ?? -1)) rep \(a?.repeatCount ?? -1) speed \(l.speed)", default: 0] += 1
+                    }
+                    l.sublayers?.forEach { look($0, window) }
+                }
+                for w in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows) { look(w.layer, String(describing: type(of: w))) }
+                let now = cpu()
+                out.append("\(Int(Date().timeIntervalSince(start) * 1000)) cpu \(String(format: "%.2f", now - used)) measures \(count) pulls \(pulls) animations \(found.isEmpty ? "none" : found.map { "\($0.value)x \($0.key)" }.sorted().joined(separator: " ; "))")
+                used = now
+                try? out.joined(separator: "\n").write(toFile: path + ".anim", atomically: true, encoding: .utf8)
+            }
+        }
+    }
     static func add(_ s: String) {
         guard let path else { return }
         // The first 400 and then every hundredth, so that a circle neither hides nor drowns the app.
