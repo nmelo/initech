@@ -138,7 +138,7 @@ func claudeBoxText(rows []string, width int) (text string, top, bottom int, ok b
 			continue
 		}
 		rule := strings.TrimSpace(rows[i])
-		if (rule != "" && strings.Trim(rule, "─") == "") || labelledRule.MatchString(rule) {
+		if (rule != "" && strings.Trim(rule, "─") == "") || labelledRule.MatchString(rule) || longTitleRule.MatchString(strings.TrimRight(rows[i], " ")) {
 			return "", 0, 0, false
 		}
 	}

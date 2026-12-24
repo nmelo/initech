@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -141,6 +142,22 @@ func TestLongTitle_WithWideCharactersInEveryLocale(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// A newer box that is not whole yet makes the one above it history, also when a
+// long title stands in its top line. A plain line above a prompt mark does not.
+func TestLongTitle_ANewerUnfinishedBoxMakesTheOlderHistory(t *testing.T) {
+	for _, cols := range []int{34, 80} {
+		older := append(make([]string, 20), strings.Split(titledBox(cols, longTitle, "Paint it green"), "\n")...)
+		newer := strings.Split(titledBox(cols, longTitle, "Oil the hinges"), "\n")[:2]
+		if d := claudeDraft(textFrame(append(slices.Clone(older), newer...), cols)); d != nil {
+			t.Errorf("%d columns: the older box is still read as %q", cols, *d)
+		}
+		plain := append(slices.Clone(older), "  the title of a list …", newer[1])
+		if d := claudeDraft(textFrame(plain, cols)); d == nil || *d != "Paint it green" {
+			t.Errorf("%d columns: a plain line hides the box: %v", cols, d)
 		}
 	}
 }
