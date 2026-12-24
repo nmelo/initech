@@ -125,27 +125,30 @@ var historyOnly = "❯ " + startNote + "\n\n⏺ Noted."
 // The history comes up before the box does. Read as the box, the old note was taken
 // for ours, and the empty box behind it for the proof that ours had gone in.
 func TestResumedHistory_DrawnBeforeTheBox(t *testing.T) {
-	for name, tc := range map[string]struct{ history, box time.Duration }{
-		"before the Enter, the box within the second": {20 * time.Millisecond, 600 * time.Millisecond},
-		"after the Enter, the box within the second":  {400 * time.Millisecond, 700 * time.Millisecond},
-		"before the Enter, the box after the second":  {20 * time.Millisecond, 2 * time.Second},
-		"half painted when we type":                   {-1, 2 * time.Second},
+	const nothing, another = "Resuming the conversation", "❯ Then feed the hens again\n\n⏺ Done."
+	for name, tc := range map[string]struct {
+		history, box time.Duration
+		typedOn      string
+	}{
+		"before the Enter, the box within the second": {20 * time.Millisecond, 600 * time.Millisecond, nothing},
+		"after the Enter, the box within the second":  {400 * time.Millisecond, 700 * time.Millisecond, nothing},
+		"before the Enter, the box after the second":  {20 * time.Millisecond, 2 * time.Second, nothing},
+		"half painted when we type":                   {20 * time.Millisecond, 2 * time.Second, historyOnly},
+		"half painted, the old note not yet":          {20 * time.Millisecond, 700 * time.Millisecond, another},
+		"half painted, the old note after the Enter":  {400 * time.Millisecond, 700 * time.Millisecond, another},
 	} {
 		t.Run(name, func(t *testing.T) {
 			claudeSeat(t, func(t *testing.T, s *boxSeat) {
 				s.startedAgo(4 * time.Second)
-				s.set(func() { s.only, s.late = "Resuming the conversation", 6*time.Second })
+				s.set(func() { s.only, s.late = tc.typedOn, 6*time.Second })
 				s.write(JournalEntry{Type: "user", Content: startNote, Timestamp: time.Now().Add(-24 * time.Hour)})
-				if tc.history < 0 {
-					s.set(func() { s.only = historyOnly })
-				}
 				pasted := s.f.pasted
 				s.f.pasted = func() {
 					pasted()
 					go func() {
-						time.Sleep(max(tc.history, 0))
+						time.Sleep(tc.history)
 						s.set(func() { s.only = historyOnly })
-						time.Sleep(tc.box - max(tc.history, 0))
+						time.Sleep(tc.box - tc.history)
 						s.set(func() { s.only, s.turns = "", []string{startNote} })
 					}()
 				}

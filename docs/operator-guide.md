@@ -1033,8 +1033,9 @@ one its sender is told. A message that never showed is looked for during the who
 A message seen as a turn above the box went in too. If Claude had drawn no whole box when initech typed,
 an older message with the same words can stand there from a resumed conversation. Only Claude's
 conversation file proves the turn then, by its time; without it the end is `may or may not have arrived`.
-While the box still holds the message, a turn above it proves nothing on any agent: initech presses no
-further Enter, and after five minutes the sender hears that it is not submitted.
+While the box still holds the message it is not in, on any agent. A turn above it that may be this very
+message stops further Enters, and after five minutes the sender hears that it is not submitted. An old
+turn from a resumed conversation stops nothing: initech presses Enter on the message as usual.
 
 A replacement pane carries the message on: a resumed Claude Code session keeps its draft. If the new
 box stays without it for ten seconds, the sender is told and the next message goes in.

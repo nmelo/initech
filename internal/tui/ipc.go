@@ -834,7 +834,11 @@ func sendPaneTextLocked(pane *Pane, text string, enter bool) SendVerdict {
 		paste.hadDraft = paste.hadDraft || !hasComposer || submitHasDraft(rows, cols)
 		paste.screenBefore = rows
 		shape, _ := submitFrameRows(rows)
-		paste.boxOnly = !hasComposer || shape != wholeBox && paste.wordsOn(rows)
+		pane.mu.Lock()
+		starting := time.Since(pane.startedAt) < startupGateWindow
+		pane.mu.Unlock()
+		// While Claude starts, the rest of its history can still follow.
+		paste.boxOnly = !hasComposer || shape != wholeBox && (starting || paste.wordsOn(rows))
 	}
 
 	var wrote childWrite
@@ -2439,7 +2443,7 @@ type pendingSubmit struct {
 	unsure          string        // What the send could not read, for the event log.
 	census          submitCensus  // What this send's samples saw, before the Enter and after, for the UNKNOWN line (ini-s1kd).
 	madeAt          time.Time     // Before anything was typed.
-	boxOnly         bool          // Only a whole box can show our text: before the paste there was no prompt, or an older turn with the same words could pass for one.
+	boxOnly         bool          // Only a whole box can show our text: before the paste there was no prompt, or an old turn of a history could pass for one.
 	lastRows        []string      // The screen the last sample read, for the UNKNOWN capture (ini-xl9); written only by the goroutine sampling this pendingSubmit.
 }
 
