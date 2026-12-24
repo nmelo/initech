@@ -88,3 +88,29 @@ func TestNarrowCodex_AQuotedQuestionAboveACutTimer(t *testing.T) {
 		}
 	})
 }
+
+// agy at work shows its task panel in place of the box. A send waits for it the
+// same way.
+func TestNarrowCodex_AWorkingAgyWithNoBoxHoldsTheSend(t *testing.T) {
+	sendBubble(t, func(t *testing.T) {
+		s := newBoxSeat(t, "agy")
+		s.f.paint("  Mending the fence\n\n  1 task(s) running")
+		s.p.writes.Add(1)
+		if f := s.p.readAgentFrame(); !f.busy || f.box || f.dialog {
+			t.Fatalf("the fixture is no working agy without a box: %+v", f)
+		}
+		v := s.p.SendTextVerdictFrom(boxNote, true, sendOrigin{From: "eng1", Waiting: true})
+		if all, _, _ := s.f.stream(); v.Outcome != DeliveryHeld || strings.Contains(all, boxNote) {
+			t.Fatalf("%+v, typed %q", v, all)
+		}
+		app := newTestTUI(s.p)
+		for range 10 {
+			s.draw() // the box is back
+			app.modalMaintenance(time.Now())
+			time.Sleep(time.Second)
+		}
+		if s.got(boxNote) != 1 || s.p.QueueLen() != 0 {
+			t.Fatalf("in %d times, %d waiting", s.got(boxNote), s.p.QueueLen())
+		}
+	})
+}

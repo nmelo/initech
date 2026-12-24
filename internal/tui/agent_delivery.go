@@ -40,12 +40,11 @@ func (p *Pane) agentFrameFrom(rows []string) agentFrame {
 // at all. Silence proves no free box: nothing is typed on it.
 const codexStillAfter = 10 * time.Second
 
-// stillFor reports that the pane has sent nothing for d. False for one that has
-// sent nothing at all yet.
+// stillFor reports that the pane has sent nothing for d.
 func (p *Pane) stillFor(d time.Duration) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return !p.lastOutputTime.IsZero() && time.Since(p.lastOutputTime) >= d
+	return time.Since(p.lastOutputTime) >= d
 }
 
 func (p *Pane) readAgentFrame() agentFrame {
