@@ -152,6 +152,7 @@ func serveFeed(f *Feed, w http.ResponseWriter, r *http.Request, authorized func(
 		if !authorized() {
 			return
 		}
+		newest := f.Last()
 		events, wake, lost := f.Since(last)
 		if lost {
 			fmt.Fprintf(w, "event: reset\ndata: {\"reason\":\"events older than %s were dropped; reload\"}\n\n", FeedKeep)
@@ -165,7 +166,9 @@ func serveFeed(f *Feed, w http.ResponseWriter, r *http.Request, authorized func(
 			fl.Flush()
 		}
 		if lost && len(events) == 0 {
-			last = f.Last()
+			// Look again from before the reset, for what came since.
+			last = newest
+			continue
 		}
 		select {
 		case <-r.Context().Done():
