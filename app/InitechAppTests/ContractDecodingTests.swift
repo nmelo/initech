@@ -94,7 +94,7 @@ final class ContractDecodingTests: XCTestCase {
     }
 
     func testEveryFeedEventFixture_Decodes() throws {
-        for type in ["pane_state", "stuck", "waiting_item", "transcript", "blockers", "reset"] {
+        for type in ["pane_state", "stuck", "waiting_item", "transcript", "taken_back", "blockers", "reset"] {
             let data = String(decoding: try fixture("feed-\(type)"), as: UTF8.self)
             XCTAssertNotNil(FeedEvent.decode(type: type, data: data), "feed-\(type).json does not decode as the app's FeedEvent")
         }
@@ -102,6 +102,8 @@ final class ContractDecodingTests: XCTestCase {
             return XCTFail("feed-transcript.json is not a transcript event")
         }
         XCTAssertFalse(m.text.isEmpty)
+        XCTAssertEqual(FeedEvent.decode(type: "taken_back", data: String(decoding: try fixture("feed-taken_back"), as: UTF8.self)),
+                       .takenBack(rig: "demo", pane: "eng1", ids: ["u9"]))
     }
 
     /// The guard fires: the service's own page with its cursor as a String,
