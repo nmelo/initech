@@ -509,6 +509,19 @@ func agyTrustShown(rows []string) bool {
 	return strings.HasPrefix(text, agyTrustHeader) || strings.Contains(text, agyTrustQuestion) || agyTrustOptions.MatchString(text)
 }
 
+// agyModelFooter is a model and its effort at the right of agy's last row.
+var agyModelFooter = regexp.MustCompile(`^ {2,}[^\s\x{B7}][^\x{B7}\x{2026}]* \x{B7} [a-z]+$`)
+
+// agyAskFooter reports the footer under a draft in the mode in which agy asks
+// before it acts. It names no mode there: only the model and its effort stand at
+// the right, and end where the box's lower rule, row end, ends. MEASURED on eight
+// screens of agy 1.6.3. A question it asks has a key row of its own.
+func agyAskFooter(rows []string, end int) bool {
+	last := strings.TrimRight(rows[len(rows)-1], " ")
+	return end >= 0 && agyRule(rows[end]) && agyModelFooter.MatchString(last) &&
+		utf8.RuneCountInString(last) == utf8.RuneCountInString(strings.TrimRight(rows[end], " "))
+}
+
 func readAgyFrame(rows []string) agentFrame {
 	if agyTrustShown(rows) {
 		return agentFrame{dialog: true, dialogName: agentFolderTrust}
@@ -539,7 +552,7 @@ func readAgyFrame(rows []string) agentFrame {
 	if !busy && strings.Contains(last, "task(s)") {
 		return agentFrame{busy: true}
 	}
-	if !busy && !strings.HasPrefix(last, "? for shortcuts") && !strings.HasPrefix(last, "auto ·") && !strings.HasPrefix(last, "plan ·") && !strings.HasPrefix(last, "accept-edits ·") {
+	if !busy && !strings.HasPrefix(last, "? for shortcuts") && !strings.HasPrefix(last, "auto ·") && !strings.HasPrefix(last, "plan ·") && !strings.HasPrefix(last, "accept-edits ·") && !agyAskFooter(rows, end) {
 		return agentFrame{}
 	}
 	if end < 2 || !agyRule(rows[end]) {

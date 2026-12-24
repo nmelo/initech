@@ -29,6 +29,7 @@ type boxSeat struct {
 	ignores int           // Enters the agent ignores, from the first
 	working bool          // a turn runs
 	head    string        // Codex: the row above the box in place of its timer
+	asking  bool          // agy: the mode that asks before it acts
 	silent  bool          // draws nothing of its own, like an idle Grok
 	frozen  bool          // takes bytes and acts on none until it wakes
 	pending int           // Enters a frozen agent has taken
@@ -206,6 +207,12 @@ func (s *boxSeat) render() string {
 		foot := "? for shortcuts      auto · Model · high"
 		if s.working {
 			foot = "esc to cancel      auto · Model · high"
+		}
+		if s.asking {
+			foot = strings.Replace(foot, "auto · ", "", 1)
+			if s.box != "" {
+				foot = fmt.Sprintf("%100s", "Model · high") // as in the other modes, the hint goes
+			}
 		}
 		return strings.Join(append(rows, rule, "> "+indent(s.box), rule, foot), "\n")
 	}

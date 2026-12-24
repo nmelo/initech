@@ -201,6 +201,7 @@ func TestAgentSendCapturedStates(t *testing.T) {
 			// ini-1etm (qa2): agy's queue footer cut at 33 columns.
 			"qa2-agy-w33-queued-cut-footer-1", "qa2-agy-w33-queued-cut-footer-2", "local-agy-1530-w100-turn"},
 		"draft": {"local-codex-0170-draft", "local-agy-1511-draft",
+			"local-agy-163-asking-draft", // its footer names no mode
 			// ini-1etm: "fix tests" typed at each narrow width, and agy's box
 			// after Esc closed its slash menu, which keeps the typed text.
 			"local-codex-0170-w40-draft", "local-codex-0170-w33-draft", "local-codex-0170-w32-draft",
