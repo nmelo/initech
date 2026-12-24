@@ -248,13 +248,11 @@ func gkRewind(s int, to any) string {
 	return gkLine(s, map[string]any{"sessionUpdate": "rewind_marker", "target_prompt_index": to})
 }
 
-// The turns a rewind took back are not on the page, whatever its size: the
-// agent no longer knows them.
-func TestGrok_ARewoundTurnIsLeftOut(t *testing.T) {
-	c := newCx(t)
+// gkRewinds are conversations with rewinds, and what is left of each.
+func gkRewinds() map[string]struct{ log, want string } {
 	turn := func(s, n int, text string) string { return gkPrompt(s, n, text) + gkSays(s+1, "agent", "re "+text) }
 	abc := turn(1, 0, "a") + turn(3, 1, "b") + turn(5, 2, "c")
-	for name, w := range map[string]struct{ log, want string }{
+	return map[string]struct{ log, want string }{
 		"none":                 {abc, "a | re a | b | re b | c | re c"},
 		"the last":             {abc + gkRewind(9, 2), "a | re a | b | re b"},
 		"two, then more":       {abc + gkRewind(9, 1) + turn(10, 1, "d"), "a | re a | d | re d"},
@@ -265,7 +263,14 @@ func TestGrok_ARewoundTurnIsLeftOut(t *testing.T) {
 		"to where it is":       {abc + gkRewind(9, 3), "a | re a | b | re b | c | re c"},
 		"a mark that is empty": {abc + gkRewind(9, nil), "a | re a | b | re b | c | re c"},
 		"the words in a text":  {turn(1, 0, `"rewind_marker"`), `"rewind_marker" | re "rewind_marker"`},
-	} {
+	}
+}
+
+// The turns a rewind took back are not on the page, whatever its size: the
+// agent no longer knows them.
+func TestGrok_ARewoundTurnIsLeftOut(t *testing.T) {
+	c := newCx(t)
+	for name, w := range gkRewinds() {
 		path := c.putGrok(1, "", w.log)
 		if got := texts(c.page(path, 0, 50)); got != w.want {
 			t.Errorf("%s: %q, want %q", name, got, w.want)

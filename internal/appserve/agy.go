@@ -19,7 +19,7 @@ import (
 // after it: the first tool's the next number, the second's the one after.
 
 // openAgy opens the conversation at path.
-func openAgy(path string) (*source, error) {
+func openAgy(path string, cut bool) (*source, error) {
 	f, err := agylog.Open(path)
 	if err != nil {
 		return nil, err
@@ -30,21 +30,23 @@ func openAgy(path string) (*source, error) {
 		return nil, err
 	}
 	id := agylog.ID(path)
-	parts, size := agyParts(f, st.Size())
-	return &source{ReaderAt: joined(parts), size: size, session: id,
-		lines: func() lineReader { return &agyLines{session: id} }, close: func() { f.Close() }}, nil
+	src := &source{ReaderAt: f, size: st.Size(), session: id,
+		lines: func() lineReader { return &agyLines{session: id} }, close: func() { f.Close() }}
+	if cut {
+		src.without(agyCut(f, st.Size()))
+	}
+	return src, nil
 }
 
-// agyParts is a conversation of size bytes without the steps a rewind took
-// back, which the agent no longer knows, and the size of what is left. agy
-// leaves them in the file, with no mark, and numbers on from where the
-// conversation went back to.
+// agyCut are the steps a rewind took back in the first size bytes of a
+// conversation, which the agent no longer knows. agy leaves them in the file,
+// with no mark, and numbers on from where the conversation went back to.
 //
 // A lower number alone says nothing. agy numbers a step when it begins and
 // writes it when it is over, so of two that overlap the later number can stand
 // first: a message sent into a running reply, or the quicker of two tools. A
 // step after a rewind has also begun later than those it takes the place of.
-func agyParts(f io.ReaderAt, size int64) (parts []part, left int64) {
+func agyCut(f io.ReaderAt, size int64) (cut []span) {
 	type line struct {
 		span
 		step int64 // -1 for a line that is no step
@@ -79,17 +81,14 @@ func agyParts(f io.ReaderAt, size int64) (parts []part, left int64) {
 		}
 		kept = append(kept, ln)
 	}
-	for i := 0; i < len(kept); {
-		run := kept[i].span
-		for i++; i < len(kept) && kept[i].from == run.to; i++ {
-			run.to = kept[i].to
+	at := int64(0)
+	for _, k := range kept {
+		if k.from > at {
+			cut = append(cut, span{at, k.from})
 		}
-		if n := run.to - run.from; n > 0 {
-			parts = append(parts, part{io.NewSectionReader(f, run.from, n), n})
-			left += n
-		}
+		at = k.to
 	}
-	return parts, left
+	return cut
 }
 
 // agyRecord is a line of an agy conversation.
@@ -127,6 +126,10 @@ type agyLines struct {
 	msgs    []Message
 	tools   map[int64]int // the step a tool's result comes at -> index in msgs
 	skipped int
+	// next is one above the highest step read, 0 when none was, and back says
+	// that one came again: a rewind, or two steps that overlap.
+	next int64
+	back bool
 }
 
 func (r *agyLines) messages() []Message { return r.msgs }
@@ -141,6 +144,8 @@ func (r *agyLines) line(ln []byte) {
 		r.skipped++
 		return
 	}
+	r.back = r.back || rec.Step < r.next
+	r.next = max(r.next, rec.Step+1)
 	// After a rewind a number comes again, for another step: the time tells
 	// the two apart.
 	id := fmt.Sprintf("%s-%d-%d", r.session, rec.Step, rec.At.Unix())
