@@ -126,21 +126,28 @@ func TestLetGo_AnotherSendersSameWordsAreHisOwn(t *testing.T) {
 	}
 }
 
-// A question an agent quotes while it works is no dialog: its mail waits for the
-// turn. The real one ends the mail after ten minutes.
-func TestHeldMail_AQuotedQuestionStartsNoClock(t *testing.T) {
-	quote := []string{"The tool asked:", "Would you like to run the following command?", "1. Yes, proceed", "2. No, and tell it what to do", "Press enter to confirm or esc to cancel", ""}
-	real := map[string][]string{
+// quotedQuestion has the words of a question and stands in an agent's answer.
+var quotedQuestion = []string{"The tool asked:", "Would you like to run the following command?", "1. Yes, proceed", "2. No, and tell it what to do", "Press enter to confirm or esc to cancel", ""}
+
+// realQuestions are captured ones, by engine.
+func realQuestions(t *testing.T) map[string][]string {
+	return map[string][]string{
 		"codex": l67zCodexShapes(t)[0].rows, "agy": l67zAgyShapes(t)[0].rows,
 		"grok": strings.Split(agentCapture(t, "local-grok-w100h24-approve"), "\n"),
 	}
+}
+
+// A question an agent quotes while it works is no dialog: its mail waits for the
+// turn. The real one ends the mail after ten minutes.
+func TestHeldMail_AQuotedQuestionStartsNoClock(t *testing.T) {
+	real := realQuestions(t)
 	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
 		if s.family == "claude" {
 			return // it has no reader; TestHeldMail_ADialogThatStaysEndsAllMail
 		}
 		start := time.Now()
 		s.working = true
-		quoted := append(slices.Clone(quote), strings.Split(s.screen(), "\n")...)
+		quoted := append(slices.Clone(quotedQuestion), strings.Split(s.screen(), "\n")...)
 		if f := s.p.agentFrameFrom(quoted); !screenShowsModal(quoted) || !f.busy || f.dialog {
 			t.Fatalf("the screen is no working agent with a quoted question: %+v", f)
 		}
@@ -214,6 +221,37 @@ func TestHeldMail_ADialogThatStaysEndsAllMail(t *testing.T) {
 		up(true, 19*time.Minute)
 		if n := ends(time.Hour); n != 0 || !s.p.dialogSince.IsZero() {
 			t.Fatalf("%d ended in do-not-disturb", n)
+		}
+	})
+}
+
+// A queue behind a text that still stands in the box is left alone. Taken out
+// and put back, a message would read as being typed in the held file, and its
+// sender would hear after a crash that it may have arrived.
+func TestHeldMail_ADrainBehindAStandingTextTakesNothingInHand(t *testing.T) {
+	eachBoxEngine(t, func(t *testing.T, s *boxSeat) {
+		if s.family != "claude" {
+			return // the others' queue has its own loop (drainAgentQueue)
+		}
+		s.set(func() { s.ignores = 99 })
+		s.send(boxNote)
+		if !s.p.boxWaits.Load() {
+			t.Fatal("no text stands in the box")
+		}
+		s.p.requeueFront(waitingFrom(newMessage("the next one", "eng2", true), time.Now()))
+		taken := false
+		s.p.mu.Lock()
+		s.p.heldHook = func(p *Pane) {
+			p.mu.Lock()
+			taken = taken || p.redelivering != nil
+			p.mu.Unlock()
+		}
+		s.p.mu.Unlock()
+		s.p.drainModalQueue()
+		s.p.mu.Lock()
+		defer s.p.mu.Unlock()
+		if taken || len(s.p.messageQueue) != 1 {
+			t.Fatalf("taken in hand: %v, %d waiting", taken, len(s.p.messageQueue))
 		}
 	})
 }

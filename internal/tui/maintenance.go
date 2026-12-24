@@ -99,7 +99,8 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		// A dialog or banner on screen lists the agent in the Agents overlay
 		// even while its state reads idle (ini-7w4); the overlay reads this
 		// note, never the screen.
-		obscured := screenShowsModal(rows) || banner != bannerNone
+		asks := p.asksOnScreen(rows)
+		obscured := asks || banner != bannerNone
 		p.noteAttentionScreen(obscured)
 		if obscured {
 			mode = ""
@@ -107,7 +108,7 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		p.observeJobDisagreement(now, foot, mode, cols)
 		// A prompt the agent cannot pass alone, for super (ini-6if).
 		p.observeBlockingPrompt(rows, now)
-		if screenShowsModal(rows) {
+		if asks {
 			p.noteDialogSighting()
 		}
 		// POSITIVE-EVIDENCE CLEAR (ini-gbqc): the pane at its idle prompt for
@@ -144,7 +145,7 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		p.resolveHeldMail(now)
 		p.expireWentIn(now)
 		p.startBoxTend()
-		if p.QueuedMessageCount() > 0 && !p.boxWaits.Load() && !p.dialogLatched() && !screenShowsModal(rows) && (p.agentReader() == noAgentReader || p.agentFrameFrom(rows).free()) {
+		if p.QueuedMessageCount() > 0 && !p.boxWaits.Load() && !p.dialogLatched() && !asks && (p.agentReader() == noAgentReader || p.agentFrameFrom(rows).free()) {
 			// Its own goroutine because the drain paces itself between
 			// messages; single-flight so a tick never starts a second drain
 			// beside one already running.

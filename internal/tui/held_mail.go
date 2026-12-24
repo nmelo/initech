@@ -197,17 +197,9 @@ func (p *Pane) resolveHeldMail(now time.Time) int {
 
 // noteDialogWait runs the clock of a dialog that stays: since when one is up on
 // a live pane that is awake and not in do-not-disturb. rows is the maintenance
-// tick's one read. Where an agent has a reader only that one tells a question
-// from a quoted one: screenShowsModal knows the live part of Claude's screen alone.
+// tick's one read.
 func (p *Pane) noteDialogWait(rows []string, now time.Time) {
-	up := p.IsAlive() && !p.IsSuspended() && !p.InDND()
-	if up && !p.dialogLatched() {
-		if p.agentReader() != noAgentReader {
-			up = p.agentFrameFrom(rows).dialog
-		} else {
-			up = screenShowsModal(rows)
-		}
-	}
+	up := p.IsAlive() && !p.IsSuspended() && !p.InDND() && (p.dialogLatched() || p.asksOnScreen(rows))
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch {
@@ -225,9 +217,9 @@ func (p *Pane) noteDialogWait(rows []string, now time.Time) {
 func (p *Pane) noteBoxWait(rows []string, now time.Time) {
 	r := p.agentReader()
 	waiting := false
-	if r != noAgentReader && p.IsAlive() && !p.IsSuspended() && !p.InDND() && !p.dialogLatched() && !p.inputWedged() && !screenShowsModal(rows) {
+	if r != noAgentReader && p.IsAlive() && !p.IsSuspended() && !p.InDND() && !p.dialogLatched() && !p.inputWedged() && !p.asksOnScreen(rows) {
 		f := p.agentFrameFrom(rows)
-		waiting = !f.free() && !f.busy && !f.dialog
+		waiting = !f.free() && !f.busy
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

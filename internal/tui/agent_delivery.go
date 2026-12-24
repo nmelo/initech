@@ -39,10 +39,20 @@ func (p *Pane) readAgentFrame() agentFrame {
 	rows, _ := tryMessageRows(p)
 	frame := p.agentFrameFrom(rows)
 	frame.writes = writes
-	if !frame.box && screenShowsModal(rows) {
-		frame.dialog = true
-	}
+	frame.dialog = frame.dialog || !frame.box && screenShowsModal(rows)
 	return frame
+}
+
+// asksOnScreen reports a question open on rows, by the rule of the send path. An
+// agent with a reader is asked there: with its input box drawn, the words of a
+// question are a quoted one. screenShowsModal alone tells the two apart only on
+// Claude's screen.
+func (p *Pane) asksOnScreen(rows []string) bool {
+	if p.agentReader() == noAgentReader {
+		return screenShowsModal(rows)
+	}
+	f := p.agentFrameFrom(rows)
+	return f.dialog || !f.box && screenShowsModal(rows)
 }
 
 // A send with a waiting caller can observe a repaint without accepting
