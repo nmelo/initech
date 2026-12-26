@@ -178,7 +178,7 @@ func (b *receiptBook) set(pane, id, from, kind, state, why string, heldAt time.T
 
 func ended(state string) bool {
 	switch state {
-	case ReceiptTyped, ReceiptWithdrawn, ReceiptDropped, ReceiptUnconfirmed, ReceiptUnchecked:
+	case ReceiptTyped, ReceiptWithdrawn, ReceiptDropped, ReceiptCleared, ReceiptUnconfirmed, ReceiptUnchecked:
 		return true
 	}
 	return false

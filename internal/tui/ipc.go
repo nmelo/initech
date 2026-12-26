@@ -340,6 +340,14 @@ func NewIPCScanner(r io.Reader) *bufio.Scanner {
 	return s
 }
 
+// NewHeldListScanner reads the one answer that can hold a whole queue: up to
+// maxQueueBytes of text, of which JSON can make six bytes from one.
+func NewHeldListScanner(r io.Reader) *bufio.Scanner {
+	s := bufio.NewScanner(r)
+	s.Buffer(make([]byte, 0, 64*1024), 8*maxQueueBytes)
+	return s
+}
+
 // handleIPCSendReady answers whether a send to the target would be delivered
 // now, waiting on the same startup gate a send waits on (ini-i35w). assign
 // asks this BEFORE it claims anything, so a booting agent never ends up with

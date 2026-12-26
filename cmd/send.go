@@ -177,6 +177,8 @@ var deliveryEffectActions = map[string]bool{
 	"remove":     true,
 	"emit_event": true,
 	"dnd":        true,
+
+	tui.ActionDNDClear: true,
 }
 
 // isDevBuild reports whether this binary is anything but a released one
@@ -639,6 +641,9 @@ func ipcCallSocket(sockPath string, req tui.IPCRequest) (*tui.IPCResponse, error
 	conn.Write([]byte("\n"))
 
 	scanner := tui.NewIPCScanner(conn)
+	if req.Action == tui.ActionDNDList {
+		scanner = tui.NewHeldListScanner(conn) // whole, however much is held
+	}
 	if !scanner.Scan() {
 		if err := scanner.Err(); err != nil {
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {

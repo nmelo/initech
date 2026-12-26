@@ -34,6 +34,7 @@ const (
 	ReceiptUnchecked   = DeliveryUnchecked
 	ReceiptWithdrawn   = "withdrawn"
 	ReceiptDropped     = "dropped"
+	ReceiptCleared     = "cleared" // read in the held list and cleared by its agent, not typed
 	ReceiptUnknown     = "unknown"
 )
 
@@ -310,6 +311,8 @@ func (c sendCheck) Validate(p map[string]string, owner string, w World) error {
 		return fmt.Errorf("%s", r.outcomeLine())
 	case ReceiptTyped:
 		return fmt.Errorf("your send to %s was already delivered", p["pane"])
+	case ReceiptCleared:
+		return fmt.Errorf("%s", r.clearedWords())
 	case ReceiptWithdrawn, ReceiptDropped:
 		return fmt.Errorf("your send to %s was already %s", p["pane"], r.State)
 	}
@@ -341,6 +344,8 @@ func (c sendCheck) judge(p map[string]string, w World) Verdict {
 	case ReceiptWithdrawn:
 		// pm, ini-20r2 gap 3: it can never fire; the owner did it, so no super.
 		return Verdict{Never: true, Detail: "your send to " + to + " was withdrawn"}
+	case ReceiptCleared:
+		return Verdict{Never: true, Detail: r.clearedWords()} // read, so no super
 	case ReceiptDropped:
 		d := "your send to " + to + " was dropped"
 		if r.Why != "" {

@@ -651,6 +651,25 @@ Every `initech send` to the pane is held, whether or not it runs inside a pane, 
 started before this command existed answers `older initech running; restart it for
 do-not-disturb` (exit 2).
 
+An agent reads and clears what is held for its own pane without ending do-not-disturb. `initech dnd list` shows
+every held message whole, oldest first, with its sender, its time, what it waits for and its receipt; the last line
+is the command that clears just these. `initech dnd clear --through <receipt>` clears everything in that list up to
+the receipt named, `initech dnd clear <receipt> [<receipt>...]` only what it names. The answer is
+`cleared <N> messages for <agent>, not typed; <M> still held; do-not-disturb stays on`. A cleared message is never
+typed, also not after a restart. Only a message the agent's list has shown can be cleared: one that came after it
+stays held, and after a restart the list has to be read again. When one of the messages named cannot be cleared, or
+the held file cannot be written, nothing is cleared, and one line says why (exit 1). A message being typed at that
+moment is shown, marked `being typed, cannot be cleared`. The messages a Codex or Antigravity agent has queued
+itself are not in the list. Both commands work on the caller's own pane only, by `INITECH_AGENT`, without `--agent`,
+and in the running initech only: a restart ends do-not-disturb and types what is still held, so clear first. An
+older initech answers `older initech running; it knows dnd list and clear after a restart, and a restart types what
+is held` (exit 2).
+
+The sender of a cleared message gets no line, because the agent has read it whole in its list. If he asks with
+`--withdraw`, or a watch of his waits for the message, he is told `<agent> read it in its held list and cleared it
+at <time>; it was not typed`. The same words sent again are a new message. A watch line cleared this way counts as
+delivered.
+
 
 ### The held-mail limit
 
@@ -906,7 +925,7 @@ Recovery: `initech send <agent> "You were working on <bead-id>. Run bd show <bea
   yet; ...` (exit 0) means initech typed the message and goes on with it: it presses Enter by the rules
   under "Use `initech send <agent> --after`" below, on Claude Code as on the other agents. Do not send
   it again. The next message to that agent waits behind it. If the message goes in, the receipt and the
-  event log say so and no line is sent. If it does not, its sender gets one line,
+  event log say so and no line is sent; nor is one when the agent read it in its held list and cleared it. If it does not, its sender gets one line,
   `[from initech] your message to <agent> (receipt <id>): not submitted: <reason>`, which says whether
   it is safe to send it again. A sender whose agent runs on another machine gets no line; the answer
   says so, and a failure is in the event log. For Claude Code the event log adds what initech could not read and the

@@ -74,7 +74,7 @@ func TestDND_ARefusalAndNoAgent(t *testing.T) {
 		t.Errorf("no agent: %v", err)
 	}
 	_, _, err = x432Run(t, tui.IPCResponse{OK: true}, "eng2", "dnd", "maybe")
-	if err == nil || !strings.Contains(err.Error(), `dnd takes on or off, not "maybe"`) {
+	if err == nil || !strings.Contains(err.Error(), `dnd takes on, off, list or clear, not "maybe"`) {
 		t.Errorf("bad word: %v", err)
 	}
 }

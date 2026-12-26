@@ -463,6 +463,10 @@ type QueuedMessage struct {
 	// watchPending holds a watch line in the queue, untyped, until its
 	// MarkHanded is on disk; drains stop at it. Never in the held file.
 	watchPending bool
+	// listed marks a message initech dnd list has shown to its agent, the only
+	// kind initech dnd clear takes. Not kept in the held file: a restart asks for
+	// a new list.
+	listed bool
 }
 
 // wireSuspendResume gives a pane its resume-on-message trigger (ini-g7fl):

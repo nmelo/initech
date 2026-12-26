@@ -223,13 +223,13 @@ func (t *TUI) markHandedAndRelease(p *Pane, ids []string, receipt string, now ti
 }
 
 // tellSuperOfMisses tells the owner's super once of each MISSED ending, but
-// not of a quiet stale watch, unchecked or withdrawn send, nor when the owner is super or
+// not of a quiet stale watch, unchecked, withdrawn or cleared send, nor when the owner is super or
 // the line already went to super. The mark is written before the line, so a
 // restart never tells it twice.
 func (t *TUI) tellSuperOfMisses(now time.Time) {
 	for _, w := range t.watches.Snapshot(now) {
 		if w.State != watch.Missed || w.NothingStale() || w.Delivery.SuperToldMissed || w.Delivery.ToSuper ||
-			w.Owner == superPaneName || strings.HasSuffix(w.Detail, watchWithdrawnSuffix) {
+			w.Owner == superPaneName || strings.HasSuffix(w.Detail, watchWithdrawnSuffix) || strings.HasSuffix(w.Detail, clearedSuffix) {
 			continue
 		}
 		if err := t.watches.MarkSuperToldMissed(w.ID, now); err != nil {
@@ -258,7 +258,7 @@ func (t *TUI) tellSuperOfHeld(now time.Time) {
 
 // watchReceiptChanged handles the notification's own receipt on window 1.
 func (t *TUI) watchReceiptChanged(r ReceiptState) {
-	if t.watches == nil || (r.State != ReceiptTyped && r.State != ReceiptDropped && !r.uncertain()) {
+	if t.watches == nil || (r.State != ReceiptTyped && r.State != ReceiptCleared && r.State != ReceiptDropped && !r.uncertain()) {
 		return
 	}
 	now := watchNow()
@@ -287,7 +287,7 @@ func (t *TUI) resolveWatchLines(now time.Time, event *ReceiptState) {
 			continue
 		}
 		switch r.State {
-		case ReceiptTyped:
+		case ReceiptTyped, ReceiptCleared: // cleared: its owner read it in the held list
 			at := r.At
 			if at.IsZero() {
 				at = now

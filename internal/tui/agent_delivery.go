@@ -712,6 +712,8 @@ func (p *Pane) withdrawReceipt(id, from string) (string, error) {
 		return "", fmt.Errorf("receipt %s was already typed, cannot withdraw", id)
 	case ReceiptWithdrawn:
 		return "", fmt.Errorf("receipt %s was already withdrawn", id)
+	case ReceiptCleared:
+		return "", fmt.Errorf("receipt %s: %s", id, r.clearedWords())
 	case ReceiptDropped:
 		return "", fmt.Errorf("not delivered: the release was refused (%s), nothing to withdraw", r.Why)
 	case ReceiptHeld:

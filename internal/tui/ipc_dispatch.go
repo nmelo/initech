@@ -343,6 +343,9 @@ func dispatchIPC(h IPCHost, conn net.Conn, req IPCRequest, rawJSON []byte) {
 	case "dnd":
 		handleIPCDND(h, conn, req)
 
+	case ActionDNDList, ActionDNDClear:
+		handleIPCDNDHeld(h, conn, req)
+
 	case "keystroke":
 		if !keystrokePayload(rawJSON, false) {
 			writeIPCResponse(conn, keyOrigin{}.reject(req.Target, req.Keys, "unexpected keystroke payload"))
