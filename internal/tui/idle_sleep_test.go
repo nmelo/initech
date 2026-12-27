@@ -386,6 +386,33 @@ func TestIdleSleep_AShellBehindCodexAsksNoMore(t *testing.T) {
 	})
 }
 
+// Codex starts to work between the last look and the sleep: that is work, not
+// a screen nobody can read.
+func TestIdleSleep_CodexStartsAtTheLastMoment(t *testing.T) {
+	inRestRig(t, func(r *restRig) {
+		r.codex("local-codex-0170-idle")
+		r.ui.idleProcesses = func() (*procTree, error) {
+			rows := strings.Split(strings.TrimRight(agentCapture(t, "local-codex-0170-bgterm-working-low-quota"), "\n"), "\n")
+			paintRows(t, r.p, rows)
+			return parseProcTable(r.procs, time.Now()), nil
+		}
+		for r.p.Activity() != StateRunning || time.Since(r.p.startedAt) < idleSetting {
+			r.rest(time.Second)
+			if time.Since(r.p.startedAt) > 2*idleSetting {
+				t.Fatal("the last moment never came")
+			}
+			if !r.p.IsAlive() {
+				t.Fatal("put to sleep at work")
+			}
+		}
+		for len(r.ui.agentEvents) > 0 {
+			if ev := <-r.ui.agentEvents; ev.Type == EventAgentStaysAwake {
+				t.Errorf("a working agent was given a reason: %q", ev.Detail)
+			}
+		}
+	})
+}
+
 // Bytes read and not drawn yet can be a new turn.
 func TestIdleSleep_OutputNotDrawnYetWaits(t *testing.T) {
 	inRestRig(t, func(r *restRig) {
@@ -503,10 +530,32 @@ func TestIdleSleep_AnotherEngineIsNotJudgedIdleWrongly(t *testing.T) {
 			r.codex("local-codex-0170-idle")
 			paintRows(t, r.p, []string{"Codex says something new", "without its box"})
 		}, awakeFooter},
+		// Its row of terminals would stand just above what this pane shows.
 		"Codex in a low pane": {func(r *restRig) {
 			r.codex("local-codex-0170-idle")
-			paintRows(t, r.p, []string{"› Ask Codex to do anything", "", "  main · GPT-6.2-Sol high · Context 5% used"})
-			r.p.emu.Resize(130, 5)
+			rows := strings.Split(strings.TrimRight(agentCapture(r.t, "local-codex-0170-idle"), "\n"), "\n")
+			for i, row := range rows {
+				if strings.HasPrefix(row, "›") {
+					rows = rows[i-2:]
+					break
+				}
+			}
+			r.p.emu.Resize(130, len(rows))
+			paintRows(r.t, r.p, rows)
+			if !codexReader.read(rows).free() {
+				r.t.Fatal("the low pane does not show a free box")
+			}
+		}, awakeFooter},
+		// A working line cut before its time keeps the state it had: idle.
+		"Codex, its working line cut": {func(r *restRig) {
+			r.codex("local-codex-0170-idle")
+			r.rest(20 * time.Second)
+			cut := strings.Replace(agentCapture(r.t, "local-codex-0170-idle"), "› Ask Codex", "• Waiting for background terminal…\n\n› Ask Codex", 1)
+			rows := strings.Split(strings.TrimRight(cut, "\n"), "\n")
+			if f := codexReader.read(rows); !f.codexCut || len(f.transcript) < codexRowsAbove {
+				r.t.Fatal("the line is not read as cut")
+			}
+			paintRows(r.t, r.p, rows)
 		}, awakeFooter},
 		"Codex, its conversation not found": {func(r *restRig) {
 			r.codex("local-codex-0170-idle")
@@ -578,6 +627,9 @@ func TestIdleSleep_EveryOtherReason(t *testing.T) {
 		"no conversation":   {func(r *restRig) { r.p.jobs.known = false }, awakeConversation},
 		"an unknown word in the footer": {func(r *restRig) {
 			turnRows(r.t, r.p, "⏺ OK", "  ⏵⏵ bypass permissions on · 3 helpers")
+		}, awakeFooter},
+		"a new word in the footer": {func(r *restRig) {
+			turnRows(r.t, r.p, "⏺ OK", "  ⏵⏵ bypass permissions on · helpers running")
 		}, awakeFooter},
 		"no process list":              {func(r *restRig) { r.lost = true }, awakeProcesses},
 		"no claude in the list":        {func(r *restRig) { r.procs = "100 1 02:00:00 node\n" }, awakeProcesses},
@@ -661,8 +713,18 @@ func TestIdleSleep_AShortBreak(t *testing.T) {
 // The pane is replaced between the slow look and the sleep.
 func TestIdleSleep_AReplacedPaneIsNotPutToSleep(t *testing.T) {
 	inRestRig(t, func(r *restRig) {
+		// It looks exactly as rested, so only being another pane speaks for it.
 		other := turnPane(t, "eng4")
+		other.emu.Resize(100, 24)
+		other.jsonlDir, other.cfg, other.pid, other.safeGo = r.p.jsonlDir, r.p.cfg, r.p.pid, r.p.safeGo
+		other.startedAt = r.p.startedAt
+		other.journalTick(&journalTail{})
+		turnRows(t, other, "⏺ OK", restMode)
 		r.ui.idleProcesses = func() (*procTree, error) {
+			other.mu.Lock()
+			other.activity, other.activitySince, other.rest = StateIdle, r.p.activitySince, r.p.rest
+			other.journalReads, other.lastEmuCols = r.p.journalReads, r.p.lastEmuCols
+			other.mu.Unlock()
 			r.ui.panes[0] = other
 			return parseProcTable(r.procs, time.Now()), nil
 		}

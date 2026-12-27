@@ -69,7 +69,7 @@ func TestClaudeTimers_AReplayKeepsADeleteDeleted(t *testing.T) {
 	p := jobSeat(t)
 	lines := []string{cronCall, cronMade, cronEnd, cronEnded, finishedReply}
 	turnLog(t, p, lines...)
-	turnLog(t, p, lines...)
+	turnLog(t, p, lines[0], lines[1], finishedReply) // as a compact copy keeps it
 	if p.timers.live(p.startedAt) || p.timers.unread() {
 		t.Error("a deleted cron is back after a replay")
 	}
