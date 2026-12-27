@@ -300,12 +300,103 @@ func TestIdleSleep_UnsentWordsKeepItAwake(t *testing.T) {
 			t.Fatal("words typed at the last moment are gone")
 		}
 	})
-	inRestRig(t, func(r *restRig) {
-		r.codex("local-codex-0170-draft")
-		r.rest(idleSetting + 2*time.Minute)
-		if !r.p.IsAlive() {
-			t.Fatal("the words in Codex's box are gone")
+	// Words of any shape, also those the panel's own reading leaves out, for
+	// the sleep by idleness and for initech suspend, which shares the park.
+	for name, show := range unsentWords {
+		t.Run(name, func(t *testing.T) {
+			inRestRig(t, func(r *restRig) {
+				show(r)
+				r.rest(idleSetting + 2*time.Minute)
+				if !r.p.IsAlive() {
+					t.Fatal("the words are gone")
+				}
+				if r.p.Activity() == StateIdle {
+					r.staysAwake(awakeDraft)
+				}
+				err := r.ui.suspendAgent("eng4")
+				if err == nil || !r.p.IsAlive() || err.Error() != "eng4 cannot be suspended (holding unsent text in its input box)" {
+					t.Errorf("initech suspend: %v, alive %v", err, r.p.IsAlive())
+				}
+			})
+		})
+	}
+}
+
+var unsentWords = map[string]func(*restRig){
+	"a numbered list":    func(r *restRig) { r.box("❯\u00a01. fix the gate", "  2. then the rest") },
+	"a blank first line": func(r *restRig) { r.box("❯\u00a0", "  look at the build") },
+	"plain words":        func(r *restRig) { r.box("❯\u00a0half a thought") },
+	"a scrolled box": func(r *restRig) {
+		raw, err := os.ReadFile("testdata/haiku346_scrolled_box_w48.txt")
+		if err != nil {
+			r.t.Fatal(err)
 		}
+		rows := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+		r.p.emu.Resize(48, max(24, len(rows)))
+		paintRows(r.t, r.p, rows)
+		r.p.lastOutputTime = time.Now()
+	},
+	"Codex": func(r *restRig) { r.codex("local-codex-0170-draft") },
+}
+
+// box draws Claude's input box with these rows in it.
+func (r *restRig) box(rows ...string) {
+	r.t.Helper()
+	rule := strings.Repeat("─", r.p.emu.Width())
+	paintRows(r.t, r.p, append(append([]string{"⏺ OK", "", rule}, rows...), rule, restMode))
+	r.p.lastOutputTime = time.Now()
+}
+
+// A shell behind Codex settles it: no process is started every round to ask
+// for its conversation, and other Codex agents still get their turn.
+func TestIdleSleep_AShellBehindCodexAsksNoMore(t *testing.T) {
+	inRestRig(t, func(r *restRig) {
+		r.codex("local-codex-0170-idle")
+		asked := map[string]int{}
+		r.ui.codexLookup = func(_ context.Context, cfg PaneConfig, _ string) (string, error) {
+			asked[cfg.Name]++
+			return "thread-1", nil
+		}
+		r.procs += "302 300 01:00:00 zsh\n"
+		first := r.p
+		add := func(name string, pid int, procs string) *Pane {
+			p := turnPane(t, name)
+			p.safeGo, p.startedAt = first.safeGo, time.Now()
+			p.cfg = first.cfg
+			p.cfg.Name, p.cfg.Dir = name, t.TempDir()
+			r.p = p
+			lookup := r.ui.codexLookup
+			r.codex("local-codex-0170-idle")
+			r.ui.codexLookup, p.pid = lookup, pid
+			p.cfg.Name = name
+			r.procs += procs
+			r.ui.panes = append(r.ui.panes, p)
+			return p
+		}
+		add("eng5", 400, "400 1 02:00:00 codex\n401 400 01:00:00 zsh\n")
+		third := add("eng6", 500, "500 1 02:00:00 codex\n")
+		r.p = first
+		r.rest(2*idleSetting + time.Minute)
+		if asked["eng4"]+asked["eng5"] != 0 || asked["eng6"] != 1 {
+			t.Errorf("lookups %v, want one, for eng6", asked)
+		}
+		if !third.IsSuspended() || !first.IsAlive() {
+			t.Errorf("eng6 asleep %v, eng4 alive %v", third.IsSuspended(), first.IsAlive())
+		}
+	})
+}
+
+// Bytes read and not drawn yet can be a new turn.
+func TestIdleSleep_OutputNotDrawnYetWaits(t *testing.T) {
+	inRestRig(t, func(r *restRig) {
+		r.p.outputPending.Store(true)
+		r.rest(idleSetting + time.Minute)
+		if !r.p.IsAlive() {
+			t.Fatal("put to sleep under output nobody has seen")
+		}
+		r.p.outputPending.Store(false)
+		r.rest(20 * time.Second)
+		r.sleeps()
 	})
 }
 
@@ -464,9 +555,20 @@ func TestIdleSleep_EveryOtherReason(t *testing.T) {
 		do  func(*restRig)
 		why string
 	}{
-		"in focus":          {func(r *restRig) { r.ui.layoutState.Focused = "eng4" }, awakeFocus},
-		"do-not-disturb":    {func(r *restRig) { r.p.dnd, r.p.dndUntilOff = true, true }, awakeDND},
-		"mail in its box":   {func(r *restRig) { r.p.boxStands.Store(true) }, awakeMail},
+		"in focus":        {func(r *restRig) { r.ui.layoutState.Focused = "eng4" }, awakeFocus},
+		"do-not-disturb":  {func(r *restRig) { r.p.dnd, r.p.dndUntilOff = true, true }, awakeDND},
+		"mail in its box": {func(r *restRig) { r.p.boxStands.Store(true) }, awakeMail},
+		"after a resize": {func(r *restRig) {
+			// The width is the one of this read: at the old one the line,
+			// whole at 100 columns, would count as cut.
+			turnRows(r.t, r.p, "⏺ OK", "  ⏵⏵ bypass permissions on")
+			r.ui.idleProcesses = func() (*procTree, error) {
+				r.p.mu.Lock()
+				r.p.lastEmuCols = 28
+				r.p.mu.Unlock()
+				return parseProcTable(r.procs, time.Now()), nil
+			}
+		}, claudeIsFine},
 		"a send is typing":  {func(r *restRig) { r.p.sendMu.Lock() }, awakeMail},
 		"a cron":            {func(r *restRig) { r.says(cronCall, cronMade, finishedReply) }, awakeTimer},
 		"a cron, unread":    {func(r *restRig) { r.says(cronCall, finishedReply) }, awakeTimersUnread},

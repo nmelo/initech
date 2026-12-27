@@ -159,7 +159,7 @@ func parkPaneSuspended(pane *Pane) {
 func (t *TUI) parkPaneRecorded(pane *Pane) error {
 	// Read the current footer before taking mu. A maintenance tick can
 	// precede a new job. Either witness alone must protect the process.
-	var footerJob bool
+	var footerJob, words bool
 	if pane.usesClaudeTurns() && pane.IsAlive() {
 		rows, ok := tryScreenRows(pane)
 		if !ok {
@@ -168,6 +168,7 @@ func (t *TUI) parkPaneRecorded(pane *Pane) error {
 		pane.mu.Lock()
 		cols := pane.lastEmuCols
 		pane.mu.Unlock()
+		words = boxHoldsWords(rows, cols)
 		f := parseFooter(rows, cols)
 		footerJob = f.Shells != nil && *f.Shells > 0 || f.Monitors != nil && *f.Monitors > 0 || f.Tasks != nil && *f.Tasks > 0
 	}
@@ -178,7 +179,8 @@ func (t *TUI) parkPaneRecorded(pane *Pane) error {
 		if !ok {
 			return &ErrNotSuspendable{Agent: pane.name, State: "cannot check background jobs"}
 		}
-		footerJob = pane.agentFrameFrom(rows).background > 0
+		frame := pane.agentFrameFrom(rows)
+		footerJob, words = frame.background > 0, frame.draft != ""
 	}
 	pane.mu.Lock()
 	activity := pane.activityLocked()
@@ -190,6 +192,8 @@ func (t *TUI) parkPaneRecorded(pane *Pane) error {
 		reason = "stopped"
 	case activity != StateIdle:
 		reason = describeActivity(activity)
+	case words:
+		reason = describeActivity(StatePendingInput)
 	case footerJob:
 		reason = describeActivity(StateBackground)
 	default:

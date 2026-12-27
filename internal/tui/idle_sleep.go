@@ -44,6 +44,7 @@ const (
 	awakeFocus        = "in focus"
 	awakeDND          = "in do-not-disturb"
 	awakeMail         = "a message not in yet"
+	awakeDraft        = "unsent words in its box"
 	awakeWork         = "background work"
 	awakeTimer        = "a timer of its own"
 	awakeTimersUnread = "its timers cannot be read"
@@ -59,7 +60,7 @@ type idleFacts struct {
 	engine string
 
 	protected, super, focused, dnd, mail bool
-	work, timer, timersUnread            bool
+	draft, work, timer, timersUnread     bool
 	conversation, footer, processes      bool
 	comesBack                            bool
 
@@ -81,6 +82,8 @@ func (f idleFacts) staysAwake() string {
 		return awakeDND
 	case f.mail:
 		return awakeMail
+	case f.draft:
+		return awakeDraft
 	case f.work:
 		return awakeWork
 	case f.timer:
@@ -350,7 +353,6 @@ func (t *TUI) quickIdleFacts(p *Pane, b *idleBook, now time.Time) (f idleFacts, 
 	f.mail = len(p.messageQueue) > 0
 	f.timer, f.timersUnread = p.timers.live(now), p.timers.unread()
 	conversation := p.jobs.known && p.turn != turnUnknown
-	cols := p.lastEmuCols
 	p.mu.Unlock()
 	if !idle || since.IsZero() || now.Sub(since) < t.idleSuspend {
 		return f, since, false
@@ -363,15 +365,19 @@ func (t *TUI) quickIdleFacts(p *Pane, b *idleBook, now time.Time) (f idleFacts, 
 	f.mail = f.mail || p.boxStands.Load() || p.wakeMailInHand() || p.HeldMessages() > 0 || p.sendRunning()
 
 	rows, read := tryScreenRows(p)
+	p.mu.Lock()
+	cols := p.lastEmuCols // of this very read
+	p.mu.Unlock()
 	switch {
 	case p.usesClaudeTurns():
 		f.conversation = conversation
 		if !read {
 			break
 		}
-		if _, text := pendingInputText(rows, cols); text || readClaudeActivity(rows) == screenWorking {
+		if readClaudeActivity(rows) == screenWorking {
 			return f, since, false
 		}
+		f.draft = boxHoldsWords(rows, cols)
 		foot, mode := parseFooterAndMode(rows, cols)
 		f.footer = foot.fullyReadable() && knownModeLine(mode) && !p.dialogLatched()
 		_, busy := p.backgroundWorkNow()
@@ -384,14 +390,26 @@ func (t *TUI) quickIdleFacts(p *Pane, b *idleBook, now time.Time) (f idleFacts, 
 		// Silence alone reads as idle elsewhere. Here the free box itself
 		// must be seen, with room above it for the row of terminals.
 		frame := p.agentFrameFrom(rows)
-		if frame.busy || frame.dialog || frame.draft != "" {
+		if frame.busy || frame.dialog {
 			return f, since, false
 		}
+		f.draft = frame.draft != ""
 		f.footer = frame.free() && len(frame.transcript) >= codexRowsAbove && !p.dialogLatched()
 		f.work = frame.background > 0
 		f.mail = f.mail || frame.native > 0 || len(frame.queued) > 0
 	}
 	return f, since, true
+}
+
+// boxHoldsWords reports that Claude's input box is not empty, whatever its
+// first row says. pendingInputText leaves out a row that looks like a dialog's
+// option or is blank; a person's draft can begin with "1." or an empty line.
+func boxHoldsWords(rows []string, width int) bool {
+	if _, scrolled := scrolledBoxRows(rows); scrolled {
+		return true // its upper rule is not a plain one, so no frame is found
+	}
+	_, _, ok := composerFrame(rows, width)
+	return ok && submitHasDraft(rows, width)
 }
 
 func positive(n *int) bool { return n != nil && *n > 0 }
@@ -468,6 +486,9 @@ func (t *TUI) readSlowIdleFacts(due []idleDue, now time.Time) {
 			if !plainCodex(d.cfg) {
 				continue
 			}
+			if d.slow.work || !d.slow.processes {
+				continue // it stays awake for that; no process is started to ask more
+			}
 			if lookups == maxSuspendPerCycle {
 				d.pane = nil // its turn comes at a later tick
 				continue
@@ -488,6 +509,9 @@ func (t *TUI) putToSleep(d idleDue, now time.Time) bool {
 	p, ok := t.findLocalPane(d.pane.name)
 	if !ok || p != d.pane || p.pid != d.pid {
 		return false
+	}
+	if p.outputPending.Load() {
+		return false // bytes not drawn yet can be a new turn; asked again next round
 	}
 	// Codex draws at rest all the time; its frame is read again below.
 	if d.engine == EngineClaude && p.writes.Load() != d.writes {

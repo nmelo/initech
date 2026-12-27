@@ -375,7 +375,7 @@ These are the commands you'll use most. The full list is in the README.
 
 ### Suspend and resume
 
-`initech suspend <agent>` parks an idle agent and frees its process. Immediately before parking a Claude pane, both manual and memory-pressure suspension check the job list and the current footer. Either source showing a job prevents suspension. A busy screen lock also prevents suspension if Initech cannot check the footer. A Codex agent whose screen shows background terminals running is refused too: they would end with its process. A refused command exits with an error and leaves the pane running. Wake it with `initech resume <agent>`, a message or a keystroke in its pane. The keystroke only wakes the agent. Queued messages stay with the agent. The `resume` command waits up to 45 seconds for the wake response.
+`initech suspend <agent>` parks an idle agent and frees its process. Immediately before parking a Claude pane, both manual and memory-pressure suspension check the job list and the current footer. Either source showing a job prevents suspension. A busy screen lock also prevents suspension if Initech cannot check the footer. A Codex agent whose screen shows background terminals running is refused too: they would end with its process. So is an agent with unsent words in its input box, which would be gone. A refused command exits with an error and leaves the pane running. Wake it with `initech resume <agent>`, a message or a keystroke in its pane. The keystroke only wakes the agent. Queued messages stay with the agent. The `resume` command waits up to 45 seconds for the wake response.
 
 Give each Codex seat its own folder. On wake, Initech asks Codex for the most recently updated interactive CLI conversation in that exact folder and resumes it by ID. It keeps the role’s model, effort, sandbox and approval settings. A newer `codex exec` run, review or subagent does not take over. Codex may ask you to confirm folder access. Initech leaves that question for you.
 
@@ -396,7 +396,7 @@ resource:
 
 The value is a duration of at least `10m`; anything else fails the load with its line. It counts from the next start of the window, needs no `auto_suspend` and changes nothing about it. An agent's time starts when its turn has ended, its input box is empty and nothing runs behind it; a message, a key in its pane, a new entry in its conversation, a wake and the end of do-not-disturb start it anew. A bead in its name does not keep it awake: it waits for somebody, and a message wakes it.
 
-An agent past its time stays awake while one of these holds, and `initech status` names the first: `idle [stays awake: background work]`.
+An agent past its time stays awake while one of these holds, and `initech status` names the first: `idle [stays awake: background work]`. An agent with a bead shows the bead's status in place of `idle`.
 
 | Reason | Meaning |
 |--------|---------|
@@ -405,14 +405,15 @@ An agent past its time stays awake while one of these holds, and `initech status
 | `in focus` | It is the focused pane. Only the focus in window 1 counts. |
 | `in do-not-disturb` | A wake would end its do-not-disturb. |
 | `a message not in yet` | A message is held for it, is being typed, or stands unsent in its box. |
+| `unsent words in its box` | Its input box holds a draft; it would be gone with the process. |
 | `background work` | A shell, monitor, task or subagent, or a Codex background terminal, still runs. It would end with the process and is not started again, so such an agent is never put to sleep. |
-| `a timer of its own` | A Claude agent set a cron or a self-paced loop. It does not fire while the agent sleeps. A cron counts until the agent deletes it. |
+| `a timer of its own` | A Claude agent set a cron or a self-paced loop. It does not fire while the agent sleeps. A cron counts until the agent deletes it, also a one-time one that has already fired. |
 | `its timers cannot be read`, `its conversation cannot be read`, `its footer cannot be read`, `its processes cannot be read` | A fact that must be known is not. For Codex, the free input box and the rows above it must be in view. |
 | `woken again soon, waits until 15:10` | It was woken within the set time after it fell asleep. It then waits twice as long the next time, at most four times as long. |
 | `its conversation would not come back` | A Claude command without `--continue` or `--resume`, a Codex command behind a wrapper, or a Codex conversation that is not found. |
 | `initech cannot put grok to sleep` | Only Claude Code and Codex agents are put to sleep. |
 
-A watch or a schedule kept by initech needs nothing: it lives in the window, and its line wakes the agent. A sleeping agent gives up its place under the machine ceiling: when the Mac is full, a message to it waits until there is room. Agents of `initech serve` are not put to sleep by idleness.
+A watch or a schedule kept by initech needs nothing: it lives in the window, and its line wakes the agent. A watch set with `--hold-if-asleep` keeps its line until the agent wakes, also when idleness put it to sleep. Leave the flag off when the line should wake it. A sleeping agent gives up its place under the machine ceiling: when the Mac is full, a message to it waits until there is room. Agents of `initech serve` are not put to sleep by idleness.
 
 `initech status` shows `suspended, asleep by idleness since 14:02`; every other sleep stays `suspended`. The event log and `initech.log` say who was put to sleep, and once per reason why an agent stays awake. After a restart of the window a sleeping agent reads `suspended`: the reason is not kept.
 
