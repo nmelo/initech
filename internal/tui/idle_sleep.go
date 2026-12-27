@@ -109,8 +109,12 @@ func (f idleFacts) staysAwake() string {
 // nothing running behind it. Protected by Pane.mu.
 type restClock struct {
 	since, breakAt time.Time
-	reads          int // the conversation records read so far
-	dnd            bool
+	// work is when something was last seen running behind it by a witness the
+	// state does not follow: the footer beside a conversation that names no
+	// job, Codex's screen, or the process list.
+	work  time.Time
+	reads int // the conversation records read so far
+	dnd   bool
 }
 
 // noteRest keeps the pane's restClock. It goes by the times of the changes,
@@ -120,6 +124,9 @@ func (p *Pane) noteRest(now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	r := &p.rest
+	if p.bgFooter.busy() || p.codexBackground {
+		r.work = now
+	}
 	ended := r.dnd && !p.dnd
 	r.dnd = p.dnd
 	switch p.activityLocked() {
@@ -158,6 +165,7 @@ type idleBook struct {
 	wait    int       // how many times the set time it waits, 1 when zero
 	refused string    // a refusal that took a process to find
 	until   time.Time // and how long it holds
+	shell   bool      // the process list alone showed a job; asked every round
 }
 
 func (t *TUI) idleBookOf(key string) *idleBook {
@@ -303,11 +311,23 @@ func (t *TUI) idleAgentsDue(now time.Time) []idleDue {
 			t.leaveAwake(p, b, reason)
 			continue
 		}
+		if !b.shell && !t.quietLongEnough(p, now) {
+			b.reason = "" // its work ended a moment ago: its time starts there
+			continue
+		}
 		rests[p] = since
 		due = append(due, d)
 	}
 	slices.SortStableFunc(due, func(a, b idleDue) int { return rests[a.pane].Compare(rests[b.pane]) })
 	return due
+}
+
+// quietLongEnough reports that nothing was seen running behind p for the set
+// time, by any witness.
+func (t *TUI) quietLongEnough(p *Pane, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return now.Sub(p.rest.work) >= t.idleSuspend
 }
 
 // leaveAwake says why once, and again only when the reason changes.
@@ -479,6 +499,11 @@ func (t *TUI) putToSleep(d idleDue, now time.Time) bool {
 		b.reason = ""
 		return false
 	}
+	if b.shell = d.slow.work; b.shell {
+		p.mu.Lock()
+		p.rest.work = now
+		p.mu.Unlock()
+	}
 	f.work = f.work || d.slow.work
 	f.timer = f.timer || d.slow.timer
 	f.timersUnread = f.timersUnread || d.slow.timersUnread
@@ -488,6 +513,10 @@ func (t *TUI) putToSleep(d idleDue, now time.Time) bool {
 			b.refused, b.until = reason, now.Add(idleSleepRetry)
 		}
 		t.leaveAwake(p, b, reason)
+		return false
+	}
+	if !t.quietLongEnough(p, now) {
+		b.reason = ""
 		return false
 	}
 	if err := t.parkPaneRecorded(p); err != nil {

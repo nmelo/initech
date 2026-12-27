@@ -50,7 +50,7 @@ func TestStatusJSON_KeySetUnchangedByTheStaleMark(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	want := []string{"account", "alive", "background", "background_age_sec", "banner", "banner_age_sec", "bead_note", "beads", "context_percent", "dnd", "dnd_age_sec", "draft", "engine", "host", "model_check", "queued_count", "role", "state", "strip", "visible"}
+	want := []string{"account", "alive", "asleep_by_idleness_since", "background", "background_age_sec", "banner", "banner_age_sec", "bead_note", "beads", "context_percent", "dnd", "dnd_age_sec", "draft", "engine", "host", "model_check", "queued_count", "role", "state", "stays_awake", "strip", "visible"}
 	if !reflect.DeepEqual(keys, want) {
 		t.Errorf("status --json keys %v, want %v", keys, want)
 	}

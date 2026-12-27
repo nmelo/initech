@@ -194,14 +194,33 @@ func TestIdleSleep_ABuildBehindAnIdlePaneKeepsItAwake(t *testing.T) {
 			}
 		})
 	})
-	// The build ends a minute before the time is over: the wait starts there.
-	t.Run("it ends late", func(t *testing.T) {
+	// The build ends a minute before the time is over: the wait starts there,
+	// whoever saw it.
+	for name, c := range map[string]struct{ build, end func(*restRig) }{
+		"the footer": {func(r *restRig) { turnRows(r.t, r.p, "⏺ OK", "  ⏵⏵ bypass permissions on · 1 shell") },
+			func(r *restRig) { turnRows(r.t, r.p, "⏺ OK", restMode) }},
+		"Codex's screen": {func(r *restRig) { r.codex("local-codex-0170-bgterm-idle") },
+			func(r *restRig) { r.shows("local-codex-0170-idle") }},
+	} {
+		t.Run("it ends late, "+name, func(t *testing.T) {
+			inRestRig(t, func(r *restRig) {
+				c.build(r)
+				r.rest(idleSetting - time.Minute)
+				c.end(r)
+				r.rest(idleSetting - time.Minute)
+				r.staysAwake("")
+				r.rest(2 * time.Minute)
+				r.sleeps()
+			})
+		})
+	}
+	// Only the process list saw it, first when the time was over.
+	t.Run("it ends late, the process list", func(t *testing.T) {
 		inRestRig(t, func(r *restRig) {
-			turnRows(t, r.p, "⏺ OK", "  ⏵⏵ bypass permissions on · 1 shell")
 			r.procs += "101 100 01:00:00 zsh\n"
-			r.rest(idleSetting - time.Minute)
+			r.rest(idleSetting + 5*time.Minute)
+			r.staysAwake(awakeWork)
 			r.procs = restProcs
-			turnRows(t, r.p, "⏺ OK", restMode)
 			r.rest(idleSetting - time.Minute)
 			r.staysAwake("")
 			r.rest(2 * time.Minute)
@@ -407,7 +426,7 @@ func TestIdleSleep_AnotherEngineIsNotJudgedIdleWrongly(t *testing.T) {
 			r.p.cfg.Command = []string{"run-codex"}
 		}, awakeComesBackNew},
 		"Grok": {func(r *restRig) {
-			r.p.agentType, r.p.cfg.AgentType = "grok", "grok"
+			r.p.agentType, r.p.cfg.AgentType = config.AgentTypeGeneric, config.AgentTypeGeneric
 			r.p.cfg.Command = []string{"grok"}
 			r.shows("local-grok-w100-idle")
 		}, "initech cannot put grok to sleep"},

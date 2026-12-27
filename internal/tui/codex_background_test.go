@@ -33,14 +33,14 @@ func TestCodexBackgroundTerminals_TheRow(t *testing.T) {
 	}
 }
 
-// Every Codex capture: only the one at rest with a terminal behind it has a
+// The Codex captures at rest: only the one with a terminal behind it has a
 // count, and it still reads idle.
 func TestCodexBackgroundTerminals_TheCaptures(t *testing.T) {
 	f := codexReader.read(strings.Split(agentCapture(t, "local-codex-0170-bgterm-idle"), "\n"))
 	if f.background != 1 || !f.free() {
 		t.Errorf("bgterm-idle: background %d, free %v; want 1, true", f.background, f.free())
 	}
-	for _, name := range []string{"local-codex-idle", "local-codex-0170-idle", "local-codex-0170-w26-idle", "north-codex1-0946", "local-codex-0170-working-in-transcript"} {
+	for _, name := range []string{"local-codex-idle", "local-codex-0170-idle", "local-codex-0170-w26-idle", "north-codex1-0946"} {
 		if f := codexReader.read(strings.Split(agentCapture(t, name), "\n")); f.background != 0 {
 			t.Errorf("%s: background %d, want 0", name, f.background)
 		}

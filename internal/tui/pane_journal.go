@@ -287,9 +287,11 @@ func (p *Pane) updateActivity() {
 	useSig := reader != noAgentReader
 	sigState, sigOK := StateRunning, false
 	var cut bool
+	var terminals, looked bool
 	if useSig {
 		if rows, ok := tryScreenRows(p); ok {
 			f := p.agentFrameFrom(rows)
+			terminals, looked = f.background > 0, f.box
 			switch {
 			case f.dialog:
 				sigState, sigOK = StateWaitingInput, true
@@ -305,6 +307,9 @@ func (p *Pane) updateActivity() {
 
 	p.mu.Lock()
 	now := time.Now()
+	if looked {
+		p.codexBackground = terminals
+	}
 
 	prev := p.activity
 	if claude && (!p.alive || !p.waitingSince.IsZero()) {

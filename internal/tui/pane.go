@@ -290,6 +290,7 @@ type Pane struct {
 	sigIdleSince        time.Time
 	activityTransitions int
 	rest                restClock    // since when it is idle with nothing behind it (idle_sleep.go)
+	codexBackground     bool         // Codex's screen last showed terminals still running
 	timers              claudeTimers // the timers Claude set for itself
 	journalReads        int          // conversation records read so far
 	activityDecidedBy   string

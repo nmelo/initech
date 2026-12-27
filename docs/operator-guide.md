@@ -481,7 +481,7 @@ Option+T (Alt+t), or `watches` in the command bar, opens what every agent waits 
 
 ### The Top Modal
 
-`top` (or `ps`) opens a process table. Press `p` to protect an agent or take that away (a protected agent is never put to sleep by itself). Press `r` to restart, `k` to kill, `h` to hide/show. Arrow keys to navigate.
+`top` (or `ps`) opens a process table. Press `r` to restart, `k` to kill. Arrow keys to navigate. To protect, pin or hide an agent, use the Agents panel (`P`, `p`, space).
 
 ## The iPhone and iPad App
 
