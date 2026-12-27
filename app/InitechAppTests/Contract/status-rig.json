@@ -9,6 +9,7 @@
         "user": null
       },
       "alive": true,
+      "asleep_by_idleness_since": null,
       "background": {
         "monitors": null,
         "shells": null,
@@ -46,6 +47,7 @@
       "role": "eng1",
       "screen": null,
       "state": "running",
+      "stays_awake": null,
       "strip": null,
       "visible": true
     },
@@ -55,6 +57,7 @@
         "user": null
       },
       "alive": true,
+      "asleep_by_idleness_since": null,
       "background": {
         "monitors": null,
         "shells": null,
@@ -98,6 +101,7 @@
         "  2. No"
       ],
       "state": "idle",
+      "stays_awake": null,
       "strip": null,
       "visible": true
     },
@@ -107,6 +111,7 @@
         "user": null
       },
       "alive": false,
+      "asleep_by_idleness_since": null,
       "background": {
         "monitors": null,
         "shells": null,
@@ -142,6 +147,7 @@
       "role": "qa1",
       "screen": null,
       "state": "suspended",
+      "stays_awake": null,
       "strip": null,
       "visible": false
     }
