@@ -171,6 +171,15 @@ func (t *TUI) parkPaneRecorded(pane *Pane) error {
 		f := parseFooter(rows, cols)
 		footerJob = f.Shells != nil && *f.Shells > 0 || f.Monitors != nil && *f.Monitors > 0 || f.Tasks != nil && *f.Tasks > 0
 	}
+	// Codex names its background terminals on its screen only, and they end
+	// with its process as a Claude shell does.
+	if pane.agentReader() == codexReader && pane.IsAlive() {
+		rows, ok := tryScreenRows(pane)
+		if !ok {
+			return &ErrNotSuspendable{Agent: pane.name, State: "cannot check background jobs"}
+		}
+		footerJob = pane.agentFrameFrom(rows).background > 0
+	}
 	pane.mu.Lock()
 	activity := pane.activityLocked()
 	var reason string

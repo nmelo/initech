@@ -58,6 +58,7 @@ func maintainModal(panes []PaneView, now time.Time, last *time.Time) {
 		p.endDNDIfDue(now)
 		// Working time with no bead, for the "no bead" marker (ini-wra.3).
 		p.noteNoBeadWork(now)
+		p.noteRest(now)
 		starts, treeOK := tree.runningShells(p.pid)
 		p.checkJobShells(now, tree, starts, treeOK)
 		// ONE NON-BLOCKING READ PER PANE PER TICK (ini-psjt). Everything below

@@ -245,6 +245,9 @@ func (a AttentionConfig) AttentionSound() string {
 type ResourceConfig struct {
 	AutoSuspend       bool `yaml:"auto_suspend,omitempty"`
 	PressureThreshold int  `yaml:"pressure_threshold,omitempty"` // RSS percentage (0-100). Default: 85.
+	// IdleSuspend puts an agent to sleep once it has been idle this long. It
+	// needs no AutoSuspend and changes nothing about it.
+	IdleSuspend IdleSuspend `yaml:"idle_suspend,omitempty"`
 }
 
 // DefaultPressureThreshold is the RSS percentage above which agents may be

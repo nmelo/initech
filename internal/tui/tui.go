@@ -486,6 +486,9 @@ type TUI struct {
 	// Resource management gate. When false, all resource management
 	// (memory monitor, auto-suspend policy) is dormant.
 	autoSuspend       bool
+	idleSuspend       time.Duration             // resource.idle_suspend, zero when off
+	idleBooks         map[string]*idleBook      // by agentKey; main loop only
+	idleProcesses     func() (*procTree, error) // a test's process list for idle sleep
 	pressureThreshold int
 	systemMemAvail    int64 // Available system RAM in KB, updated by memory monitor.
 	systemMemTotal    int64 // Total system RAM in KB, queried once at startup.
@@ -972,6 +975,7 @@ type Config struct {
 	Verbose            bool                                  // Enable DEBUG-level logging (default: INFO).
 	Version            string                                // Build version for crash reports.
 	AutoSuspend        bool                                  // Enable resource-aware auto-suspend/resume.
+	IdleSuspend        time.Duration                         // Suspend an agent idle this long; zero is off.
 	PressureThreshold  int                                   // RSS percentage threshold (0 uses default 85).
 	PaneConfigBuilder  func(name string) (PaneConfig, error) // Optional factory for hot-add. Nil disables add command.
 	Project            *config.Project                       // Full project config. Used for remote peer connections.
@@ -1189,6 +1193,7 @@ func Run(cfg Config) error {
 		sockPath:          sp,
 		paneConfigBuilder: cfg.PaneConfigBuilder,
 		autoSuspend:       cfg.AutoSuspend,
+		idleSuspend:       cfg.IdleSuspend,
 		pressureThreshold: cfg.PressureThreshold,
 		tipRotateAt:       time.Now().Add(tipRotationInterval),
 		batteryPercent:    -1,
@@ -1614,6 +1619,10 @@ func Run(cfg Config) error {
 	// Start memory monitor when auto-suspend is enabled.
 	if t.autoSuspend {
 		t.startMemoryMonitor()
+	}
+	// Only window 1 runs agents, so only it puts them to sleep.
+	if t.idleSuspend > 0 && !t.viewerProcess {
+		t.startIdleSleep()
 	}
 
 	// Start battery polling for status bar display.

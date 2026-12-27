@@ -76,6 +76,7 @@ type agentFrame struct {
 	native     int
 	transcript []string
 
+	background        int  // Codex's terminals still running behind the turn
 	codexCut          bool // spinner cut before its time
 	codexElapsed      time.Duration
 	codexElapsedKnown bool // a complete timer, including 0s

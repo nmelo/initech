@@ -39,6 +39,7 @@ const (
 	EventWindowRestored                          // A secondary window reattached; its agents went back to it.
 	EventAssignmentWriteRefused                  // A window-assignment change could not be saved (ini-9ka.9).
 	EventGroupMoved                              // A group was assigned to a different window (ini-xq4r).
+	EventAgentStaysAwake                         // Why an idle agent past resource.idle_suspend was not put to sleep.
 )
 
 // String returns a human-readable label for the event type.
@@ -92,6 +93,8 @@ func (e EventType) String() string {
 		return "wake-failed"
 	case EventLiveSwap:
 		return "live_swap"
+	case EventAgentStaysAwake:
+		return "stays-awake"
 	}
 	return "unknown"
 }
@@ -173,6 +176,12 @@ func (t *TUI) handleAgentEvent(ev AgentEvent) {
 	}
 	if ev.Time.IsZero() {
 		ev.Time = time.Now()
+	}
+	if ev.Type == EventAgentStaysAwake {
+		// For the log alone: a rig of idle agents must not push out a
+		// notification, nor count as busy in Live for being left awake.
+		t.logEvent(ev)
+		return
 	}
 	// Tell the sending agent the outcome once on the main goroutine. Never
 	// into the pane that failed: initech's own line to a stuck super tells

@@ -290,6 +290,7 @@ func runTUI(cmd *cobra.Command, args []string) error {
 		Verbose:            verbose,
 		Version:            Version,
 		AutoSuspend:        enableAutoSuspend,
+		IdleSuspend:        proj.Resource.IdleSuspend.Value(),
 		PressureThreshold:  proj.Resource.PressureThreshold,
 		Project:            proj,
 		ConfigPath:         cfgPath,

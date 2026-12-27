@@ -179,6 +179,7 @@ var deliveryEffectActions = map[string]bool{
 	"dnd":        true,
 
 	tui.ActionDNDClear: true,
+	tui.ActionProtect:  true,
 }
 
 // isDevBuild reports whether this binary is anything but a released one

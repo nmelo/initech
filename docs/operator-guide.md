@@ -64,6 +64,7 @@ When initech changes `initech.yaml` (the hooks answer, `initech add-agent`, `ini
 | `claude_command` | Replaces the `claude` command for every agent, e.g. `[env, SOME_VAR=1, claude]` to set an environment variable. | Every agent needs the same wrapper or environment. |
 | `claude_args` | Flags for every Claude agent, e.g. `[--continue, --dangerously-skip-permissions]` to resume the last eligible session and skip permission prompts. | Agents should pick up where they left off and work unattended. |
 | `resource.auto_suspend`, `resource.pressure_threshold` | Parks idle agents when memory use passes the threshold (a percentage). Off when absent. | The machine runs more agents than its memory comfortably holds. |
+| `resource.idle_suspend` | Puts an agent to sleep once it has been idle this long, e.g. `30m`; at least `10m`. Off when absent, and independent of `auto_suspend`. See [Sleep by idleness](#sleep-by-idleness). | Idle agents hold memory and places under the machine ceiling. |
 | `running_pane_tint` | Background tint behind panes that are working. The default is `#1e2022`, the dark grey the trained fleets use; a rig that sets its own color keeps it, and `none` turns it off. | The default tint is too faint on your display. |
 | `typing_hold_quiet_s`, `typing_hold_max_s` | How long a message to a pane you are typing in waits for you to pause, and the longest it waits. See [Typing hold](#typing-hold). | The default 4 s pause or 30 s cap does not fit how you type. |
 | `role_overrides.<role>.claude_args` | Flags for one role. They REPLACE `claude_args` for that role, so repeat the shared flags, then add e.g. `--model <model>` or `--settings <path>` for a per-agent settings file. | One role needs a different model or its own settings. |
@@ -252,6 +253,7 @@ For Codex, Initech reads the spinner and elapsed time just above the input box. 
 | `host` | The peer it runs on; empty for a local agent. |
 | `state` | `running`, `idle`, `pending` (text sits unsent in the input box), `background` (quiet, with background work under way; see `background_age_sec`), `waiting` (a dialog is waiting on the operator), `suspended`, or `stopped` (stopped or its process exited); `null` for any other state, such as an agent on another machine. |
 | `activity_warning` | The warning text for missing activity evidence, a missing background end notice, or differing job counts such as `background jobs disagree (footer 1, job list 0)`. Multiple warnings are separated by ` · `. Initech omits this key when there is no warning. |
+| `asleep_by_idleness_since`, `stays_awake` | When `resource.idle_suspend` put the agent to sleep (RFC 3339), and why it left an idle one awake past its time, in the words of [Sleep by idleness](#sleep-by-idleness). `null` when they do not apply; `state` stays `suspended` or `idle`. |
 | `alive`, `visible` | Whether its process is running, and whether its pane is shown. |
 | `engine` | The engine the agent runs: `claude`, `codex`, `opencode`, `grok` or `agy` (Antigravity). `null` when initech does not know: a command that is none of these, such as a wrapper script, an agent on another machine, or an older window that did not say. |
 | `model_check` | What a Claude agent runs beside what `initech.yaml` gave it. `model` and `effort` each have `given` (as the file writes it, an alias included), `running` (as the conversation file writes it) and `state`: `same`, `differs` or `not known`. A `not known` also has `reason`, such as `initech.yaml names an alias`, `no record yet`, `no usable session file for its process`, `no reply from its own terminal session`, `not running`, `not a Claude seat` or `not reported by this initech` (an older one, or an agent another process runs). `reports` counts the changes reported since the agent's process started; the TUI log keeps one entry for each, with how the line to super went. |
@@ -373,7 +375,7 @@ These are the commands you'll use most. The full list is in the README.
 
 ### Suspend and resume
 
-`initech suspend <agent>` parks an idle agent and frees its process. Immediately before parking a Claude pane, both manual and memory-pressure suspension check the job list and the current footer. Either source showing a job prevents suspension. A busy screen lock also prevents suspension if Initech cannot check the footer. A refused command exits with an error and leaves the pane running. Wake it with `initech resume <agent>`, a message or a keystroke in its pane. The keystroke only wakes the agent. Queued messages stay with the agent. The `resume` command waits up to 45 seconds for the wake response.
+`initech suspend <agent>` parks an idle agent and frees its process. Immediately before parking a Claude pane, both manual and memory-pressure suspension check the job list and the current footer. Either source showing a job prevents suspension. A busy screen lock also prevents suspension if Initech cannot check the footer. A Codex agent whose screen shows background terminals running is refused too: they would end with its process. A refused command exits with an error and leaves the pane running. Wake it with `initech resume <agent>`, a message or a keystroke in its pane. The keystroke only wakes the agent. Queued messages stay with the agent. The `resume` command waits up to 45 seconds for the wake response.
 
 Give each Codex seat its own folder. On wake, Initech asks Codex for the most recently updated interactive CLI conversation in that exact folder and resumes it by ID. It keeps the role’s model, effort, sandbox and approval settings. A newer `codex exec` run, review or subagent does not take over. Codex may ask you to confirm folder access. Initech leaves that question for you.
 
@@ -382,6 +384,39 @@ Give each Codex seat its own folder. On wake, Initech asks Codex for the most re
 - If Codex stays alive but shows neither a prompt nor a dialog within the 30-second startup wait, Initech leaves it running. The lookup, launch and any fallback share those 30 seconds. The command exits 2 and says `<agent> is awake, but initech could not confirm its conversation came back; peek <agent>`. Use `initech peek <agent>` to check it.
 
 This applies to a direct interactive `codex` command. Wrappers, explicit subcommands and commands that select another working directory keep their own behavior. Restart and whole-rig startup run the configured command, so a plain Codex seat starts fresh. An agent already suspended at shutdown stays parked until it wakes. Claude Code still follows its configured `--continue` setting.
+
+### Sleep by idleness
+
+With `resource.idle_suspend` in `initech.yaml`, an idle agent is suspended by itself. It is the same sleep as `initech suspend`: a message, a keystroke in its pane or `initech resume <agent>` wakes it, its conversation resumes, and messages sent meanwhile arrive in order.
+
+```yaml
+resource:
+  idle_suspend: 30m
+```
+
+The value is a duration of at least `10m`; anything else fails the load with its line. It counts from the next start of the window, needs no `auto_suspend` and changes nothing about it. An agent's time starts when its turn has ended, its input box is empty and nothing runs behind it; a message, a key in its pane, a new entry in its conversation, a wake and the end of do-not-disturb start it anew. A bead in its name does not keep it awake: it waits for somebody, and a message wakes it.
+
+An agent past its time stays awake while one of these holds, and `initech status` names the first: `idle [stays awake: background work]`.
+
+| Reason | Meaning |
+|--------|---------|
+| `protected` | Marked with `P` in the Agents panel or by `initech protect <agent>`. |
+| `super` | The agent named `super` never sleeps by idleness, protected or not. |
+| `in focus` | It is the focused pane. Only the focus in window 1 counts. |
+| `in do-not-disturb` | A wake would end its do-not-disturb. |
+| `a message not in yet` | A message is held for it, is being typed, or stands unsent in its box. |
+| `background work` | A shell, monitor, task or subagent, or a Codex background terminal, still runs. It would end with the process and is not started again, so such an agent is never put to sleep. |
+| `a timer of its own` | A Claude agent set a cron or a self-paced loop. It does not fire while the agent sleeps. A cron counts until the agent deletes it. |
+| `its timers cannot be read`, `its conversation cannot be read`, `its footer cannot be read`, `its processes cannot be read` | A fact that must be known is not. For Codex, the free input box and the rows above it must be in view. |
+| `woken again soon, waits until 15:10` | It was woken within the set time after it fell asleep. It then waits twice as long the next time, at most four times as long. |
+| `its conversation would not come back` | A Claude command without `--continue` or `--resume`, a Codex command behind a wrapper, or a Codex conversation that is not found. |
+| `initech cannot put grok to sleep` | Only Claude Code and Codex agents are put to sleep. |
+
+A watch or a schedule kept by initech needs nothing: it lives in the window, and its line wakes the agent. A sleeping agent gives up its place under the machine ceiling: when the Mac is full, a message to it waits until there is room. Agents of `initech serve` are not put to sleep by idleness.
+
+`initech status` shows `suspended, asleep by idleness since 14:02`; every other sleep stays `suspended`. The event log and `initech.log` say who was put to sleep, and once per reason why an agent stays awake. After a restart of the window a sleeping agent reads `suspended`: the reason is not kept.
+
+`initech protect <agent>` keeps an agent from being put to sleep by itself, under memory pressure or by idleness; `--off` takes that away, and without a name it lists who is protected. It is the mark `P` sets in the Agents panel. `initech suspend` still works on a protected agent. An unknown agent or one on another machine exits 1; beside an older initech the command exits 2.
 
 ### initech last
 
@@ -446,7 +481,7 @@ Option+T (Alt+t), or `watches` in the command bar, opens what every agent waits 
 
 ### The Top Modal
 
-`top` (or `ps`) opens a process table. Press `p` to pin/unpin agents (pinned agents are never auto-suspended). Press `r` to restart, `k` to kill, `h` to hide/show. Arrow keys to navigate.
+`top` (or `ps`) opens a process table. Press `p` to protect an agent or take that away (a protected agent is never put to sleep by itself). Press `r` to restart, `k` to kill, `h` to hide/show. Arrow keys to navigate.
 
 ## The iPhone and iPad App
 
@@ -1190,9 +1225,9 @@ The exception: when you're debugging a specific agent issue, direct `initech pee
 
 A yellow dot in the overlay means an agent is idle but there are ready beads in the backlog. This is a dispatch opportunity. Tell super to check `bd ready` and assign work.
 
-### Pin Critical Agents
+### Protect Critical Agents
 
-If you're using auto-suspend (`--auto-suspend`), pin agents that should never be suspended: `pin super` in the command bar. Super and any agent mid-work on a P1 should be pinned.
+If your rig puts agents to sleep by itself (`resource.auto_suspend` or `resource.idle_suspend`), protect the ones that must stay awake: `initech protect super`, or `P` in the Agents panel. Super and any agent mid-work on a P1 should be protected. A pin (`p`, or `pin <agent> <slot>` in the command bar) fixes a place in Live and protects nothing.
 
 ### The 15-Minute Rule
 

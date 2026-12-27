@@ -21,7 +21,12 @@ import (
 var statusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "Show agent status, bead assignments, and memory usage",
-	RunE:  runStatus,
+	Long: `Shows agent status, bead assignments, and memory usage.
+
+With resource.idle_suspend in initech.yaml, an agent put to sleep by it reads
+"suspended, asleep by idleness since 14:02", and an idle one past its time that
+was left awake reads "idle [stays awake: <reason>]".`,
+	RunE: runStatus,
 }
 
 // statusJSON is --json: one JSON object per agent instead of the table.
@@ -72,6 +77,9 @@ type paneInfo struct {
 	// IdleSec is how long the pane has been idle (ini-9dv); nil when the TUI
 	// did not say (busy, another machine, or an older TUI), never zero.
 	IdleSec *int `json:"idle_sec,omitempty"`
+	// Sleep by idleness: since when it sleeps so, or why it stays awake.
+	AsleepByIdlenessSince string `json:"asleep_by_idleness_since,omitempty"`
+	StaysAwake            string `json:"stays_awake,omitempty"`
 
 	// Beads is the pane's ribbon; nil when the TUI sent no beads field (an
 	// older TUI), which turns the ribbon-versus-bd check off for the pane.
@@ -197,6 +205,12 @@ type agentJSON struct {
 	// Draft is the displayed input, "" for an empty box, nil if unread.
 	Draft *string `json:"draft"`
 
+	// AsleepByIdlenessSince is when idleness put the agent to sleep (RFC
+	// 3339), StaysAwake why an idle one was left awake past its time; null
+	// when they do not apply.
+	AsleepByIdlenessSince *string `json:"asleep_by_idleness_since"`
+	StaysAwake            *string `json:"stays_awake"`
+
 	ActivityWarning string `json:"activity_warning,omitempty"`
 
 	// ModelCheck is what the seat runs beside what initech.yaml gave it.
@@ -247,6 +261,26 @@ func agentState(pi paneInfo) *string {
 		return nil
 	}
 	return &s
+}
+
+// notEmpty is s for a field that is null when it does not apply.
+func notEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// idlenessWords follows the state word: since when an agent sleeps by
+// idleness, or why an idle one past its time stays awake.
+func idlenessWords(pi paneInfo) string {
+	if at, err := time.Parse(time.RFC3339, pi.AsleepByIdlenessSince); err == nil && !pi.Alive && pi.Activity == "suspended" {
+		return ", asleep by idleness since " + at.Local().Format("15:04")
+	}
+	if pi.StaysAwake != "" && pi.Alive {
+		return " " + color.Dim("[stays awake: "+pi.StaysAwake+"]")
+	}
+	return ""
 }
 
 // engineOf is the engine pi's seat runs, "" when not known. A TUI too old to
@@ -315,6 +349,9 @@ func toAgentJSON(pi paneInfo, fromBD map[string][]beadInfo) agentJSON {
 		DNDAgeSec:      pi.DNDAgeSec, // the TUI sends it only while on
 		Strip:          pi.Strip,
 		Draft:          pi.Draft,
+
+		AsleepByIdlenessSince: notEmpty(pi.AsleepByIdlenessSince),
+		StaysAwake:            notEmpty(pi.StaysAwake),
 
 		ActivityWarning: pi.ActivityWarning,
 		ModelCheck:      modelCheckOf(pi),
@@ -549,6 +586,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 			work = ", " + color.Yellow(t)
 		}
 		status := statusColor(stateWord(pi.Activity)) + work
+		status += idlenessWords(pi)
 		if pi.ActivityWarning != "" {
 			status += " " + color.Yellow("["+pi.ActivityWarning+"]")
 		}
@@ -609,7 +647,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 			}
 			bead = fmt.Sprintf("%s %s", color.Blue(b.ID), color.Dim("("+title+")"))
 			if pi.Alive {
-				status = statusColor(b.Status) + work
+				status = statusColor(b.Status) + work + idlenessWords(pi)
 			}
 		}
 		// Work with no bead shows in the bead's place. It wins over a bd

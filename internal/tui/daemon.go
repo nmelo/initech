@@ -880,6 +880,11 @@ func (d *Daemon) HandleExtended(conn net.Conn, req IPCRequest, rawJSON []byte) b
 		d.handleIPCStrip(conn, req)
 		return true
 	}
+	if req.Action == ActionProtect || req.Action == ActionProtectList {
+		// As for the watches: exit 1, not an older initech.
+		writeIPCResponse(conn, IPCResponse{Error: "initech serve puts no agent to sleep by itself; there is nothing to protect"})
+		return true
+	}
 	if isWatchAction(req.Action) {
 		// The daemon keeps no watch store: one line, exit 1 at the command,
 		// never "unknown action" (read as an older initech, exit 2).

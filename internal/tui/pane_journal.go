@@ -62,6 +62,8 @@ func (p *Pane) journalTick(t *journalTail) {
 			p.mu.Lock()
 			p.jobs.known = p.jobs.known || jobs.known
 			p.jobs.observe(jobs.events)
+			p.timers.observe(jobs.timers)
+			p.journalReads += jobs.entries
 			p.turn = t.turn
 			if !complete {
 				p.turn = turnUnknown
@@ -741,6 +743,10 @@ func parseJSONLEntry(line string) JournalEntry {
 			Input   struct {
 				Command string          `json:"command"`
 				Timeout json.RawMessage `json:"timeout_ms"`
+				// Claude writes a switch as true and as "true".
+				Persistent json.RawMessage `json:"persistent"`
+				Stop       json.RawMessage `json:"stop"`
+				Timer      json.RawMessage `json:"id"`
 			} `json:"input"`
 			Content json.RawMessage `json:"content"`
 		}
@@ -754,7 +760,9 @@ func parseJSONLEntry(line string) JournalEntry {
 					if b.ID != "" && (entry.Type == "assistant" || entry.Type == "api-request-blob") {
 						switch b.Name {
 						case "Bash", "Monitor", "Agent", "TaskStop":
-							entry.calls = append(entry.calls, jobCall{id: b.ID, kind: b.Name, timeout: monitorTimeout(b.Input.Timeout)})
+							entry.calls = append(entry.calls, jobCall{id: b.ID, kind: b.Name, timeout: monitorTimeout(b.Input.Timeout), persistent: jsonTrue(b.Input.Persistent)})
+						case "CronCreate", "CronDelete", "ScheduleWakeup":
+							entry.timers = append(entry.timers, timerCall(b.Name, b.ID, b.Input.Timer, b.Input.Stop))
 						}
 					}
 					if b.Input.Command != "" {
@@ -781,6 +789,9 @@ func parseJSONLEntry(line string) JournalEntry {
 								entry.ExitCode = *c.ExitCode
 							}
 						}
+					}
+					if b.UseID != "" {
+						entry.timers = append(entry.timers, timerResult(b.UseID, b.IsError, raw.ToolResult, resultText))
 					}
 					if b.IsError {
 						entry.job = nil

@@ -262,6 +262,13 @@ func (t *TUI) allPanesWithViews() ([]PaneInfo, []PaneView, bool) {
 				panes[i].QueuedCount = lp.heldBackCount() // the ribbon's dnd (N) too
 			}
 			panes[i].IdleSec = idleSecOf(p, time.Now())
+			if lp, ok := p.(*Pane); ok {
+				asleep, awake := t.idleSleepOf(lp)
+				if !asleep.IsZero() {
+					panes[i].AsleepByIdlenessSince = asleep.Format(time.RFC3339)
+				}
+				panes[i].StaysAwake = awake
+			}
 		}
 	})
 	return panes, views, ok
@@ -305,6 +312,8 @@ func (t *TUI) HandleExtended(conn net.Conn, req IPCRequest, rawJSON []byte) bool
 		t.handleIPCInterrupt(conn, req)
 	case "resume":
 		t.handleIPCResume(conn, req)
+	case ActionProtect, ActionProtectList:
+		t.handleIPCProtect(conn, req)
 	case "suspend":
 		t.handleIPCSuspend(conn, req)
 	case "attention":

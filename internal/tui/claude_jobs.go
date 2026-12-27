@@ -15,6 +15,9 @@ type claudeJobEvent struct {
 	start   time.Time
 	call    string
 	timeout time.Duration
+	// persistent is a monitor that runs until it is stopped. Claude reports
+	// its timeoutMs as 0, which is no limit and not an unknown one.
+	persistent bool
 }
 
 // Claude returns timeoutMs=300000 for a Monitor without timeout_ms.
@@ -23,9 +26,10 @@ const monitorDefaultTimeout = 5 * time.Minute
 // A compact result has no timestamp. Keep the first location of the
 // corresponding tool call even if Claude later replays the same history.
 type jobCall struct {
-	id, kind string
-	at       time.Time
-	timeout  time.Duration
+	id, kind   string
+	at         time.Time
+	timeout    time.Duration
+	persistent bool
 }
 
 func monitorTimeout(raw json.RawMessage) time.Duration {
@@ -88,7 +92,7 @@ func claudeJobStart(raw json.RawMessage) *claudeJobEvent {
 	case result.Shell != "":
 		return &claudeJobEvent{id: result.Shell, kind: "Bash"}
 	case result.Task != "" && result.Persistent != nil:
-		return &claudeJobEvent{id: result.Task, kind: "Monitor", timeout: monitorTimeout(result.Timeout)}
+		return &claudeJobEvent{id: result.Task, kind: "Monitor", timeout: monitorTimeout(result.Timeout), persistent: *result.Persistent}
 	case result.Agent != "" && (result.Async || result.Status == "async_launched"):
 		return &claudeJobEvent{id: result.Agent, kind: "Agent"}
 	}
@@ -210,7 +214,10 @@ func (p *Pane) claudeJobCounts() (backgroundWork, bool) {
 // in any file changed during this process still belongs to the job list.
 type jobPoll struct {
 	events []claudeJobEvent
+	timers []claudeTimerEvent
 	known  bool
+	// entries counts the records read, of any kind.
+	entries int
 }
 
 // jobHistory belongs to the journal worker. Position is per file, since
@@ -227,6 +234,8 @@ func (poll *jobPoll) collect(h *jobHistory, file string, entries []JournalEntry,
 	}
 	at := h.position[file]
 	for _, e := range entries {
+		poll.entries++
+		poll.collectTimers(e, at, started)
 		if e.Sidechain {
 			continue
 		}
@@ -267,7 +276,8 @@ func (poll *jobPoll) record(h *jobHistory, job claudeJobEvent, at, started time.
 		return
 	}
 	job.start = at
-	if job.kind == "Monitor" && job.timeout == 0 {
+	job.persistent = job.persistent || call.persistent
+	if job.kind == "Monitor" && job.timeout == 0 && !job.persistent {
 		job.timeout = call.timeout
 		if job.timeout == 0 {
 			job.timeout = monitorDefaultTimeout
@@ -282,7 +292,7 @@ func (j *claudeJobs) expireMonitors(now time.Time) {
 	}
 	var ends []claudeJobEvent
 	for id, job := range j.open {
-		if job.kind == "Monitor" && !now.Before(job.start.Add(job.timeout)) {
+		if job.kind == "Monitor" && !job.persistent && !now.Before(job.start.Add(job.timeout)) {
 			ends = append(ends, claudeJobEvent{id: id})
 		}
 	}

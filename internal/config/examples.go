@@ -48,6 +48,8 @@ var configExamples = []configExample{
 # resource:
 #   auto_suspend: true
 #   pressure_threshold: <percent>
+# Put an agent to sleep once it has been idle this long (off when absent, at least 10m):
+#   idle_suspend: 30m
 `},
 	{key: "running_pane_tint", text: `
 # Background tint behind running panes, '#1e2022' (a dark grey) by default; none turns it off:

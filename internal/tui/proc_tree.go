@@ -31,6 +31,8 @@ type procEntry struct {
 	start     time.Time
 	shell     bool // a shell (zsh, bash, sh, ...) that is not exiting
 	claude    bool // Claude Code itself
+	codex     bool // Codex itself
+	jobShell  bool // a shell an agent runs commands in; "sh" wraps MCP servers
 	// Only the resource sample includes these two fields.
 	rssKB int64
 	comm  string // executable basename for top
@@ -94,8 +96,11 @@ func parseProcTable(out string, taken time.Time) *procTree {
 		if err1 != nil || err2 != nil || !ok {
 			continue
 		}
-		shell, claude := classifyComm(strings.Join(f[3:], " "))
-		t.byPID[pid] = procEntry{pid: pid, ppid: ppid, start: taken.Add(-age), shell: shell, claude: claude}
+		comm := strings.Join(f[3:], " ")
+		shell, claude := classifyComm(comm)
+		base := strings.TrimPrefix(filepath.Base(strings.TrimSpace(comm)), "-")
+		t.byPID[pid] = procEntry{pid: pid, ppid: ppid, start: taken.Add(-age), shell: shell, claude: claude,
+			codex: base == "codex", jobShell: shell && base != "sh" && base != "dash"}
 		t.children[ppid] = append(t.children[ppid], pid)
 	}
 	return t

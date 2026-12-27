@@ -65,7 +65,12 @@ woken the same three ways: a message, a keystroke in its pane, or
 
 An agent that is working, or that is waiting on an answer from you, is NOT
 suspended — suspending would throw away the work or make the question vanish.
-The command refuses and tells you the state it found.
+The command refuses and tells you the state it found. So does an agent with a
+background job, and a Codex agent with background terminals: they would end
+with its process.
+
+An idle agent can also go to sleep by itself: resource.idle_suspend in
+initech.yaml.
 
 Requires a running initech TUI (connects via INITECH_SOCKET).`,
 	Args: cobra.ExactArgs(1),

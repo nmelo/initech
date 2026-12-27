@@ -18,6 +18,7 @@ package tui
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +42,35 @@ var (
 	codexBackgroundRow = regexp.MustCompile(`^  [0-9]+ background terminals? running( ·.*)?$`)
 )
 
+const codexBackgroundWords = "background terminals running"
+
+// codexBackgroundTerminals is the count in Codex's row of terminals it left
+// running behind a finished turn, 0 when line is not that row. A narrow pane
+// cuts or wraps the row, so its start is enough: a row taken for one by
+// mistake only keeps an agent awake.
+func codexBackgroundTerminals(line string) int {
+	line = strings.TrimRight(stripBraille(line), " ")
+	rest, ok := strings.CutPrefix(line, "  ")
+	if !ok {
+		return 0
+	}
+	digits, words, _ := strings.Cut(rest, " ")
+	n, err := strconv.Atoi(digits)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	words, _, _ = strings.Cut(words, " ·")
+	words, cut := strings.CutSuffix(words, "…")
+	words = strings.TrimRight(words, " ")
+	if words == "" || !cut && !strings.HasPrefix(words, "background") {
+		return 0
+	}
+	if strings.HasPrefix(codexBackgroundWords, words) || strings.HasPrefix(strings.Replace(codexBackgroundWords, "terminals", "terminal", 1), words) {
+		return n
+	}
+	return 0
+}
+
 // readCodexActivity starts immediately above the composer or its queue.
 // Only cross continuations belonging to an indented detail. Indentation
 // alone could be a quote of a previous turn.
@@ -53,6 +83,11 @@ func (f *agentFrame) readCodexActivity(above, footer []string) {
 			(last == "  tab to queue message" && f.draft != "") {
 			f.busy = true
 		}
+	}
+	// Anywhere above the box, not only next to it: a notice this reader does
+	// not know must not hide a terminal that still runs.
+	for _, row := range above {
+		f.background = max(f.background, codexBackgroundTerminals(row))
 	}
 	for j := len(above) - 1; j >= 0; j-- {
 		line := strings.TrimRight(stripBraille(above[j]), " ")

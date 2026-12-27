@@ -62,6 +62,12 @@ type PaneInfo struct {
 	// gives no idle-owner reading.
 	IdleSec *int `json:"idle_sec,omitempty"`
 
+	// AsleepByIdlenessSince is when resource.idle_suspend put the pane to
+	// sleep (RFC 3339), StaysAwake why it left an idle one awake past its
+	// time. Each is omitted when it does not apply.
+	AsleepByIdlenessSince string `json:"asleep_by_idleness_since,omitempty"`
+	StaysAwake            string `json:"stays_awake,omitempty"`
+
 	// Ceiling is the machine ceiling's refusal for a pane it left unstarted
 	// (ini-49q): the words the pane shows, omitted when nothing was refused.
 	Ceiling string `json:"ceiling,omitempty"`

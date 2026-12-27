@@ -83,8 +83,9 @@ type JournalEntry struct {
 	calls       []jobCall
 	results     []claudeJobEvent
 	job         *claudeJobEvent
-	localOutput bool         // A local result in a system or metadata record.
-	model       *modelFields // Model and effort fields of a reply or a switch record.
+	timers      []claudeTimerEvent // Calls and results of Claude's own timers.
+	localOutput bool               // A local result in a system or metadata record.
+	model       *modelFields       // Model and effort fields of a reply or a switch record.
 
 	Type      string    // "user", "assistant", "progress", "system", "last-prompt", etc.
 	Content   string    // Text content (assistant message, tool output). Capped at 4KB.
@@ -288,6 +289,9 @@ type Pane struct {
 	// state.
 	sigIdleSince        time.Time
 	activityTransitions int
+	rest                restClock    // since when it is idle with nothing behind it (idle_sleep.go)
+	timers              claudeTimers // the timers Claude set for itself
+	journalReads        int          // conversation records read so far
 	activityDecidedBy   string
 	// activitySince is when the activity last changed (ini-9dv): while the
 	// pane is idle, the start of its idle spell. Zero until the first change.
