@@ -320,6 +320,24 @@ func TestIdleSleep_UnsentWordsKeepItAwake(t *testing.T) {
 			})
 		})
 	}
+	// A low pane cuts the lower edge off a scrolled box, so there is no whole
+	// frame. The state is still the idle one of the last tick: only the park's
+	// own look at the box can see the words.
+	t.Run("a scrolled box without its lower edge", func(t *testing.T) {
+		inRestRig(t, func(r *restRig) {
+			r.rest(20 * time.Second)
+			if r.p.Activity() != StateIdle {
+				t.Fatalf("not idle before the look: %v", r.p.Activity())
+			}
+			rows := w6Rows(t, "haiku326_scrolled_open_w55h6.txt")
+			r.p.emu.Resize(55, 6)
+			paintRows(t, r.p, rows)
+			err := r.ui.suspendAgent("eng4")
+			if err == nil || !r.p.IsAlive() || err.Error() != "eng4 cannot be suspended (holding unsent text in its input box)" {
+				t.Errorf("initech suspend: %v, alive %v", err, r.p.IsAlive())
+			}
+		})
+	})
 }
 
 var unsentWords = map[string]func(*restRig){
