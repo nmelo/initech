@@ -39,6 +39,12 @@ var sendMuTakers = map[string]string{
 	"Pane.Close":             "off the main goroutine: quit, removals and failed starts (the census bans a pane Close on main)",
 }
 
+// mainLoopSendMuTries run on the main goroutine and may only try the lock, to
+// see whether a send holds it: a TryLock never waits, a Lock would.
+var mainLoopSendMuTries = map[string]string{
+	"Pane.sendRunning": "the last look before an idle agent is put to sleep; released at once",
+}
+
 // goroutineOnlySendMuTakers must take the lock only inside a func literal: their
 // own body runs on the main goroutine.
 var goroutineOnlySendMuTakers = map[string]bool{"Pane.closeOffMain": true}
@@ -155,6 +161,12 @@ func TestCensus_NothingOnTheMainGoroutineTakesSendMu(t *testing.T) {
 			return
 		}
 		seen[fn] = true
+		if _, ok := mainLoopSendMuTries[fn]; ok {
+			if !strings.HasSuffix(p, "sendMu.TryLock") {
+				t.Errorf("%s (%s) runs on the main goroutine and waits for sendMu: only TryLock is allowed there", fn, file)
+			}
+			return
+		}
 		if _, ok := sendMuTakers[fn]; !ok {
 			t.Errorf("%s (%s) takes sendMu and is not on the list: say which goroutine it runs on, "+
 				"and it must not be the main one", fn, file)
@@ -166,6 +178,11 @@ func TestCensus_NothingOnTheMainGoroutineTakesSendMu(t *testing.T) {
 	for fn := range sendMuTakers {
 		if !seen[fn] {
 			t.Errorf("%s is on the list and no longer takes sendMu: remove it", fn)
+		}
+	}
+	for fn := range mainLoopSendMuTries {
+		if !seen[fn] {
+			t.Errorf("%s is on the list of tries and no longer tries sendMu: remove it", fn)
 		}
 	}
 }

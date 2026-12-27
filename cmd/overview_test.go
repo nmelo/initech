@@ -33,6 +33,7 @@ var overviewCoverage = map[string]string{
 	"cron":      "Scheduled jobs",
 	"strip":     "The list strip",
 	"app-serve": "Your phone and tablet",
+	"protect":   "Care of the machine",
 	"suspend":   "Care of the machine", "resume": "Care of the machine", "stop": "Care of the machine",
 	"start": "Care of the machine", "restart": "Care of the machine", "compact": "Care of the machine",
 	"clear": "Care of the machine", "down": "Care of the machine", "ctx": "Care of the machine",
