@@ -728,8 +728,13 @@ func TestIdleSleep_AReplacedPaneIsNotPutToSleep(t *testing.T) {
 			r.ui.panes[0] = other
 			return parseProcTable(r.procs, time.Now()), nil
 		}
-		for time.Now(); r.ui.panes[0] == PaneView(r.p); {
-			r.rest(time.Minute)
+		// Stop in the very round of the swap: in a later one the new pane is
+		// looked at for itself, and may sleep.
+		for r.ui.panes[0] == PaneView(r.p) {
+			r.rest(time.Second)
+			if time.Since(r.p.startedAt) > 2*idleSetting {
+				t.Fatal("no round came to the slow look")
+			}
 		}
 		if r.p.IsSuspended() || other.IsSuspended() || !other.IsAlive() {
 			t.Error("a pane nobody looked at was put to sleep")
